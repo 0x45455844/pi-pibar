@@ -759,3 +759,26 @@ test("an engine on neither leg is not pibar's to stop", async () => {
   assert.deepEqual(verbs().slice(before).filter((v) => ["stop", "restart", "up"].includes(v)), [],
     "the restore path killed the operator's server in the incident; it may never again");
 });
+
+test("run re-checks the port before its first verb — a hand-started engine stays up", async () => {
+  // The pre-flight runs in `ask`; the swap runs in a job. The gap is where the operator's
+  // own server used to get stopped, because `stop EM` is the first verb a run issues.
+  const id = requestId((await pibar(["ask"])).stdout);
+  serve("someone/Else-GGUF:Q8_0");
+  const r = await pibar(["run", id]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /NOT MINE TO STOP/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "it must stand down BEFORE the stop, not undo the stop afterwards");
+  assert.equal(readState(id).phase, "failed", "the request is closed out, not left stalled");
+});
+
+test("a PATH with XML metacharacters still yields a plist launchd can parse", async () => {
+  const r = await pibar(["ask"], { env: { PIBAR_SUBMIT: "plist", PIBAR_PATH: `/opt/&<x>:/bin:${FAKE_BIN}:/bin:/usr/bin` } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const id = requestId(r.stdout);
+  const plist = join(home, "launchd", `com.dykzei.pibar.${id}.plist`);
+  const lint = spawnSync("/usr/bin/plutil", ["-lint", plist], { encoding: "utf8" });
+  assert.equal(lint.status, 0, lint.stdout + lint.stderr);
+  assert.match(readFileSync(plist, "utf8"), /\/opt\/&amp;&lt;x&gt;:\/bin/);
+});

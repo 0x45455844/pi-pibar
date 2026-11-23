@@ -539,8 +539,9 @@ cmd_run() {
   # that exits 0, and the respawned `run` did `stop EM` as its FIRST verb — that is what
   # kept killing the engine dykzei had started by hand. The plist fixes the respawn; this
   # makes a duplicate run harmless whatever the launcher does.
-  case "$(st phase)" in
-    done | failed | abandoned)
+  # Field 5 of the snapshot: `state.py` owns the terminal set, this file keeps no list.
+  case "$("$PY" "$LIB/state.py" snapshot "$STATE_FILE" 2>/dev/null | cut -d$'\x1f' -f5)" in
+    1)
       log "REFUSED  $ID already reads $(st phase) — nothing to run, and no engine verb"
       return 0 ;;
   esac
@@ -559,6 +560,17 @@ cmd_run() {
   st_set "run.pid=$$" "run.started_at=$(now)" "log=$LOG"
 
   local key id t0 rate
+
+  # The pre-flight ran in `ask`; the port may have changed hands since. `stop` is the
+  # first verb, and stopping a hand-started engine is the harm the operator took — so the
+  # same rule `restore_em` applies is applied here, before the verb rather than after.
+  local swap_id
+  swap_id=$(served_id "$(key_of)" 5) || swap_id=""
+  if [ -n "$swap_id" ] && ! same_weights "$swap_id" "$EM_MODEL"; then
+    log ":$PORT now serves $swap_id — not the main leg pre-flight checked. NOT MINE TO STOP."
+    exit_rule "port not the main leg" failed
+    return 1
+  fi
 
   # --- EM down -------------------------------------------------------------
   t0=$(now)
@@ -723,6 +735,10 @@ label_for() { printf '%s.%s' "$LABEL_PREFIX" "$1"; }
 # box reboot to get out of it. A bootstrapped RunAtLoad plist with NO KeepAlive ran exactly
 # once (1 in 35 s), then sits `state = not running / last exit code = 0` until booted out.
 # Run once, stay dead, be removable: that is the primitive the conductor needs.
+xml() { # a plist <string> body: & < > " are the ones a PATH can plausibly contain
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'
+}
+
 job_write() { # label, program, args... -> plist path on stdout
   local label="$1"; shift
   local plist="$LAUNCHD_DIR/$label.plist"
@@ -731,16 +747,17 @@ job_write() { # label, program, args... -> plist path on stdout
     printf '<?xml version="1.0" encoding="UTF-8"?>\n'
     printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
     printf '<plist version="1.0"><dict>\n'
-    printf '  <key>Label</key><string>%s</string>\n' "$label"
+    printf '  <key>Label</key><string>%s</string>\n' "$(xml "$label")"
     printf '  <key>ProgramArguments</key><array>\n'
-    printf '    <string>%s</string>\n' "$@"
+    local arg
+    for arg in "$@"; do printf '    <string>%s</string>\n' "$(xml "$arg")"; done
     printf '  </array>\n  <key>RunAtLoad</key><true/>\n'
     printf '  <key>EnvironmentVariables</key><dict>\n'
-    printf '    <key>PATH</key><string>%s</string>\n' "$JOB_PATH"
-    printf '    <key>HOME</key><string>%s</string>\n' "$HOME"
+    printf '    <key>PATH</key><string>%s</string>\n' "$(xml "$JOB_PATH")"
+    printf '    <key>HOME</key><string>%s</string>\n' "$(xml "$HOME")"
     printf '  </dict>\n'
-    printf '  <key>StandardOutPath</key><string>%s</string>\n' "$LOG_DIR/$label.out"
-    printf '  <key>StandardErrorPath</key><string>%s</string>\n' "$LOG_DIR/$label.err"
+    printf '  <key>StandardOutPath</key><string>%s</string>\n' "$(xml "$LOG_DIR/$label.out")"
+    printf '  <key>StandardErrorPath</key><string>%s</string>\n' "$(xml "$LOG_DIR/$label.err")"
     printf '</dict></plist>\n'
   } >"$plist" || return 2
   printf '%s\n' "$plist"
