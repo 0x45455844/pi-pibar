@@ -155,9 +155,13 @@ def main(argv):
         # phase and lease must not ask twice: two calls let a poll straddle the exit
         # rule's writes and see "non-terminal, no lease" on a finished swap.
         lease = state.get("lease") or {}
+        # The terminal flag travels with the phase so no reader keeps its own enum of
+        # terminal phases: `abandoned` was added later and a hand-written
+        # `done | failed)` in bash would have kept a guard polling a finished request.
         print("\x1f".join([str(state.get("phase") or ""), str(lease.get("holder") or ""),
                             str(lease.get("expires_at") or 0),
-                            str(lease.get("unattended_max_s") or "")]))
+                            str(lease.get("unattended_max_s") or ""),
+                            "1" if state.get("phase") in TERMINAL else "0"]))
         return 0
 
     if cmd == "lease":

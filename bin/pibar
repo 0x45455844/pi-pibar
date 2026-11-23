@@ -645,11 +645,12 @@ cmd_guard() {
     # fields survive the read.
     snap=$("$PY" "$LIB/state.py" snapshot "$STATE_FILE" 2>/dev/null) ||
       die "guard: cannot read $STATE_FILE"
-    IFS=$'\x1f' read -r ph holder expires grace <<<"$snap"
-    case "$ph" in
+    IFS=$'\x1f' read -r ph holder expires grace term <<<"$snap"
+    # `state.py` says whether the phase is terminal; this file does not keep its own list.
+    case "$term" in
       # The exit rule already ran: EM is up, the line is printed. Nothing to do, and
       # no reason to keep the job alive until its deadline.
-      done | failed) log "guard: phase=$ph, the exit rule already ran — standing down"; return 0 ;;
+      1) log "guard: phase=$ph is terminal, the exit rule already ran — standing down"; return 0 ;;
     esac
     reason=""
     case "$holder" in

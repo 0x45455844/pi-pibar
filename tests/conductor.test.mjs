@@ -495,7 +495,7 @@ test("a load in progress is evidence, not a wedge: the guard holds off while the
   await waitFor("the guard to stand down", () => guard.exitCode !== null, 20000);
   assert.equal(run.exitCode, 0);
   assert.equal(served(), EM);
-  assert.match(readLog(id), /guard: phase=done, the exit rule already ran — standing down/);
+  assert.match(readLog(id), /guard: phase=done is terminal, the exit rule already ran — standing down/);
   if (run.exitCode === null) run.kill("SIGKILL");
   if (guard.exitCode === null) guard.kill("SIGKILL");
   rmSync(gate, { force: true });
@@ -598,7 +598,7 @@ test("no lease always means a terminal phase, and a finished swap gets one exit 
   assert.deepEqual(violations.slice(0, 3), [],
     `${violations.length} samples caught a free lease on a non-terminal request`);
   const log = readLog(id);
-  assert.match(log, /guard: phase=done, the exit rule already ran — standing down/);
+  assert.match(log, /guard: phase=done is terminal, the exit rule already ran — standing down/);
   assert.doesNotMatch(log, /guard: takeover/);
   // `ask` previews the line in the same log, so count the ones the two processes emit.
   assert.equal((log.match(/\[run\]  RESUME  pi --session/g) ?? []).length, 1);
@@ -650,14 +650,31 @@ test("state.py refuses to rewrite a terminal phase and to steal a live lease", (
   assert.equal(JSON.parse(readFileSync(f, "utf8")).lease.holder, "run/111");
   assert.equal(run(["lease", f, "guard/222", "120", "--force"]).status, 0, "a proven takeover still works");
 
-  // The snapshot is the single read the guard decides from: all four fields, one call.
+  // The snapshot is the single read the guard decides from: all five fields, one call.
   const snap = run(["snapshot", f]);
   assert.equal(snap.status, 0, snap.stderr);
   const fields = snap.stdout.replace(/\n$/, "").split("\x1f");
-  assert.equal(fields.length, 4, JSON.stringify(fields));
+  assert.equal(fields.length, 5, JSON.stringify(fields));
   assert.deepEqual(fields.slice(0, 2), ["done", "guard/222"]);
   assert.match(fields[2], /^\d+$/, "expires_at is a number, not a blank");
   assert.equal(fields[3], "", "unattended_max_s is empty until the conductor declares it");
+  assert.equal(fields[4], "1", "`done` is terminal, and the reader does not keep the enum");
+});
+
+test("a terminal phase of ANY name stands the guard down — the enum lives in state.py", async () => {
+  // `abandoned` was added after the guard was written. A `done | failed)` list here would
+  // have left the guard polling a request that had already given up — a job that will not
+  // die, which is the failure this whole branch exists to remove.
+  const id = requestId((await pibar(["ask"])).stdout);
+  const f = join(home, "state", `${id}.json`);
+  const state = JSON.parse(readFileSync(f, "utf8"));
+  state.phase = "abandoned";
+  writeFileSync(f, JSON.stringify(state));
+  const r = await pibar(["guard", id]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /phase=abandoned is terminal, the exit rule already ran — standing down/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "standing down is not the same as taking over");
 });
 
 // --------------------------------------------------- the launchd incident, 2026-11-24
