@@ -81,7 +81,7 @@ TURN_S="${PIBAR_TURN_S:-300}"
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged.
 WEDGE_S="${PIBAR_WEDGE_S:-600}"
 # The longest step that cannot renew from inside itself (`splash-ctl up` on the 27B).
-UNATTENDED_S="${PIBAR_UNATTENDED_S:-600}"
+UNATTENDED_S="${PIBAR_UNATTENDED_S:-$WEDGE_S}"
 STARTUP_S="${PIBAR_STARTUP_S:-120}"
 GRACE_S="${PIBAR_GRACE_S:-900}"
 LABEL_PREFIX="${PIBAR_LABEL_PREFIX:-com.dykzei.pibar}"
@@ -349,13 +349,20 @@ exit_rule() { # reason, terminal phase (done|failed)
   restore_em
   resume_line
   timing_row "$phase"
-  lease_release
   st_set "result.exit=$reason"
   if [ "$phase" = keep ]; then
     log "state left at $(st phase): this request was already terminal — EM was the question, not the record"
   else
     st_phase "$phase"
   fi
+  # The terminal phase is written BEFORE the lease is released, on purpose: the
+  # invariant an observer can rely on is "no lease => the request is terminal".
+  # Releasing first left a window of two python startups (~150 ms) in which a guard
+  # poll saw a free lease on a NON-terminal request and re-ran the exit rule over a
+  # completed swap — a second resume line typed into the shell, and a bogus `failed`
+  # row in timings.tsv. Re-checking before the takeover only shrinks that window;
+  # this ordering removes it.
+  lease_release
   return 0
 }
 
@@ -418,7 +425,14 @@ cmd_run() {
   EXIT_DONE=0
   trap 'exit_rule "signal"' INT TERM
   trap 'rc=$?; [ "$EXIT_DONE" = 1 ] || exit_rule "conductor died at phase $(st phase)"; exit $rc' EXIT
-  lease_take
+  # `lease` refuses one someone else is holding (round 2). Unchecked, that refusal
+  # reached only the launchd .err file while the run went on to clobber run.pid and
+  # the phase before standing down at its first verb.
+  local lease_err
+  if ! lease_err=$("$PY" "$LIB/state.py" lease "$STATE_FILE" "$RUNNER" "$LEASE_S" 2>&1); then
+    log "REFUSED  $lease_err — nothing was touched"
+    return 7
+  fi
   st_set "run.pid=$$" "run.started_at=$(now)" "log=$LOG"
 
   local key id t0 rate
@@ -493,7 +507,7 @@ cmd_guard() {
   WHO="guard"
   open_request "$1"
   RUNNER="guard/$$"
-  local t0 deadline holder pid ph reason wedged_at=""
+  local t0 deadline holder pid ph reason wedged_at="" grace
   t0=$(now)
   deadline=$((DEADLINE_S + GRACE_S))
   log "guard up (lease ttl ${LEASE_S}s, deadline ${deadline}s)"
@@ -501,7 +515,13 @@ cmd_guard() {
   while :; do
     ph=$(st phase)
     case "$ph" in
-      done | failed) log "guard: phase=$ph, nothing to restore"; return 0 ;;
+      # The exit rule already ran: EM is up, the line is printed. Stand down AND
+      # disarm this process's own trap, or leaving through it types the resume line
+      # a second time — two `send-keys -l` concatenate into one broken command.
+      done | failed)
+        log "guard: phase=$ph, the exit rule already ran — standing down"
+        EXIT_DONE=1
+        return 0 ;;
     esac
     holder=$(st lease.holder)
     reason=""
@@ -516,9 +536,15 @@ cmd_guard() {
         if ! kill -0 "$pid" 2>/dev/null; then
           reason="conductor pid $pid is gone"
         elif [ "$(st lease.expires_at)" -lt "$(now)" ]; then
-          [ -n "$wedged_at" ] || { wedged_at=$(now); log "guard: lease expired while pid $pid lives — wedged, grace ${WEDGE_S}s"; }
-          [ "$(( $(now) - wedged_at ))" -ge "$WEDGE_S" ] &&
-            reason="conductor pid $pid held no lease for ${WEDGE_S}s"
+          # The conductor declares how long it may go unattended — the one step that
+          # cannot renew from inside itself is `splash-ctl up` — and the guard obeys
+          # that number instead of an unrelated knob of its own.
+          grace=$(st lease.unattended_max_s)
+          case "$grace" in ""|*[!0-9]*) grace="$WEDGE_S" ;; esac
+          [ "$grace" -gt 0 ] || grace="$WEDGE_S"
+          [ -n "$wedged_at" ] || { wedged_at=$(now); log "guard: lease expired while pid $pid lives — wedged, grace ${grace}s"; }
+          [ "$(( $(now) - wedged_at ))" -ge "$grace" ] &&
+            reason="conductor pid $pid held no lease for ${grace}s"
         else
           wedged_at=""
         fi
@@ -654,7 +680,9 @@ cmd_ask() {
   log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg"
   log "  resume line, printed on every exit path"
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
-  log "RESUME  ${session:+pi --session $session}${session:-pi --continue}   # cwd=$repo  EM=$PROVIDER/$id@$HOST:$PORT"
+  local resume_preview
+  if [ -n "$session" ]; then resume_preview="pi --session $session"; else resume_preview="pi --continue"; fi
+  log "RESUME  $resume_preview   # cwd=$repo  EM=$PROVIDER/$id@$HOST:$PORT"
 
   if [ "$dry" = 1 ]; then
     log "DRY RUN — no state file, no launchd job, no engine was touched"

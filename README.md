@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.0 KB → ok, AT the line cap: the next line evicts in the same edit — a number
+     At 120 / 7.2 KB → ok, AT the line cap: the next line evicts in the same edit — a number
      into a test that asserts it, a fact into the doc that uses it, proof into the commit message.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -29,13 +29,15 @@ Two processes make that true, because no trap catches `SIGKILL`:
 | | |
 |---|---|
 | `pibar run <id>` | advances the phase machine under a lease it renews before every engine verb and every poll |
-| `pibar guard <id>` | the exit rule if `run`'s pid is gone; on an expired lease with a **live** pid it waits `PIBAR_WEDGE_S` first |
+| `pibar guard <id>` | the exit rule if `run`'s pid is gone; on an expired lease with a **live** pid it waits the grace the conductor declared |
 
-The lease arbitrates in both directions. A dead pid is taken over at once; a live one
-is not, because `splash-ctl up` on the 27B is minutes of weights read from disk and
-cannot renew from inside itself, so it gets the wedge grace first. And a conductor
-that finds its lease gone stops mid-swap without touching the engine — stopping what
-the guard just restored is the exact failure the guard exists to catch.
+The lease arbitrates in both directions: a dead pid is taken over at once, a live one
+only after the grace the conductor declares in `lease.unattended_max_s` (default
+`PIBAR_WEDGE_S`) — `splash-ctl up` on the 27B is minutes and cannot renew from inside
+itself. The invariant both sides read is **no lease ⇒ the request is terminal**, so the
+exit rule commits its phase *before* releasing; a conductor that loses the lease stops
+without touching the engine, and a guard that finds a terminal phase stands down rather
+than re-running the exit rule over a finished swap.
 
 Three measured facts about `launchctl submit` on this box (macOS 27.2) set the shape:
 a killed one-shot is **not** respawned (the label lingered at status `-9`, no new pid);
@@ -60,10 +62,9 @@ Pre-flight refuses **before** stopping anything: a swap already in flight or lef
 stalled (`ask` exits 7 and points at `doctor`; `state.py lease` also refuses to steal a
 live lease), no engine on the port, EM not on the main leg, the engine not idle
 (`/status`: `active_requests`, `admission.waiting`, `scheduler.queued`), not exactly one
-live `pi` session, or a second engine resident on `:8080`/`:8000`. The session probe is
-`ps -axo pid=,args= | awk '$2=="pi"'`: `pgrep -x pi` finds nothing here, because the
-title carries a trailing space, so the gate the spike notes documented would pass with
-ten sessions running.
+live `pi` session, or a second engine on `:8080`/`:8000`. The session probe is `ps -axo
+pid=,args= | awk '$2=="pi"'` — `pgrep -x pi` finds nothing here, the title carries a
+trailing space, so the gate the spike notes documented would pass with ten running.
 
 ## Seams
 
@@ -113,8 +114,7 @@ pibar doctor                                # what a lost conductor left behind
 
 ## Not here yet
 
-SD's tmux window and the `RESULT` fork (`finish` tool) are T3; the handoff writer
-that stamps measurement into front matter is T4. `run` currently ends the delegate
-leg with the dummy turn, so a real review round is T6. Nothing in this repo is
-declared in `agent/settings.json` — it ships no extension, and the M2 box stays
-clean by never cloning it rather than by a declaration it does not make.
+SD's tmux window and the `RESULT` fork (`finish` tool) are T3, the handoff writer T4,
+so `run` ends the delegate leg with the dummy turn and a real review round is T6.
+Nothing here is declared in `agent/settings.json`: it ships no extension, and the M2
+box stays clean by never cloning the repo rather than by a declaration it does not make.

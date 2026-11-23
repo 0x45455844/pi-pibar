@@ -396,6 +396,9 @@ test("a second ask is refused while a swap is in flight or left stalled", async 
   // A dry run reads the box and changes nothing, so it stays available.
   const dry = await pibar(["ask", "--dry-run"]);
   assert.equal(dry.status, 0, dry.stderr);
+  // The preview line is what the user reads to plan the resume: one session id, not
+  // the same id twice from a `${x:+…}${x:-…}` pair.
+  assert.match(dry.stdout, /RESUME  pi --session sess-parent-1   #/);
 });
 
 test("a conductor whose lease is taken mid-flight stops touching the engine", async () => {
@@ -430,10 +433,14 @@ test("a live conductor with an expired lease gets the wedge grace, then is taken
   const id = requestId((await pibar(["ask"])).stdout);
   // A short lease and a short grace: `splash-ctl up` on the 27B is minutes and
   // cannot renew from inside itself, so a live pid must not be assumed dead.
+  // The guard's own knob is 30 s; the conductor declares 3. If the guard obeyed its
+  // own number (as it did before round 3), the takeover would never come.
   const guard = spawnPibar(["guard", id], {
-    env: { PIBAR_LEASE_S: "2", PIBAR_WEDGE_S: "3", PIBAR_STARTUP_S: "30", PIBAR_GRACE_S: "120" },
+    env: { PIBAR_LEASE_S: "2", PIBAR_WEDGE_S: "30", PIBAR_STARTUP_S: "30", PIBAR_GRACE_S: "120" },
   });
-  const run = spawnPibar(["run", id], { env: { FAKE_UP_GATE: gate, PIBAR_LEASE_S: "2" } });
+  const run = spawnPibar(["run", id], {
+    env: { FAKE_UP_GATE: gate, PIBAR_LEASE_S: "2", PIBAR_UNATTENDED_S: "3" },
+  });
 
   await waitFor("the guard to start the grace clock",
     () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("wedged, grace 3s"), 20000);
@@ -482,4 +489,85 @@ test("the resume line never comes out blank, and restore does not rewrite histor
   assert.equal((await pibar(["restore"])).status, 0);
   assert.equal(readState(id).phase, "done");
   assert.match(readLog(id), /already reads done|already terminal/);
+});
+
+// ------------------------------------------- the invariant the guard leans on
+
+test("no lease always means a terminal phase, and a finished swap gets one exit rule", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const stateFile = join(home, "state", `${id}.json`);
+  // A guard that would take over the moment the lease frees: STARTUP_S is what the
+  // empty-holder branch waits on, so with it at 1 s this is the worst case.
+  const guard = spawnPibar(["guard", id], { env: { PIBAR_STARTUP_S: "1", PIBAR_GUARD_POLL_S: "1" } });
+  const run = spawnPibar(["run", id]);
+
+  // Sample the two fields the guard reads, far faster than it can poll. The
+  // invariant is "no lease => the request is terminal": the old ordering released
+  // the lease a couple of python startups before committing the phase, and a reader
+  // in that window saw a free lease on a live request.
+  const violations = [];
+  let sampling = true;
+  const sampler = (async () => {
+    let started = false;
+    try {
+      while (sampling) {
+        let st2 = null;
+        try { st2 = JSON.parse(readFileSync(stateFile, "utf8")); } catch { /* not written yet */ }
+        if (st2) {
+          if (String(st2.lease?.holder ?? "").startsWith("run/")) started = true;
+          if (started && !["done", "failed"].includes(st2.phase) && st2.lease?.holder === "")
+            violations.push(`${st2.phase} with no lease holder`);
+        }
+        await new Promise((r) => setTimeout(r, 3));
+      }
+    } finally { sampling = false; }
+  })();
+
+  let code = null, stoodDown = false;
+  try {
+    await waitFor("the conductor to finish", () => run.exitCode !== null, 30000);
+    code = run.exitCode;
+    await waitFor("the guard to stand down", () => guard.exitCode !== null, 20000);
+    stoodDown = true;
+  } finally {
+    sampling = false;
+    await sampler;
+    // A run left alive would keep driving the SHARED fake engine into the next case.
+    if (run.exitCode === null) run.kill("SIGKILL");
+    if (guard.exitCode === null) guard.kill("SIGKILL");
+  }
+  assert.equal(code, 0);
+  assert.ok(stoodDown);
+
+  assert.deepEqual(violations.slice(0, 3), [],
+    `${violations.length} samples caught a free lease on a non-terminal request`);
+  const log = readLog(id);
+  assert.match(log, /guard: phase=done, the exit rule already ran — standing down/);
+  assert.doesNotMatch(log, /guard: takeover/);
+  // `ask` previews the line in the same log, so count the ones the two processes emit.
+  assert.equal((log.match(/\[run\]  RESUME  pi --session/g) ?? []).length, 1);
+  assert.equal((log.match(/\[guard\]  RESUME/g) ?? []).length, 0,
+    "the resume line is typed once — twice would concatenate into one broken command");
+  const rows = (existsSync(join(home, "timings.tsv"))
+    ? readFileSync(join(home, "timings.tsv"), "utf8") : "").split("\n").filter((r) => r.includes(id));
+  assert.equal(rows.length, 1, `one timing row for $id, got ${rows.length}`);
+});
+
+test("a run that cannot take the lease writes nothing", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const stateFile = join(home, "state", `${id}.json`);
+  const held = spawnSync(process.env.PY || "python3",
+    [join(REPO, "lib", "state.py"), "lease", stateFile, "doctor/4242", "120"], { encoding: "utf8" });
+  assert.equal(held.status, 0, held.stderr);
+
+  const res = await pibar(["run", id]);
+  assert.equal(res.status, 7, res.stdout + res.stderr);
+  const log = readLog(id);
+  assert.match(log, /REFUSED  state\.py: lease is held by doctor\/4242/);
+  assert.match(log, /nothing was touched/);
+  assert.equal(readState(id).phase, "requested", "the phase is not clobbered before the stand-down");
+  // The pre-flight already probed ps/lsof/tmux, so assert on what must NOT appear:
+  // no engine verb and no typed command.
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+  assert.doesNotMatch(callsText(), /send-keys/);
 });
