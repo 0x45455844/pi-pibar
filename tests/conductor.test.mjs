@@ -224,6 +224,14 @@ test("the resume line is typed into a shell window and only shown to a live sess
   const log2 = readLog(id2);
   assert.match(log2, /shown in pi:1/, "a window still running a session gets the line shown, not typed");
   assert.doesNotMatch(log2, /typed into/);
+
+  // A shown line is not a delivered keystroke. Once the pane is a shell again, a later
+  // exit rule must type it: the flag may only latch on an actual type.
+  const typedBefore = (callsText().match(/send-keys/g) ?? []).length;
+  assert.equal((await pibar(["restore"])).status, 0);
+  assert.equal((callsText().match(/send-keys/g) ?? []).length, typedBefore + 1,
+    "the line a show-only pass could not type gets typed once the pane is a shell");
+  assert.match(readLog(id2), /typed into pi:1/);
 });
 
 // ---------------------------------------------------------------- the kill -9
@@ -525,6 +533,8 @@ test("the resume line never comes out blank, and restore does not rewrite histor
     : []);
   assert.equal(readState(id).phase, "done");
   assert.equal(rows().length, 1, "the swap itself wrote exactly one row");
+  assert.match(rows()[0], /\tswap complete\t/,
+    "the row carries the exit reason — it was blank while the row was written before the field");
   assert.equal((await pibar(["restore"])).status, 0);
   assert.equal(readState(id).phase, "done");
   assert.match(readLog(id), /already reads done|already terminal/);

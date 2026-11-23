@@ -315,23 +315,31 @@ preflight() { # read-only; refuses before anything is stopped
 
 # ------------------------------------------------------------------- the resume
 
-tmux_inject() { # the resume line, into SM's window if it is a shell again
+tmux_inject() { # the resume line, into SM's window if it is a shell again.
+  # Exit 0 ONLY when the line was typed. Showing it, or finding no pane to type into,
+  # is 1: the caller records "typed" from that, so a pass that could not type leaves the
+  # next one free to try — a shown line is not a delivered keystroke.
   local target line pane_cmd
   target=$(st parent.tmux)
   line="$1"
-  [ -n "$target" ] || return 0
-  tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 0; }
+  [ -n "$target" ] || return 1
+  tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
   pane_cmd=$(tmux display-message -p -t "$target" '#{pane_current_command}' 2>/dev/null)
   case "$pane_cmd" in
     zsh | bash | sh | login)
       # Typed, not executed: the human decides when to come back.
-      tmux send-keys -t "$target" -l "$line" 2>/dev/null &&
-        log "  typed into $target (no Enter — press it)" ;;
+      if tmux send-keys -t "$target" -l "$line" 2>/dev/null; then
+        log "  typed into $target (no Enter — press it)"
+        return 0
+      fi
+      log "  could not type into $target"
+      return 1 ;;
     *)
       tmux display-message -t "$target" -p "pibar: $line" 2>/dev/null &&
-        log "  shown in $target (a session is still running there; nothing typed)" ;;
+        log "  shown in $target (a session is still running there; nothing typed)"
+      ;;
   esac
-  return 0
+  return 1
 }
 
 # The resume line is the payoff of the whole exit rule, so it must never come out
@@ -355,8 +363,9 @@ resume_line() {
     log "        already typed at $(st parent.resume_typed) — showing it, not typing it twice"
     return 0
   fi
-  tmux_inject "$cmd"
-  st_set "parent.resume_typed=$(now)"
+  if tmux_inject "$cmd"; then
+    st_set "parent.resume_typed=$(now)"
+  fi
 }
 
 # ------------------------------------------------------------------ the exit rule
@@ -380,8 +389,10 @@ exit_rule() { # reason, terminal phase (done|failed)
   # rewritten result.exit — a manual `restore` that changed nothing must not add a
   # row to the measurement or overwrite `swap complete` with `manual restore`.
   if [ "$phase" != keep ]; then
-    timing_row "$phase"
+    # The row reads `result.exit`, so the field is written first — in the other order
+    # every real exit rule logged an empty reason column.
     st_set "result.exit=$reason"
+    timing_row "$phase"
   fi
   if [ "$phase" = keep ]; then
     log "state left at $(st phase): this request was already terminal — EM was the question, not the record"
