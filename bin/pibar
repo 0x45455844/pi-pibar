@@ -567,7 +567,10 @@ cmd_run() {
   local swap_id
   swap_id=$(served_id "$(key_of)" 5) || swap_id=""
   if [ -n "$swap_id" ] && ! same_weights "$swap_id" "$EM_MODEL"; then
-    log ":$PORT now serves $swap_id — not the main leg pre-flight checked. NOT MINE TO STOP."
+    # Round 2: this line must not claim `NOT MINE TO STOP` for the delegate weights, which
+    # the exit rule DOES replace. The exit rule says which of the two it is doing.
+    log ":$PORT now serves $swap_id — not the main leg pre-flight checked. Standing down"
+    log "  before any verb of mine; the exit rule decides what the port gets next."
     exit_rule "port not the main leg" failed
     return 1
   fi
