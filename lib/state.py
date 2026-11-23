@@ -12,6 +12,7 @@ Usage:
   state.py set   FILE key=value [key=value ...]   merge values in
   state.py phase FILE PHASE                       set the phase, append history
   state.py lease FILE HOLDER TTL_SECONDS [--force]  take the lease (refuses a live one)
+  state.py snapshot FILE   phase, holder, expires, unattended_max_s in ONE read
   state.py renew FILE HOLDER TTL_SECONDS          bump it, exit 3 if not yours
   state.py stale FILE                             exit 0 unless phase is terminal
 
@@ -146,6 +147,17 @@ def main(argv):
         history.append({"phase": phase, "at": now})
         state["history"] = history[-HISTORY_MAX:]
         save(path, state)
+        return 0
+
+    if cmd == "snapshot":
+        # ONE read, one line, fields separated by 0x1f (unit separator, which is not
+        # IFS whitespace, so empty fields survive a bash `read`). A reader that wants
+        # phase and lease must not ask twice: two calls let a poll straddle the exit
+        # rule's writes and see "non-terminal, no lease" on a finished swap.
+        lease = state.get("lease") or {}
+        print("\x1f".join([str(state.get("phase") or ""), str(lease.get("holder") or ""),
+                            str(lease.get("expires_at") or 0),
+                            str(lease.get("unattended_max_s") or "")]))
         return 0
 
     if cmd == "lease":

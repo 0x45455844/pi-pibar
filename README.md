@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.2 KB → ok, AT the line cap: the next line evicts in the same edit — a number
+     At 120 / 7.4 KB → ok, AT the line cap: the next line evicts in the same edit — a number
      into a test that asserts it, a fact into the doc that uses it, proof into the commit message.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -31,13 +31,13 @@ Two processes make that true, because no trap catches `SIGKILL`:
 | `pibar run <id>` | advances the phase machine under a lease it renews before every engine verb and every poll |
 | `pibar guard <id>` | the exit rule if `run`'s pid is gone; on an expired lease with a **live** pid it waits the grace the conductor declared |
 
-The lease arbitrates in both directions: a dead pid is taken over at once, a live one
-only after the grace the conductor declares in `lease.unattended_max_s` (default
-`PIBAR_WEDGE_S`) — `splash-ctl up` on the 27B is minutes and cannot renew from inside
-itself. The invariant both sides read is **no lease ⇒ the request is terminal**, so the
-exit rule commits its phase *before* releasing; a conductor that loses the lease stops
-without touching the engine, and a guard that finds a terminal phase stands down rather
-than re-running the exit rule over a finished swap.
+The lease arbitrates in both directions, and the guard decides from **one snapshot per
+poll**: a dead pid is taken over at once, a live one only after the grace the conductor
+declares in `lease.unattended_max_s` (`PIBAR_WEDGE_S`, 180 s ~ 7x the slowest measured
+Ready of 7-25 s) — and only if the launcher says the port is not `loading`, because a
+load in progress is not a wedge and the deadline bounds that instead. The invariant is
+**no lease => terminal**: the exit rule commits its phase before releasing, and a lost
+lease stops a conductor mid-swap rather than letting it fight the guard for the engine.
 
 Three measured facts about `launchctl submit` on this box (macOS 27.2) set the shape:
 a killed one-shot is **not** respawned (the label lingered at status `-9`, no new pid);

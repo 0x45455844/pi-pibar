@@ -34,12 +34,12 @@
 #                     suite shadows ps / tmux / lsof / vm_stat
 #   PIBAR_PROVIDER PIBAR_PORT PIBAR_HOST PIBAR_EM_MODEL PIBAR_ED_MODEL
 #   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
-#   PIBAR_DEADLINE_S  PIBAR_LEASE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX
-#   PIBAR_READY_S   how long a leg may take to answer /v1/models   900
-#   PIBAR_TURN_S    how long the dummy turn may take (cold page-in)   300
-#   PIBAR_WEDGE_S   grace a LIVE pid gets on an expired lease before the guard
-#                   calls it wedged; a DEAD pid is taken over at once
-#   PIBAR_STARTUP_S   how long the guard waits for `run` to take the lease
+#   PIBAR_DEADLINE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX  PIBAR_STARTUP_S
+#   PIBAR_READY_S   how long a leg may take to answer /v1/models    120
+#   PIBAR_TURN_S    how long the dummy turn may take (cold page-in)  300
+#   PIBAR_LEASE_S   lease ttl; must exceed the longest step that cannot renew   90
+#   PIBAR_WEDGE_S   grace a LIVE pid gets on an expired lease when the engine
+#                   shows no loading evidence; a DEAD pid is taken over at once 180
 #   PIBAR_SUBMIT      launchctl | none (none: print the job command, submit nothing)
 #
 # State lives OUTSIDE the working tree on purpose: `git clean -fdx` deletes
@@ -70,17 +70,22 @@ EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
 ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
 OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
 DEADLINE_S="${PIBAR_DEADLINE_S:-3600}"
-LEASE_S="${PIBAR_LEASE_S:-180}"
+# Measured on this box (spike notes/schema-a-b.md): main leg to Ready 21.7 s
+# (15-25 s), delegate leg 7 s, weights read 2-12 s. The launcher's own 30-minute
+# `up` cap is for a download or a build, not for a load, so it is not the yardstick.
+LEASE_S="${PIBAR_LEASE_S:-90}"
 POLL_S="${PIBAR_POLL_S:-2}"
 SETTLE_MAX="${PIBAR_SETTLE_MAX:-90}"
-READY_S="${PIBAR_READY_S:-900}"
+READY_S="${PIBAR_READY_S:-120}"
 # The dummy turn IS the cold-engine probe: /ready answers before an mmap'd pack is
 # resident, so the first request pays the SSD. A 10 s default would abort a healthy
 # swap for paging in.
 TURN_S="${PIBAR_TURN_S:-300}"
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged.
-WEDGE_S="${PIBAR_WEDGE_S:-600}"
-# The longest step that cannot renew from inside itself (`splash-ctl up` on the 27B).
+# How long a LIVE pid may hold an expired lease before the guard calls it wedged,
+# when the engine gives no loading evidence. 180 s is ~7x the slowest measured load.
+WEDGE_S="${PIBAR_WEDGE_S:-180}"
+# The longest step that cannot renew from inside itself (`splash-ctl up`).
 UNATTENDED_S="${PIBAR_UNATTENDED_S:-$WEDGE_S}"
 STARTUP_S="${PIBAR_STARTUP_S:-120}"
 GRACE_S="${PIBAR_GRACE_S:-900}"
@@ -126,6 +131,20 @@ lease_take()  { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$RUNNER" "$LEASE_S"; 
 # Only a human, or the guard after it proved the conductor is gone, takes a lease
 # that somebody else is holding.
 lease_force() { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$1" "$LEASE_S" --force; }
+# What the launcher says about the port: ready | loading | down | unknown.
+# `splash-ctl status` prints READY, "loading / not ready yet", or "not running" —
+# the same sentence a human would read before intervening, and the only honest way
+# to tell a load in progress from a conductor that stopped moving.
+engine_state() {
+  local out
+  out=$("$CTL/splash-ctl" status "$PORT" 2>/dev/null) || { echo unknown; return 0; }
+  case "$out" in
+    *READY*) echo ready ;;
+    *loading*) echo loading ;;
+    *"not running"*) echo down ;;
+    *) echo unknown ;;
+  esac
+}
 lease_release() { st_set "lease.holder=" "lease.expires_at=0"; }
 
 # A conductor whose lease was taken is NOT the writer any more: two processes
@@ -507,45 +526,52 @@ cmd_guard() {
   WHO="guard"
   open_request "$1"
   RUNNER="guard/$$"
-  local t0 deadline holder pid ph reason wedged_at="" grace
+  local t0 deadline holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0
   t0=$(now)
   deadline=$((DEADLINE_S + GRACE_S))
   log "guard up (lease ttl ${LEASE_S}s, deadline ${deadline}s)"
 
   while :; do
-    ph=$(st phase)
+    # ONE snapshot per poll. Asking for the phase and then for the lease is two
+    # reads, and a poll can straddle the exit rule's two writes and see
+    # "non-terminal, no lease" on a swap that already finished — the straddle the
+    # write order was changed to remove. 0x1f is not IFS whitespace, so empty
+    # fields survive the read.
+    snap=$("$PY" "$LIB/state.py" snapshot "$STATE_FILE" 2>/dev/null) ||
+      die "guard: cannot read $STATE_FILE"
+    IFS=$'\x1f' read -r ph holder expires grace <<<"$snap"
     case "$ph" in
-      # The exit rule already ran: EM is up, the line is printed. Stand down AND
-      # disarm this process's own trap, or leaving through it types the resume line
-      # a second time — two `send-keys -l` concatenate into one broken command.
-      done | failed)
-        log "guard: phase=$ph, the exit rule already ran — standing down"
-        EXIT_DONE=1
-        return 0 ;;
+      # The exit rule already ran: EM is up, the line is printed. Nothing to do, and
+      # no reason to keep the job alive until its deadline.
+      done | failed) log "guard: phase=$ph, the exit rule already ran — standing down"; return 0 ;;
     esac
-    holder=$(st lease.holder)
     reason=""
     case "$holder" in
       run/*)
-        # A dead pid is the case the guard exists for: take over at once. A LIVE
-        # pid with an expired lease is only evidence of a long step — `splash-ctl
-        # up` on the 27B is minutes and cannot renew from inside itself — so it
-        # gets a grace window first, or a healthy swap gets two writers on one
-        # engine, which is worse than the crash.
+        # A dead pid is the case the guard exists for: take over at once.
         pid="${holder#run/}"
         if ! kill -0 "$pid" 2>/dev/null; then
           reason="conductor pid $pid is gone"
-        elif [ "$(st lease.expires_at)" -lt "$(now)" ]; then
-          # The conductor declares how long it may go unattended — the one step that
-          # cannot renew from inside itself is `splash-ctl up` — and the guard obeys
-          # that number instead of an unrelated knob of its own.
-          grace=$(st lease.unattended_max_s)
-          case "$grace" in ""|*[!0-9]*) grace="$WEDGE_S" ;; esac
-          [ "$grace" -gt 0 ] || grace="$WEDGE_S"
-          [ -n "$wedged_at" ] || { wedged_at=$(now); log "guard: lease expired while pid $pid lives — wedged, grace ${grace}s"; }
-          [ "$(( $(now) - wedged_at ))" -ge "$grace" ] &&
-            reason="conductor pid $pid held no lease for ${grace}s"
+        elif [ "$expires" -lt "$(now)" ]; then
+          # Evidence before the stopwatch. A load in progress is visible from
+          # outside — the launcher says `loading` — and a conductor frozen with no
+          # engine on the port is not, so only the second one starts the grace clock.
+          state_now=$(engine_state)
+          if [ "$state_now" = loading ]; then
+            [ "$saw_loading" = 1 ] ||
+              log "guard: lease expired but the engine is LOADING — not a wedge; holding off until the deadline"
+            saw_loading=1
+            wedged_at=""
+          else
+            saw_loading=0
+            grace=${grace:-$WEDGE_S}
+            case "$grace" in ""|*[!0-9]*) grace="$WEDGE_S" ;; esac
+            [ -n "$wedged_at" ] || { wedged_at=$(now); log "guard: lease expired, pid $pid alive, engine says '$state_now' — wedged, grace ${grace}s"; }
+            [ "$(( $(now) - wedged_at ))" -ge "$grace" ] &&
+              reason="conductor pid $pid held no lease for ${grace}s with the engine '$state_now'"
+          fi
         else
+          saw_loading=0
           wedged_at=""
         fi
         ;;
@@ -563,6 +589,9 @@ cmd_guard() {
       job_remove "$(label_for "$ID")"
       return 1
     fi
+    # The deadline takes over with no grace and no evidence check on purpose: the
+    # request has eaten its whole budget, so whether the conductor lives is no
+    # longer the question — the swap is over and EM has to come back.
     [ "$(( $(now) - t0 ))" -ge "$deadline" ] && {
       log "guard: deadline ($deadline s) reached with phase=$ph"
       lease_force "$RUNNER"

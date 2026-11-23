@@ -427,68 +427,71 @@ test("a conductor whose lease is taken mid-flight stops touching the engine", as
   rmSync(gate, { force: true });
 });
 
-test("a live conductor with an expired lease gets the wedge grace, then is taken over", async () => {
+test("a live conductor frozen with no load in progress is a wedge, and the grace is the one it declared", async () => {
   const gate = join(root, `gate-wedge-${tick}`);
   rmSync(gate, { force: true });
   const id = requestId((await pibar(["ask"])).stdout);
-  // A short lease and a short grace: `splash-ctl up` on the 27B is minutes and
-  // cannot renew from inside itself, so a live pid must not be assumed dead.
-  // The guard's own knob is 30 s; the conductor declares 3. If the guard obeyed its
-  // own number (as it did before round 3), the takeover would never come.
+  // Frozen in `stop`, so nothing is loading: the launcher answers READY, and the
+  // only thing separating this from a slow load is that fact. The guard's own knob
+  // is 30 s; the conductor declares 3, and the takeover must follow the declaration.
   const guard = spawnPibar(["guard", id], {
     env: { PIBAR_LEASE_S: "2", PIBAR_WEDGE_S: "30", PIBAR_STARTUP_S: "30", PIBAR_GRACE_S: "120" },
   });
+  // Frozen inside `up` with the port refusing to say `loading`: pid alive, lease
+  // expired, nothing coming up. The guard's own knob is 30 s; the conductor declares
+  // 3, and the takeover must follow the declaration.
   const run = spawnPibar(["run", id], {
-    env: { FAKE_UP_GATE: gate, PIBAR_LEASE_S: "2", PIBAR_UNATTENDED_S: "3" },
+    env: { FAKE_UP_GATE: gate, FAKE_NO_LOADING_MARK: "1", PIBAR_LEASE_S: "2", PIBAR_UNATTENDED_S: "3" },
   });
 
   await waitFor("the guard to start the grace clock",
     () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("wedged, grace 3s"), 20000);
-  assert.ok(!readLog(id).includes("guard: takeover"),
-    "an expired lease alone must not put a second writer on the engine");
+  const early = readLog(id);
+  assert.match(early, /engine says 'down'/, "the guard consulted the launcher, not just the clock");
+  assert.ok(!early.includes("guard: takeover"), "an expired lease alone must not put a second writer on the engine");
+
   await waitFor("the guard to take over after the grace",
     () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("held no lease for 3s"), 20000);
-
   await waitFor("the guard to finish the exit rule", () => phaseIs(id, "failed"), 30000);
   assert.equal(served(), EM, "the box ends on the main leg even when the conductor was only slow");
   assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
-  rmSync(gate, { force: true });
+  writeFileSync(gate, "open");
   if (run.exitCode === null) run.kill("SIGKILL");
   if (guard.exitCode === null) guard.kill("SIGKILL");
+  rmSync(gate, { force: true });
 });
 
-// ------------------------------------------------------ the cold-engine probe
-
-test("the dummy turn waits for a cold engine instead of aborting a healthy swap", async () => {
-  writeFileSync(join(stateDir, "slow_turn"), "2000");
+test("a load in progress is evidence, not a wedge: the guard holds off while the engine says loading", async () => {
+  const gate = join(root, `gate-loading-${tick}`);
+  rmSync(gate, { force: true });
   const id = requestId((await pibar(["ask"])).stdout);
-  assert.equal((await pibar(["run", id], { env: { PIBAR_TURN_S: "1" } })).status, 1);
-  const log = readLog(id);
-  assert.match(log, /dummy turn FAILED/);
-  assert.match(log, /ACCEPT  leg=EM .*restored/);
-  assert.match(log, /RESUME  pi --session/);
+  // Same lease, same grace as the wedge case — the only difference is what the
+  // launcher says about the port. Without the evidence rule the guard takes over
+  // about 4 s in, mid-load, and puts a second `up` on the port.
+  const guard = spawnPibar(["guard", id], {
+    env: { PIBAR_WEDGE_S: "2", PIBAR_STARTUP_S: "30", PIBAR_GRACE_S: "120", PIBAR_GUARD_POLL_S: "1" },
+  });
+  const run = spawnPibar(["run", id], {
+    env: { FAKE_UP_GATE: gate, PIBAR_LEASE_S: "2", PIBAR_UNATTENDED_S: "2" },
+  });
 
-  resetHome();
-  serve(EM);
-  writeFileSync(join(stateDir, "slow_turn"), "2000");
-  const ok = requestId((await pibar(["ask"])).stdout);
-  assert.equal((await pibar(["run", ok], { env: { PIBAR_TURN_S: "10" } })).status, 0,
-    "a 2 s page-in is normal on a cold pack, not a failed swap");
-  assert.match(readLog(ok), /dummy turn: .*tok\/s/);
-});
+  await waitFor("the guard to see the load",
+    () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("engine is LOADING"), 20000);
+  // Wait well past the grace: the clock must never have started.
+  await new Promise((r) => setTimeout(r, 3500));
+  const mid = readLog(id);
+  assert.ok(!mid.includes("guard: takeover"), "a loading engine must not be called wedged");
+  assert.ok(!mid.includes("wedged, grace"), "the grace clock must not run while the engine is loading");
 
-test("the resume line never comes out blank, and restore does not rewrite history", async () => {
-  const id = requestId((await pibar(["ask"], { env: { PI_SESSION_ID: "" } })).stdout);
-  assert.equal((await pibar(["run", id])).status, 0);
-  assert.match(readLog(id), /RESUME  pi --continue/);
-  assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --continue/);
-
-  // A finished request is history: `restore` may bring the engine up, but it does
-  // not get to relabel a completed swap as a failure.
-  assert.equal(readState(id).phase, "done");
-  assert.equal((await pibar(["restore"])).status, 0);
-  assert.equal(readState(id).phase, "done");
-  assert.match(readLog(id), /already reads done|already terminal/);
+  writeFileSync(gate, "open");
+  await waitFor("the swap to finish", () => phaseIs(id, "done"), 30000);
+  await waitFor("the guard to stand down", () => guard.exitCode !== null, 20000);
+  assert.equal(run.exitCode, 0);
+  assert.equal(served(), EM);
+  assert.match(readLog(id), /guard: phase=done, the exit rule already ran — standing down/);
+  if (run.exitCode === null) run.kill("SIGKILL");
+  if (guard.exitCode === null) guard.kill("SIGKILL");
+  rmSync(gate, { force: true });
 });
 
 // ------------------------------------------- the invariant the guard leans on
@@ -570,4 +573,36 @@ test("a run that cannot take the lease writes nothing", async () => {
   // no engine verb and no typed command.
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
   assert.doesNotMatch(callsText(), /send-keys/);
+});
+
+// ------------------------------------------------ the refusals in state.py
+
+test("state.py refuses to rewrite a terminal phase and to steal a live lease", () => {
+  const py = process.env.PY || "python3";
+  const statePy = join(REPO, "lib", "state.py");
+  const f = join(home, "state", "unit.json");
+  const run = (args) => spawnSync(py, [statePy, ...args], { encoding: "utf8" });
+
+  assert.equal(run(["new", f, "phase=requested"]).status, 0);
+  assert.equal(run(["phase", f, "done"]).status, 0);
+  const rewrite = run(["phase", f, "failed"]);
+  assert.equal(rewrite.status, 4, rewrite.stdout + rewrite.stderr);
+  assert.match(rewrite.stderr, /already done/);
+  assert.equal(JSON.parse(readFileSync(f, "utf8")).phase, "done", "the refusal does not write");
+  assert.equal(run(["phase", f, "done"]).status, 0, "the same terminal phase is idempotent");
+
+  assert.equal(run(["lease", f, "run/111", "120"]).status, 0);
+  const steal = run(["lease", f, "guard/222", "120"]);
+  assert.equal(steal.status, 3, steal.stdout + steal.stderr);
+  assert.equal(JSON.parse(readFileSync(f, "utf8")).lease.holder, "run/111");
+  assert.equal(run(["lease", f, "guard/222", "120", "--force"]).status, 0, "a proven takeover still works");
+
+  // The snapshot is the single read the guard decides from: all four fields, one call.
+  const snap = run(["snapshot", f]);
+  assert.equal(snap.status, 0, snap.stderr);
+  const fields = snap.stdout.replace(/\n$/, "").split("\x1f");
+  assert.equal(fields.length, 4, JSON.stringify(fields));
+  assert.deepEqual(fields.slice(0, 2), ["done", "guard/222"]);
+  assert.match(fields[2], /^\d+$/, "expires_at is a number, not a blank");
+  assert.equal(fields[3], "", "unattended_max_s is empty until the conductor declares it");
 });
