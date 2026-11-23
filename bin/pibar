@@ -91,6 +91,16 @@ STARTUP_S="${PIBAR_STARTUP_S:-120}"
 GRACE_S="${PIBAR_GRACE_S:-900}"
 LABEL_PREFIX="${PIBAR_LABEL_PREFIX:-com.dykzei.pibar}"
 SUBMIT="${PIBAR_SUBMIT:-launchctl}"
+# The PATH the JOB gets. `splash-ctl` resolves the engine with `command -v splash`, and a
+# launchd job's default PATH is /usr/bin:/bin:/usr/sbin:/sbin — no /opt/homebrew/bin, so
+# the first live swap stopped EM and then could not start anything. `ask` records the
+# submitting shell's PATH, the plist carries it, run/guard export it from the record.
+JOB_PATH="${PIBAR_PATH:-$PATH}"
+DOMAIN="gui/$(id -u)"
+LAUNCHD_DIR="$HOME_DIR/launchd"
+# The operator's switch, and the point past which pibar stops trying to fix the box.
+HOLD="$HOME_DIR/hold"
+ATTEMPTS_MAX="${PIBAR_ATTEMPTS:-3}"
 PY="${PIBAR_PY:-$(command -v python3 || echo /usr/bin/python3)}"
 STATE_DIR="$HOME_DIR/state"
 LOG_DIR="$HOME_DIR/log"
@@ -146,6 +156,28 @@ engine_state() {
   esac
 }
 lease_release() { st_set "lease.holder=" "lease.expires_at=0"; }
+
+held() { # the human's override: a FILE, so it works with pibar itself wedged
+  [ -f "$HOLD" ] || return 1
+  log "HELD  $HOLD exists — $(head -1 "$HOLD" 2>/dev/null)"
+  log "  pibar touches no engine and submits no job. When you are done: pibar unhold"
+  return 0
+}
+
+engine_binary() { # what splash-ctl will find with `command -v`, in the JOB's PATH
+  PATH="$JOB_PATH" command -v "${SPLASH_CMD:-splash}" 2>/dev/null ||
+    PATH="$JOB_PATH" command -v splash-m1 2>/dev/null || return 1
+}
+
+job_path_from_state() { # a hand-run `pibar run` gets the recorded PATH too
+  local recorded
+  recorded=$(st env.path)
+  [ -n "$recorded" ] && export PATH="$recorded"
+  recorded=$(st engine.bin)
+  [ -n "$recorded" ] && export SPLASH_CMD="$recorded"
+  return 0
+}
+
 
 # A conductor whose lease was taken is NOT the writer any more: two processes
 # swapping one engine is worse than the crash that woke the guard.
@@ -277,7 +309,16 @@ bystanders() { # listeners on ports this schema does not own
 }
 
 preflight() { # read-only; refuses before anything is stopped
-  local key id state sessions other
+  local key id state sessions other eng
+  eng=$(engine_binary) || eng=""
+  if [ -z "$eng" ]; then
+    log "PRECHECK FAIL  no engine binary on the PATH the job gets: $JOB_PATH"
+    log "  splash-ctl tries \$SPLASH_CMD, then splash, then splash-m1. This is what broke"
+    log "  the first live swap: EM got stopped and then nothing could be started."
+    log "  run ask from a shell whose PATH has it, or set PIBAR_PATH / SPLASH_CMD."
+    return 2
+  fi
+  log "PRECHECK  engine binary: $eng"
   key=$(key_of)
   id=$(served_id "$key" 5) || id=""
   if [ -z "$id" ]; then
@@ -382,7 +423,27 @@ exit_rule() { # reason, terminal phase (done|failed)
     log "exit rule: lease belongs to $holder — standing down, not touching engines"
     return 0
   fi
-  log "exit rule ($reason)"
+  # A bounded number of tries. Without this the recovery path itself became the
+  # incident: a job that came back every 10 s stopped the operator's own server over and
+  # over, and nothing short of a reboot made the box let go.
+  # The bound is DECLARED on the request, not inherited from the environment: the exit
+  # rule runs in run, guard, doctor and restore, and a per-process default would give one
+  # request several different notions of how many times it may fail.
+  local tries max
+  max=$(st request.attempts_max)
+  case "$max" in "" | *[!0-9]*) max="$ATTEMPTS_MAX" ;; esac
+  tries=$(st result.attempts)
+  tries=$(( ${tries:-0} + 1 ))
+  st_set "result.attempts=$tries"
+  if [ "$tries" -gt "$max" ]; then
+    log "GIVE UP  $((tries - 1)) restore attempts already spent — pibar will not touch the"
+    log "  engine again. The box is yours:  $(cmd_up "$EM_MODEL")"
+    log "  and if a job is still in your way:  pibar stop-jobs"
+    st_phase abandoned
+    lease_release
+    return 1
+  fi
+  log "exit rule ($reason) [attempt $tries/$max]"
   restore_em
   resume_line
   # `keep` means the request was already terminal: history. No timing row, no
@@ -420,6 +481,13 @@ restore_em() {
     accept_line EM "$id" "$(serve_pid)" "restored"
     st_set "engine.em.model=$id"
     return 0
+  fi
+  if [ -n "$id" ] && ! same_weights "$id" "$ED_MODEL"; then
+    # Neither leg pibar knows about. The first live test killed the operator's hand-started
+    # server here, on the theory that "not EM" means "mine to replace". It does not.
+    log ":$PORT serves $id — neither the main leg nor the delegate leg pibar loaded."
+    log "  NOT MINE TO STOP. If you want the main leg: $(cmd_restart "$EM_MODEL")"
+    return 1
   fi
   [ -n "$id" ] && log ":$PORT answers $(sig "$id") ($id), not the main leg — restarting"
   if [ -n "$id" ]; then
@@ -464,7 +532,18 @@ open_request() {
 
 cmd_run() {
   WHO="run"
+  held && return 7
   open_request "$1"
+  job_path_from_state
+  # A respawned job must not re-run a finished swap. `launchctl submit` relaunches a job
+  # that exits 0, and the respawned `run` did `stop EM` as its FIRST verb — that is what
+  # kept killing the engine dykzei had started by hand. The plist fixes the respawn; this
+  # makes a duplicate run harmless whatever the launcher does.
+  case "$(st phase)" in
+    done | failed | abandoned)
+      log "REFUSED  $ID already reads $(st phase) — nothing to run, and no engine verb"
+      return 0 ;;
+  esac
   RUNNER="run/$$"
   EXIT_DONE=0
   trap 'exit_rule "signal"' INT TERM
@@ -549,7 +628,9 @@ cmd_run() {
 
 cmd_guard() {
   WHO="guard"
+  held && { log "guard: not starting"; return 7; }
   open_request "$1"
+  job_path_from_state
   RUNNER="guard/$$"
   local t0 deadline holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0
   t0=$(now)
@@ -633,44 +714,110 @@ cmd_guard() {
 
 label_for() { printf '%s.%s' "$LABEL_PREFIX" "$1"; }
 
-job_submit() { # label, program args...
-  local label="$1"
-  shift
-  case "$SUBMIT" in
-    none)
-      log "would submit: $label -- $*"
-      return 0
-      ;;
-    launchctl)
-      mkdir -p "$LOG_DIR"
-      launchctl submit -l "$label" -o "$LOG_DIR/${label}.out" -e "$LOG_DIR/${label}.err" -- "$@"
-      log "submitted: $label"
-      ;;
-    *)
-      log "PIBAR_SUBMIT=$SUBMIT is not launchctl or none"
-      return 2
-      ;;
-  esac
+# A `launchctl submit` job is IMPLICITLY KEEP-ALIVE. Measured on this box (macOS 27.2): a
+# submit job running `/bin/sh -c \'date >> f; exit 0\'` ran 4 times in 35 s on the ~10 s
+# throttle, and only `launchctl remove` stopped it. Both pibar jobs exit 0 on purpose — the
+# guard stands down that way, so does a finished run — so submit turned every swap into a
+# loop that came back every 10 s and stopped the engine again. The first live test needed a
+# box reboot to get out of it. A bootstrapped RunAtLoad plist with NO KeepAlive ran exactly
+# once (1 in 35 s), then sits `state = not running / last exit code = 0` until booted out.
+# Run once, stay dead, be removable: that is the primitive the conductor needs.
+job_write() { # label, program, args... -> plist path on stdout
+  local label="$1"; shift
+  local plist="$LAUNCHD_DIR/$label.plist"
+  mkdir -p "$LAUNCHD_DIR"
+  {
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+    printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    printf '<plist version="1.0"><dict>\n'
+    printf '  <key>Label</key><string>%s</string>\n' "$label"
+    printf '  <key>ProgramArguments</key><array>\n'
+    printf '    <string>%s</string>\n' "$@"
+    printf '  </array>\n  <key>RunAtLoad</key><true/>\n'
+    printf '  <key>EnvironmentVariables</key><dict>\n'
+    printf '    <key>PATH</key><string>%s</string>\n' "$JOB_PATH"
+    printf '    <key>HOME</key><string>%s</string>\n' "$HOME"
+    printf '  </dict>\n'
+    printf '  <key>StandardOutPath</key><string>%s</string>\n' "$LOG_DIR/$label.out"
+    printf '  <key>StandardErrorPath</key><string>%s</string>\n' "$LOG_DIR/$label.err"
+    printf '</dict></plist>\n'
+  } >"$plist" || return 2
+  printf '%s\n' "$plist"
 }
 
-# Never the caller's own label: `launchctl remove` kills a running job.
+job_submit() { # label, program, args...
+  local label="$1"; shift
+  case "$SUBMIT" in
+    none) log "would submit: $label -- $*"; return 0 ;;
+    plist) # the seam the suite uses: the spec is written and checked, launchd is not
+      job_write "$label" "$@" >/dev/null || return 2
+      log "wrote job spec: $LAUNCHD_DIR/$label.plist (PIBAR_SUBMIT=plist: bootstrapped nothing)"
+      return 0 ;;
+    launchctl) ;;
+    *) log "PIBAR_SUBMIT=$SUBMIT is not launchctl or none"; return 2 ;;
+  esac
+  local plist
+  plist=$(job_write "$label" "$@") || { log "could not write the job spec"; return 2; }
+  # A leftover registration under this label would make bootstrap fail; booting it out is
+  # safe because it is never THIS process's own label.
+  launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
+  if launchctl bootstrap "$DOMAIN" "$plist" 2>"$LOG_DIR/bootstrap.err"; then
+    log "submitted: $label  (RunAtLoad, no KeepAlive — it will not come back)"
+  else
+    log "FAILED to submit $label: $(head -1 "$LOG_DIR/bootstrap.err" 2>/dev/null)"
+    log "  nothing was started and EM is untouched. Run it in this shell instead:"
+    log "    $HERE/pibar run $ID"
+    return 2
+  fi
+}
+
+# Never the caller's own label: `launchctl bootout` kills a running job, as did `remove`.
 job_remove() {
   local label="$1"
   [ "$SUBMIT" = launchctl ] || return 0
-  launchctl remove "$label" 2>/dev/null && log "removed job $label"
+  launchctl bootout "$DOMAIN/$label" 2>/dev/null && log "removed job $label"
+  rm -f "$LAUNCHD_DIR/$label.plist"
   return 0
+}
+
+job_list() {
+  [ "$SUBMIT" = launchctl ] || return 0
+  launchctl list 2>/dev/null | awk -v p="$LABEL_PREFIX" '$0 ~ p {print $3}'
 }
 
 job_prune() {
   local label id
-  launchctl list 2>/dev/null | awk -v p="$LABEL_PREFIX" '$0 ~ p {print $3}' | while IFS= read -r label; do
+  job_list | while IFS= read -r label; do
     id="${label#$LABEL_PREFIX.}"
     id="${id%.guard}"
     if [ ! -f "$STATE_DIR/$id.json" ] ||
       ! "$PY" "$LIB/state.py" stale "$STATE_DIR/$id.json" 2>/dev/null; then
-      launchctl remove "$label" 2>/dev/null && echo "pruned job $label"
+      launchctl bootout "$DOMAIN/$label" 2>/dev/null && echo "pruned job $label"
+      rm -f "$LAUNCHD_DIR/$label.plist"
     fi
   done
+}
+
+cmd_stop_jobs() { # the escape hatch: every pibar job, off, now
+  local n=0 label
+  while IFS= read -r label; do
+    [ -n "$label" ] || continue
+    launchctl bootout "$DOMAIN/$label" 2>/dev/null && { echo "removed $label"; n=$((n + 1)); }
+    rm -f "$LAUNCHD_DIR/$label.plist"
+  done < <(job_list)
+  echo "$n job(s) removed; no engine was touched."
+}
+
+cmd_hold() {
+  mkdir -p "$HOME_DIR"
+  printf '%s\n' "${*:-held by hand — pibar must not touch the engine}" >"$HOLD"
+  echo "held: $HOLD"
+  echo "jobs still loaded are NOT stopped: pibar stop-jobs does that."
+}
+
+cmd_unhold() {
+  rm -f "$HOLD" && echo "unheld: $HOLD is gone" || echo "nothing was held"
+  return 0
 }
 
 # ------------------------------------------------------------------- ask
@@ -692,6 +839,9 @@ cmd_ask() {
     esac
   done
 
+  # Held means a human decided pibar is the problem. A dry run touches nothing, so it
+  # stays available: it is how you find out WHY it is held.
+  held && [ "$dry" != 1 ] && return 7
   # One file, one swap in flight, ever — enforced, not just written down. A second
   # ask would put two conductors and two guards on one engine, and the second
   # `lease_take` would silently steal the first's lease.
@@ -745,11 +895,12 @@ cmd_ask() {
 
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
-    "request.deadline_s=$deadline" \
+    "request.deadline_s=$deadline" "request.attempts_max=$ATTEMPTS_MAX" \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
     "engine.em.provider=$PROVIDER" "engine.em.port=$PORT" "engine.em.model=$id" \
     "engine.ed.provider=$PROVIDER" "engine.ed.port=$PORT" "engine.ed.model=" \
+    "engine.bin=$(engine_binary)" "env.path=$JOB_PATH" \
     "log=$LOG" phase=requested "request.created_at=$(now)" || {
     log "could not write the state file"
     return 2
@@ -801,6 +952,17 @@ cmd_status() {
 }
 
 cmd_doctor() {
+  if [ -f "$HOLD" ]; then
+    echo "HELD: $HOLD — $(head -1 "$HOLD" 2>/dev/null)"
+    echo "  pibar will refuse every engine verb until: pibar unhold"
+  fi
+  local jobs
+  jobs=$(job_list)
+  if [ -n "$jobs" ]; then
+    echo "live pibar jobs (these can start an engine):"
+    printf '  %s\n' $jobs
+    echo "  off, now, without touching the engine:  pibar stop-jobs"
+  fi
   WHO="doctor"
   local fix=0 clean=0 file
   for arg in "$@"; do
@@ -810,6 +972,8 @@ cmd_doctor() {
       *) echo "pibar doctor: unknown argument $arg" >&2; return 2 ;;
     esac
   done
+  # Reading the box is always allowed; only --fix touches an engine.
+  [ "$fix" = 1 ] && held && return 7
   mkdir -p "$STATE_DIR" "$LOG_DIR"
   [ "$clean" = 1 ] && job_prune
   for file in "$STATE_DIR"/*.json; do
@@ -831,6 +995,7 @@ cmd_doctor() {
 }
 
 cmd_restore() {
+  held && return 7
   WHO="restore"
   local latest
   mkdir -p "$STATE_DIR" "$LOG_DIR"
@@ -852,12 +1017,18 @@ cmd_restore() {
 }
 
 cmd_main() {
+  held && return 7
   exec "$CTL/splash-up" "$@"
 }
 
 usage() {
   sed -n '4,11p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
+
+Escape hatches, in the order you reach for them:
+  pibar hold "why"     every verb refuses; the files are the switch, not a daemon
+  pibar stop-jobs      bootout every pibar job; touches no engine
+  pibar restore        bring EM back, in this shell, no launchd
 
 Seams and defaults:
   PIBAR_HOME=$HOME_DIR
@@ -877,6 +1048,9 @@ main() {
     guard) cmd_guard "$@" ;;
     status) cmd_status "$@" ;;
     doctor) cmd_doctor "$@" ;;
+    hold) cmd_hold "$@" ;;
+    unhold) cmd_unhold ;;
+    stop-jobs) cmd_stop_jobs ;;
     restore) cmd_restore "$@" ;;
     main) cmd_main "$@" ;;
     help | -h | --help) usage ;;

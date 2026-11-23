@@ -26,8 +26,8 @@ import sys
 import time
 
 PHASES = ["idle", "requested", "em_stopped", "ed_loading", "ed_ready", "running",
-          "ed_stopped", "em_starting", "done", "failed"]
-TERMINAL = {"done", "failed"}
+          "ed_stopped", "em_starting", "done", "failed", "abandoned"]
+TERMINAL = {"done", "failed", "abandoned"}
 HISTORY_MAX = 50
 
 

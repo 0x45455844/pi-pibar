@@ -77,7 +77,9 @@ const verbs = () => [...callsText().matchAll(/cmd=(\w+)/g)].map((m) => m[1]);
 
 function env(over = {}) {
   return {
-    PATH: "/bin:/usr/bin:/usr/sbin:/sbin",
+    // FAKE_BIN on PATH because the conductor resolves the ENGINE binary from PATH,
+    // the way splash-ctl does (`command -v splash`); see tests/fake-bin/splash.
+    PATH: `${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,
     HOME: process.env.HOME,
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
@@ -656,4 +658,87 @@ test("state.py refuses to rewrite a terminal phase and to steal a live lease", (
   assert.deepEqual(fields.slice(0, 2), ["done", "guard/222"]);
   assert.match(fields[2], /^\d+$/, "expires_at is a number, not a blank");
   assert.equal(fields[3], "", "unattended_max_s is empty until the conductor declares it");
+});
+
+// --------------------------------------------------- the launchd incident, 2026-11-24
+// The first live swap stopped EM, could not start anything, and then the guard kept
+// killing the engine dykzei started by hand until he rebooted the box. Five defects,
+// five cases: each one is the thing that would have made the incident impossible.
+
+test("ask refuses when the engine binary is not on the PATH the job gets", async () => {
+  const r = await pibar(["ask"], { env: { PATH: "/bin:/usr/bin:/usr/sbin:/sbin" } });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /no engine binary on the PATH the job gets/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "the refusal has to come BEFORE EM is stopped — that ordering is the whole incident");
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask writes no state");
+});
+
+test("the job spec is RunAtLoad with no KeepAlive, and carries the PATH", async () => {
+  const r = await pibar(["ask"], { env: { PIBAR_SUBMIT: "plist" } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const id = requestId(r.stdout);
+  const dir = join(home, "launchd");
+  for (const suffix of ["", ".guard"]) {
+    const plist = readFileSync(join(dir, `com.dykzei.pibar.${id}${suffix}.plist`), "utf8");
+    assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
+    // `launchctl submit` is implicitly keep-alive: a job that EXITS 0 came back every
+    // 10 s, and a guard that stands down by exiting 0 came back forever.
+    assert.doesNotMatch(plist, /KeepAlive/, `${suffix}: KeepAlive is what respawned the guard`);
+    assert.match(plist, new RegExp(`<key>PATH</key><string>[^<]*${FAKE_BIN.replace(/[/]/g, "\\/")}`),
+      "the job must inherit a PATH where `command -v splash` resolves");
+    assert.match(plist, /<string>guard<\/string>|<string>run<\/string>/);
+  }
+});
+
+test("a duplicate run on a finished request touches no engine verb", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  assert.equal(readState(id).phase, "done");
+  const before = verbs().length;
+  const r = await pibar(["run", id]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /already reads done — nothing to run, and no engine verb/);
+  assert.equal(verbs().length, before,
+    "a respawned conductor stopped EM as its first verb — that is how the box lost its engine");
+});
+
+test("the hold file makes every verb refuse and touch nothing", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  const before = verbs().length;
+  writeFileSync(join(home, "hold"), "held by hand — the box is mine now\n");
+  for (const args of [["run", id], ["guard", id], ["restore"], ["doctor", "--fix"]]) {
+    const r = await pibar(args);
+    assert.equal(r.status, 7, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /HELD/);
+  }
+  assert.equal(verbs().length, before, "held means the engine is not pibar's to touch");
+  assert.equal((await pibar(["ask", "--dry-run"])).status, 0,
+    "a dry run touches nothing, so it stays available while held");
+});
+
+test("past the restore bound pibar gives up instead of looping", async () => {
+  const id = requestId((await pibar(["ask"], { env: { PIBAR_ATTEMPTS: "1" } })).stdout);
+  assert.equal((await pibar(["run", id], { env: { FAKE_UP_FAILS: "1" } })).status, 1);
+  assert.equal(readState(id).phase, "failed");
+  assert.match(readLog(id), /\[attempt 1\/1\]/);
+
+  const before = verbs().length;
+  const r = await pibar(["restore"]);
+  assert.match(r.stdout, /GIVE UP  1 restore attempts already spent/);
+  assert.match(r.stdout, /pibar will not touch the/);
+  assert.equal(verbs().length, before, "past the bound there are no more engine verbs, ever");
+  assert.equal(readState(id).phase, "failed", "the give-up does not rewrite a terminal phase");
+});
+
+test("an engine on neither leg is not pibar's to stop", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  serve("someone/Else-GGUF:Q8_0"); // the operator started this by hand
+  const before = verbs().length;
+  const r = await pibar(["restore"]);
+  assert.match(r.stdout, /NOT MINE TO STOP/);
+  assert.deepEqual(verbs().slice(before).filter((v) => ["stop", "restart", "up"].includes(v)), [],
+    "the restore path killed the operator's server in the incident; it may never again");
 });

@@ -1,0 +1,3 @@
+#!/bin/sh
+# stub: preflight only needs `command -v splash` to resolve; nothing execs it
+exit 0
