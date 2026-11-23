@@ -1,0 +1,19 @@
+#!/bin/sh
+# Fake tmux: records every call and answers what the suite says the pane is
+# running, so the "type into a shell, never into a live session" rule is tested
+# rather than assumed.
+[ -n "${FAKE_CALLS:-}" ] && echo "tmux $*" >> "$FAKE_CALLS"
+cmd=""
+for arg in "$@"; do case "$arg" in -*) ;; *) cmd="$arg"; break ;; esac; done
+case "$cmd" in
+  has-session)     exit "${FAKE_TMUX_HAS:-0}" ;;
+  send-keys)       exit 0 ;;
+  display-message)
+    case "$*" in
+      *pane_current_command*) echo "${FAKE_PANE_CMD:-zsh}" ;;
+      *session_name*)         echo "${FAKE_TMUX_TARGET:-pi:1}" ;;
+      *)                      echo "" ;;
+    esac
+    exit 0 ;;
+esac
+exit 0

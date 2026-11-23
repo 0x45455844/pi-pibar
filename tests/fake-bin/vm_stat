@@ -1,0 +1,15 @@
+#!/bin/sh
+# Fake vm_stat: a constant table, so the RAM-settle poll ends on its own
+# "stopped climbing" rule in two samples instead of on a real purge.
+cat <<'TABLE'
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                             4000000.
+Pages active:                           3000000.
+Pages inactive:                         2000000.
+Pages speculative:                       500000.
+Pages throttled:                              0.
+Pages wired down:                       1000000.
+Pages purgeable:                         200000.
+"Translation faults":                 100000000.
+Pages purgeable:                         200000.
+TABLE

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fake ps: the suite decides how many live pi sessions there are. The title
+# carries the trailing space the real one does, which is exactly why
+# `pgrep -x pi` misses it and this pipeline is what finds it.
+for pid in ${FAKE_PI_PIDS-4242}; do printf '%6d pi \n' "$pid"; done
+exit 0

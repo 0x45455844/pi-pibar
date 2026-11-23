@@ -1,0 +1,64 @@
+#!/bin/sh
+# Fake splash-ctl for the pibar suite. Nothing here opens a port: the "engine"
+# is tests/fake-engine.mjs, and what it serves is the file <FAKE_STATE>/<port>.
+# So the ctl verb and the served id cannot disagree — the pair of lies a suite
+# built on independent stubs would rest on.
+#
+# Env the suite sets:
+#   FAKE_STATE   directory holding <port> (served id, empty = down) and `busy`
+#   FAKE_CALLS   file every invocation is appended to, env included
+#   FAKE_UP_GATE when set to a path, up/restart BLOCK until that file exists —
+#                the suite freezes a swap at an exact moment with it. The wait
+#                is bounded (10 s), so a process orphaned by a killed conductor
+#                gives up and dies instead of hanging the suite.
+#   FAKE_UP_FAILS  up/restart fail without starting anything: an engine that
+#                never comes back, which is the path Decided 9 is named for
+#   FAKE_UP_IGNORES_MODEL  `up` serves the EM model whatever MODEL says: the
+#                wrong-weights trap, where MODEL never reached the server
+#   FAKE_DEFAULT_MODEL     what an up with MODEL unset serves — the real
+#                splash-ctl falls back to models.list, and on this box that is
+#                the 27B, so a forgotten MODEL= is a silent wrong engine
+set -u
+cmd="${1:-status}"; port="${2:-8100}"
+printf 'cmd=%s port=%s MODEL=%s TEMPERATURE=%s TOP_P=%s TOP_K=%s SEED=%s CTX=%s\n' \
+  "$cmd" "$port" "${MODEL-}" "${TEMPERATURE-}" "${TOP_P-}" "${TOP_K-}" "${SEED-}" "${CTX-}" \
+  >> "${FAKE_CALLS:-/dev/null}"
+state="${FAKE_STATE:?}/$port"
+served() { [ -s "$state" ] && cat "$state" || true; }
+gate() {
+  [ -n "${FAKE_UP_GATE:-}" ] || return 0
+  i=0
+  while [ ! -f "$FAKE_UP_GATE" ] && [ "$i" -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+  [ -f "$FAKE_UP_GATE" ] || { echo "fake splash-ctl: gate never opened" >&2; return 1; }
+  return 0
+}
+start() {
+  [ -z "${FAKE_UP_FAILS:-}" ] || { echo "fake splash-ctl: start refused" >&2; return 1; }
+  gate || return 1
+  if [ -n "${FAKE_UP_IGNORES_MODEL:-}" ]; then
+    printf '%s' "${FAKE_EM_MODEL:?}" > "$state"; return 0
+  fi
+  printf '%s' "${MODEL:-${FAKE_DEFAULT_MODEL:?}}" > "$state"
+}
+case "$cmd" in
+  key) echo fakekey; exit 0 ;;
+  status)
+    id=$(served)
+    if [ -n "$id" ]; then
+      echo "port   :$port  READY"; echo "model  $id"
+      echo "pid    ${FAKE_SERVE_PID:-777}"; echo "since  whenever"
+    else
+      echo "port :$port  not running (no listener, no live pid file)"
+    fi
+    exit 0 ;;
+  up)
+    id=$(served)
+    if [ -n "$id" ]; then echo "server already ready on :$port (up is a no-op)"; exit 0; fi
+    start || exit 1; echo "started :$port serving $(served)"; exit 0 ;;
+  restart)
+    start || exit 1; echo "restarted :$port serving $(served)"; exit 0 ;;
+  stop)
+    : > "$state"; echo "stopped; port :$port is free"; exit 0 ;;
+  model) echo "model  $(served)"; exit 0 ;;
+  *) echo "fake splash-ctl: $cmd not implemented" >&2; exit 2 ;;
+esac

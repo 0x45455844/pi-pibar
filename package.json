@@ -1,0 +1,14 @@
+{
+  "name": "pi-pibar",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Same-box engine conductor: swap the one resident engine from the main leg to the delegate leg and back, and never leave the box without an engine",
+  "scripts": {
+    "test": "ls tests/*.test.mjs > /dev/null && node --experimental-strip-types --no-warnings --test \"tests/*.test.mjs\""
+  },
+  "keywords": ["pi-package"],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

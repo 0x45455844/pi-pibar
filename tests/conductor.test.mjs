@@ -1,0 +1,376 @@
+/**
+ * The pibar suite: the whole machine, against fake engines, including the path
+ * no trap can catch.
+ *
+ * Nothing here starts an engine or touches :8100. The conductor's engine verbs
+ * go to tests/fake-bin/splash-ctl (which mutates a file, and is what
+ * tests/fake-engine.mjs serves from), and its HTTP goes to a real in-process
+ * server, so the bearer key and the /v1/models read-back are exercised rather
+ * than stubbed. The seams are the documented ones: PIBAR_CTL, PIBAR_HOME,
+ * PIBAR_PORT, PIBAR_SUBMIT=none.
+ *
+ * The case this repo exists for is `kill -9` in the middle of a swap: no trap
+ * fires, launchd does not respawn a killed `submit` job, and the box is left
+ * with no engine. The guard one-shot is the only thing standing between that and
+ * a locked-out session, so it is run for real — a real child, a real SIGKILL, a
+ * real guard that notices.
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+
+import { startFakeEngine } from "./fake-engine.mjs";
+
+const REPO = resolve(import.meta.dirname, "..");
+const PIBAR = join(REPO, "bin", "pibar");
+const FAKE_BIN = join(REPO, "tests", "fake-bin");
+
+const EM = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
+const ED = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL";
+
+let server;
+let port;
+let root;
+let stateDir;
+let home;
+let calls;
+let tick = 0;
+
+before(async () => {
+  root = mkdtempSync(join(tmpdir(), "pibar-suite-"));
+  stateDir = join(root, "engine");
+  mkdirSync(stateDir);
+  server = startFakeEngine(stateDir);
+  // listen() is async: address() is null until the ephemeral port is bound, and
+  // that port IS the engine's identity in this suite.
+  await new Promise((resolve) => server.once("listening", resolve));
+  port = server.address().port;
+});
+
+after(() => {
+  server.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  tick += 1;
+  home = join(root, `home-${tick}`);
+  mkdirSync(join(home, "state"), { recursive: true });
+  mkdirSync(join(home, "log"), { recursive: true });
+  calls = join(root, `calls-${tick}`);
+  for (const junk of ["busy", "fail_turn", "slow_turn"]) rmSync(join(stateDir, junk), { force: true });
+  serve(EM);
+});
+
+const engineFile = () => join(stateDir, String(port));
+const serve = (id) => writeFileSync(engineFile(), id);
+const served = () => (existsSync(engineFile()) ? readFileSync(engineFile(), "utf8").trim() : "");
+const callsText = () => (existsSync(calls) ? readFileSync(calls, "utf8") : "");
+const verbs = () => [...callsText().matchAll(/cmd=(\w+)/g)].map((m) => m[1]);
+
+function env(over = {}) {
+  return {
+    PATH: "/bin:/usr/bin:/usr/sbin:/sbin",
+    HOME: process.env.HOME,
+    PIBAR_HOME: home,
+    PIBAR_CTL: FAKE_BIN,
+    PIBAR_PORT: String(port),
+    PIBAR_HOST: "127.0.0.1",
+    PIBAR_EM_MODEL: EM,
+    PIBAR_ED_MODEL: ED,
+    PIBAR_POLL_S: "1",
+    PIBAR_SETTLE_MAX: "3",
+    PIBAR_LEASE_S: "30",
+    PIBAR_READY_S: "4",
+    PIBAR_GUARD_POLL_S: "1",
+    PIBAR_SUBMIT: "none",
+    PI_SESSION_ID: "sess-parent-1",
+    PI_SESSION_FILE: join(root, "parent.jsonl"),
+    TMUX: "/tmp/fake-tmux,1,0",
+    TMUX_PANE: "%1",
+    FAKE_STATE: stateDir,
+    FAKE_CALLS: calls,
+    FAKE_EM_MODEL: EM,
+    FAKE_DEFAULT_MODEL: ED,
+    FAKE_PI_PIDS: "4242",
+    ...over,
+  };
+}
+
+// `over.env` holds the case's overrides; it is merged into the suite env, never
+// dropped in over it — a spread that lands last would replace the whole object.
+// Async on purpose. The fake engine is an in-process server, and spawnSync
+// blocks the event loop that answers it: a synchronous helper makes every case
+// hang until its HTTP timeout and read as "no engine answers".
+function pibar(args, over = {}) {
+  const { env: extra, ...rest } = over;
+  return new Promise((resolve, reject) => {
+    const child = spawn(PIBAR, args, { stdio: ["ignore", "pipe", "pipe"], ...rest, env: env(extra || {}) });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+const spawnPibar = (args, over = {}) => {
+  const { env: extra, ...rest } = over;
+  return spawn(PIBAR, args, { stdio: "ignore", ...rest, env: env(extra || {}) });
+};
+
+const requestId = (text) => {
+  const match = /r-\d{4}-\d{2}-\d{2}-\d{6}/.exec(text);
+  assert.ok(match, `no request id in:\n${text}`);
+  return match[0];
+};
+const readState = (id) => JSON.parse(readFileSync(join(home, "state", `${id}.json`), "utf8"));
+const readLog = (id, dry = false) => readFileSync(join(home, "log", `${dry ? "dry-" : ""}${id}.log`), "utf8");
+
+// A probe that never settles must not hang the poll: a child that already
+// exited will never emit "exit" again, and an await on it is a suite that stops
+// printing instead of failing. So every probe is raced against a short clock.
+async function waitFor(what, probe, ms = 30000) {
+  const started = Date.now();
+  for (;;) {
+    let done = false;
+    try {
+      done = await Promise.race([
+        Promise.resolve(probe()),
+        new Promise((resolve) => setTimeout(() => resolve(false), 2000)),
+      ]);
+    } catch {
+      done = false;
+    }
+    if (done) return;
+    if (Date.now() - started > ms) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+const phaseIs = (id, ...phases) => {
+  const phase = readState(id).phase;
+  return phases.includes(phase);
+};
+
+// ---------------------------------------------------------------- the dry run
+
+test("a dry run prints the acceptance line and touches no engine", async () => {
+  const r = await pibar(["ask", "--dry-run"]);
+  assert.equal(r.status, 0, r.stderr);
+  const log = readLog(requestId(r.stdout), true);
+
+  assert.match(log, new RegExp(`ACCEPT  leg=EM provider=Splash model=${EM.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} port=${port}`));
+  assert.match(log, new RegExp(`ACCEPT  leg=ED provider=Splash model=${ED.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} port=${port}.*planned`));
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.match(log, /DRY RUN/);
+
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "a dry run must not ask an engine to change state");
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a dry run leaves nothing to reconcile");
+});
+
+// ---------------------------------------------------------------- happy path
+
+test("the swap walks every phase, prints both acceptance lines, and hands EM back", async () => {
+  const asked = await pibar(["ask"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).phase, "requested");
+
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  const state = readState(id);
+
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)),
+    ["stop", "up", "stop", "up"], "EM down, ED up, ED down, EM up — one engine, swapped");
+  assert.equal(served(), EM, "the box ends on the main leg");
+  assert.equal(state.phase, "done");
+  assert.equal(state.engine.ed.model, ED, "ED's id is what the engine reported, not what was asked");
+  assert.equal(state.engine.ed.resolved_from, "/v1/models");
+  assert.match(log, /ACCEPT  leg=ED .*pid=777/);
+  assert.match(log, /ACCEPT  leg=EM .*restored/);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.match(log, /dummy turn: .*tok\/s/);
+  for (const key of ["em_stop_s", "ram_settle_s", "ed_ready_s", "dummy_turn_s", "em_ready_s"]) {
+    assert.notEqual(state.timing[key], undefined, `timing.${key} was never recorded`);
+  }
+  assert.equal(state.lease.holder, "", "the lease is released on the way out");
+  assert.match(readFileSync(join(home, "timings.tsv"), "utf8"), new RegExp(id));
+});
+
+test("the resume line is typed into a shell window and only shown to a live session", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --session sess-parent-1/);
+
+  const id2 = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id2], { env: { FAKE_PANE_CMD: "node" } })).status, 0);
+  assert.match(readLog(id), /typed into pi:1/);
+  const log2 = readLog(id2);
+  assert.match(log2, /shown in pi:1/, "a window still running a session gets the line shown, not typed");
+  assert.doesNotMatch(log2, /typed into/);
+});
+
+// ---------------------------------------------------------------- the kill -9
+
+test("kill -9 mid-swap: the guard notices, EM comes back, the resume line prints", async () => {
+  const gate = join(root, `gate-${tick}`);
+  rmSync(gate, { force: true });
+
+  const id = requestId((await pibar(["ask"])).stdout);
+  // The run is frozen inside `splash-ctl up` — the exact moment the box has no
+  // engine and the delegate leg has not started. The guard is submitted WITHOUT
+  // the gate, so its own restore can proceed once it takes over.
+  // A long lease on purpose: the takeover this case asserts is the DEAD PID,
+  // not an expired lease, and the log line says which.
+  const guard = spawnPibar(["guard", id], { env: { PIBAR_LEASE_S: "60", PIBAR_STARTUP_S: "30", PIBAR_GRACE_S: "120" } });
+  const run = spawnPibar(["run", id], { env: { FAKE_UP_GATE: gate, PIBAR_LEASE_S: "60" } });
+
+  await waitFor("the run to be blocked in `up` with EM already stopped",
+    () => served() === "" && verbs().includes("up"));
+
+  run.kill("SIGKILL");
+  // The gate is never opened: the splash-ctl the killed conductor left behind
+  // gives up on its own, so it cannot race the guard's own restore.
+  await waitFor("the guard to take over",
+    () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("guard: takeover"), 30000);
+  await waitFor("the guard to finish the exit rule", () => phaseIs(id, "failed"), 30000);
+
+  const log = readLog(id);
+  assert.equal(served(), EM, "the box ends with EM serving the main leg");
+  assert.match(log, /guard: takeover — conductor pid \d+ is gone/);
+  assert.match(log, /ACCEPT  leg=EM .*restored/);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.equal(readState(id).phase, "failed");
+  assert.match(readState(id).result.exit, /conductor pid \d+ is gone/);
+
+  await waitFor("the guard to exit", () => guard.exitCode !== null, 15000);
+  rmSync(gate, { force: true });
+});
+
+// ---------------------------------------------------------------- the bad legs
+
+test("ED never starts: EM IS DOWN is said out loud and the resume line still prints", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const ran = await pibar(["run", id], { env: { FAKE_UP_FAILS: "1" } });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+
+  assert.match(log, /ED start failed/);
+  assert.match(log, /EM IS DOWN on/);
+  assert.match(log, /start it by hand/);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.equal(readState(id).phase, "failed");
+});
+
+test("ED comes up on the main leg weights: the swap aborts instead of reviewing on EM", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const ran = await pibar(["run", id], { env: { FAKE_UP_IGNORES_MODEL: "1" } });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+
+  assert.match(log, /ED came up on the MAIN leg weights/);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.equal(readState(id).phase, "failed");
+  assert.equal(served(), EM);
+});
+
+test("the dummy turn failing still ends with EM up and a resume line", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  writeFileSync(join(stateDir, "fail_turn"), "on");
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+
+  assert.match(log, /dummy turn FAILED/);
+  assert.match(log, /ACCEPT  leg=EM .*restored/);
+  assert.match(log, /RESUME  pi --session/);
+});
+
+// ---------------------------------------------------------------- the exit rule
+
+test("restore from a box left on the delegate weights uses restart, not up", async () => {
+  serve(ED);
+  const id = requestId((await pibar(["ask"])).stdout);
+  // `ask` refuses to swap away from a wrong-model EM, so pin the state by hand:
+  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify({
+    phase: "ed_ready", phase_at: 0, history: [], lease: {}, timing: {}, log: "",
+    request: { id, role: "reviewer", repo: REPO, deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "Splash", port: port, model: EM }, ed: { provider: "Splash", port: port, model: ED } },
+  }));
+
+  const r = await pibar(["restore"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(verbs().includes("restart"),
+    "`up` no-ops on a ready server: printing 'restoring EM' over a 27B would be a lie");
+  assert.equal(served(), EM);
+  assert.match(readLog(id), /ACCEPT  leg=EM .*restored/);
+});
+
+test("doctor finds the stalled request and --fix brings EM back", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify({
+    phase: "em_stopped", phase_at: 0, history: [], lease: { holder: "run/999999", expires_at: 1 },
+    timing: {}, log: "", request: { id, role: "reviewer", deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "Splash", port: port, model: EM }, ed: {} },
+  }));
+  serve("");
+
+  const seen = await pibar(["doctor"]);
+  assert.equal(seen.status, 0, seen.stderr);
+  assert.match(seen.stdout, new RegExp(`STALLED  ${id}`));
+
+  const fixed = await pibar(["doctor", "--fix"]);
+  assert.equal(fixed.status, 0, fixed.stderr);
+  assert.equal(served(), EM);
+  assert.equal(readState(id).phase, "failed");
+  assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
+});
+
+// ---------------------------------------------------------------- preconditions
+
+test("pre-flight refuses before touching anything, and says why", async () => {
+  const cases = [
+    { name: "engine down", env: {}, seed: () => serve(""), code: 3, why: /no engine answers/ },
+    { name: "EM on the wrong weights", env: {}, seed: () => serve(ED), code: 3, why: /not the main leg/ },
+    { name: "engine busy", env: {}, seed: () => writeFileSync(join(stateDir, "busy"), "1"), code: 4, why: /not idle/ },
+    { name: "another live session", env: { FAKE_PI_PIDS: "4242 5150" }, seed: () => {}, code: 5, why: /exactly one live pi session/ },
+    { name: "a bystander engine is resident", env: { FAKE_BYSTANDERS: "8080" }, seed: () => {}, code: 6, why: /second engine is resident/ },
+  ];
+  for (const row of cases) {
+    row.seed();
+    const r = await pibar(["ask"], { env: row.env });
+    assert.equal(r.status, row.code, `${row.name}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, row.why, row.name);
+    assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+      `${row.name}: a refused ask must not have stopped anything`);
+    assert.deepEqual(readdirSync(join(home, "state")), [], `${row.name}: a refused ask writes no state`);
+    rmSync(join(stateDir, "busy"), { force: true });
+    serve(EM);
+  }
+});
+
+test("the sampling knobs a stray shell left behind never reach the server", async () => {
+  const stray = { TEMPERATURE: "0.9", TOP_P: "0.8", TOP_K: "40", SEED: "7", CTX: "128K" };
+  const id = requestId((await pibar(["ask"], { env: stray })).stdout);
+  assert.equal((await pibar(["run", id], { env: stray })).status, 0);
+
+  const ups = callsText().split("\n").filter((line) => line.startsWith("cmd=up"));
+  assert.ok(ups.length >= 2, "expected both legs to be started");
+  for (const line of ups) {
+    for (const knob of ["TEMPERATURE", "TOP_P", "TOP_K", "SEED", "CTX"]) {
+      assert.match(line, new RegExp(`${knob}=( |$)`), `a stray ${knob} reached the shared settings: ${line}`);
+    }
+  }
+  assert.match(ups.join("\n"), new RegExp(`cmd=up port=${port} MODEL=${ED}`));
+  assert.match(ups.join("\n"), new RegExp(`cmd=up port=${port} MODEL=${EM}`));
+});

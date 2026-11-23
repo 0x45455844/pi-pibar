@@ -1,0 +1,726 @@
+#!/usr/bin/env bash
+# pibar — the same-box conductor: one resident engine, swapped.
+#
+#   pibar ask [--dry-run] [--task FILE] [--role R] [--repo DIR] [--deadline S]
+#   pibar run   <id>     the detached one-shot: advances the phase machine
+#   pibar guard <id>     the second one-shot: the exit rule if `run` dies
+#   pibar status         latest request, its phase, and what is resident
+#   pibar doctor [--fix] [--clean]   reconcile stalled state; prune dead jobs
+#   pibar restore        the exit rule, by hand, now
+#   pibar main [--session ID]        the escape hatch: splash-up, by hand
+#
+# Schema B (spike P3, Decided 11/13): BOTH legs are provider `Splash` on :8100 —
+# one server, weights swapped. EM is the main leg (…Flash-Next…), ED the delegate
+# leg (…27B…). There is no second engine: two do not fit on 128 GB.
+#
+# The one non-negotiable (Decided 9): on EVERY exit path — success, ED never
+# ready, deadline, SIGKILL — EM is up again and a resume line is printed. TWO
+# processes make that true, because no trap catches SIGKILL and launchd does not
+# respawn a killed `submit` job (measured on this box, macOS 27.2: the label
+# lingered at status -9 and no new pid appeared). So `run` advances the machine
+# and `guard` runs the exit rule when `run`'s pid is gone or its lease expired.
+#
+# Neither ever removes its OWN launchd label: `launchctl remove` kills a running
+# job (measured, same box), so `run` removes the guard's label, `guard` removes
+# run's, and `pibar doctor --clean` prunes whatever is left.
+#
+# A launchd one-shot starts with PATH=/usr/bin:/bin:/usr/sbin:/sbin and NONE of
+# the submitting session's environment, so engine paths are absolute through
+# $CTL, and everything the run needs is in the state file, never in the air.
+#
+# Seams (env). The suite uses them to run the whole machine against fake engines:
+#   PIBAR_HOME        state+log root        default ~/Library/Application Support/pibar
+#   PIBAR_CTL         dir holding *-ctl; PREPENDED to PATH, which is also how the
+#                     suite shadows ps / tmux / lsof / vm_stat
+#   PIBAR_PROVIDER PIBAR_PORT PIBAR_HOST PIBAR_EM_MODEL PIBAR_ED_MODEL
+#   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
+#   PIBAR_DEADLINE_S  PIBAR_LEASE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX
+#   PIBAR_READY_S   how long a leg may take to answer /v1/models   900
+#   PIBAR_STARTUP_S   how long the guard waits for `run` to take the lease
+#   PIBAR_SUBMIT      launchctl | none (none: print the job command, submit nothing)
+#
+# State lives OUTSIDE the working tree on purpose: `git clean -fdx` deletes
+# ignored files, and a clean during a swap would erase the only record that the
+# box is standing with no engine.
+
+set -uo pipefail
+
+# Resolve $0 through a symlink: ~/.local/bin/pibar is a link into this repo, and
+# dirname of the link would point LIB at ~/.local/bin.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case "$link" in
+    /*) self="$link" ;;
+    *)  self=$(dirname -- "$self")/"$link" ;;
+  esac
+done
+HERE=$(cd "$(dirname "$self")" && pwd)
+LIB="$HERE/../lib"
+
+HOME_DIR="${PIBAR_HOME:-$HOME/Library/Application Support/pibar}"
+CTL="${PIBAR_CTL:-$HOME/.local/bin}"
+PROVIDER="${PIBAR_PROVIDER:-Splash}"
+PORT="${PIBAR_PORT:-8100}"
+HOST="${PIBAR_HOST:-127.0.0.1}"
+EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
+ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
+OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
+DEADLINE_S="${PIBAR_DEADLINE_S:-3600}"
+LEASE_S="${PIBAR_LEASE_S:-180}"
+POLL_S="${PIBAR_POLL_S:-2}"
+SETTLE_MAX="${PIBAR_SETTLE_MAX:-90}"
+READY_S="${PIBAR_READY_S:-900}"
+STARTUP_S="${PIBAR_STARTUP_S:-120}"
+GRACE_S="${PIBAR_GRACE_S:-900}"
+LABEL_PREFIX="${PIBAR_LABEL_PREFIX:-com.dykzei.pibar}"
+SUBMIT="${PIBAR_SUBMIT:-launchctl}"
+PY="${PIBAR_PY:-$(command -v python3 || echo /usr/bin/python3)}"
+STATE_DIR="$HOME_DIR/state"
+LOG_DIR="$HOME_DIR/log"
+TIMINGS="$HOME_DIR/timings.tsv"
+# Every engine knob a stray shell could leave behind. `splash-ctl up` / `strata-ctl
+# up` apply these to the server's SHARED settings, so a conductor that inherited
+# someone's TEMPERATURE or CTX would silently re-aim the next main session.
+SCRUB="TEMPERATURE TOP_P TOP_K MIN_P SEED CTX MAX_CONTEXT PRESENCE_PENALTY FREQUENCY_PENALTY"
+
+PATH="$CTL:$PATH"
+
+# Per-request context, set by open_request.
+ID="" STATE_FILE="" LOG="" WHO="pibar" RUNNER=""
+
+# --------------------------------------------------------------- small helpers
+
+now() { date +%s; }
+dur() { "$PY" -c 'import time,sys;print(f"{time.time()-float(sys.argv[1]):.1f}")' "$1"; }
+
+log() {
+  local line
+  line="$(date -u '+%H:%M:%S')  [$WHO]  $*"
+  [ -n "$LOG" ] && printf '%s\n' "$line" >>"$LOG"
+  printf '%s\n' "$line"
+}
+
+st()      { "$PY" "$LIB/state.py" get "$STATE_FILE" "$1" "${2:-}"; }
+st_set()  { "$PY" "$LIB/state.py" set "$STATE_FILE" "$@"; }
+st_phase(){ "$PY" "$LIB/state.py" phase "$STATE_FILE" "$1"; log "phase -> $1"; }
+
+lease_take()  { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$RUNNER" "$LEASE_S"; }
+lease_force() { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$1" "$LEASE_S"; }
+lease_release() { st_set "lease.holder=" "lease.expires_at=0"; }
+
+# A conductor whose lease was taken is NOT the writer any more: two processes
+# swapping one engine is worse than the crash that woke the guard.
+lease_renew() {
+  [ -n "$RUNNER" ] || return 0
+  "$PY" "$LIB/state.py" renew "$STATE_FILE" "$RUNNER" "$LEASE_S" >/dev/null 2>&1 && return 0
+  log "lease held by $(st lease.holder) — standing down, the guard owns this swap"
+  exit 5
+}
+
+key_of() { "$CTL/splash-ctl" key --show "$PORT" 2>/dev/null | head -1; }
+
+served_id() { # timeout -> prints the id the engine really serves
+  "$PY" "$LIB/engine.py" served-id --host "$HOST" --port "$PORT" --key "${1:-}" \
+    --timeout "${2:-5}" 2>/dev/null
+}
+
+# The engines spell the same weights differently, so "is this the model I asked
+# for?" is answered on family and quant, not on the whole string.
+sig() {
+  local s
+  s=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  case "$s" in *flash-next*) printf flash ;; *27b*) printf 27b ;; *) printf other ;; esac
+  printf /
+  case "$s" in *q4*) printf q4 ;; *q6*) printf q6 ;; *q8*) printf q8 ;; *) printf '?' ;; esac
+  printf '\n'
+}
+same_weights() { [ -n "$1" ] && [ "$(sig "$1")" = "$(sig "$2")" ]; }
+
+# Decided 13: one provider name for both legs, so the ONLY control that says
+# which box served a round is this line. The pid is the local serve process:
+# a silent run on the remote box cannot produce one.
+accept_line() { # leg model pid note
+  log "ACCEPT  leg=$1 provider=$PROVIDER model=$2 port=$PORT base=$HOST:$PORT pid=${3:-?} $4"
+}
+
+serve_pid() { "$CTL/splash-ctl" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
+
+# ------------------------------------------------------- engine verbs (schema B)
+
+# Commands as STRINGS, so a dry run prints exactly what the run will execute.
+cmd_stop() { printf '%s' "$CTL/splash-ctl stop $PORT"; }
+cmd_up()   { # model
+  local scrub="" name
+  for name in $SCRUB; do scrub="$scrub -u $name"; done
+  printf 'env%s MODEL=%s %s/splash-ctl up %s' "$scrub" "'$1'" "$CTL" "$PORT"
+}
+cmd_restart() {
+  local scrub="" name
+  for name in $SCRUB; do scrub="$scrub -u $name"; done
+  printf 'env%s MODEL=%s %s/splash-ctl restart %s' "$scrub" "'$1'" "$CTL" "$PORT"
+}
+
+run_cmd() { # description, command string
+  local out rc
+  log "exec: $2"
+  out=$(eval "$2" 2>&1)
+  rc=$?
+  if [ -n "$out" ]; then
+    printf '%s\n' "$out" | while IFS= read -r line; do log "  | $line"; done
+  fi
+  [ "$rc" = 0 ] || log "  ! exit $rc ($1)"
+  return "$rc"
+}
+
+wait_ready() { # timeout -> served id
+  local lim="$1" key t0 id
+  key=$(key_of)
+  t0=$(now)
+  while :; do
+    id=$(served_id "$key" 5) || id=""
+    if [ -n "$id" ]; then printf '%s' "$id"; return 0; fi
+    lease_renew
+    [ "$(( $(now) - t0 ))" -ge "$lim" ] && { printf ''; return 1; }
+    sleep "$POLL_S"
+  done
+}
+
+# Reclaimable memory, for timing the purge after a stop. Page size is 16 KiB on
+# Apple Silicon, "Pages tag-store free:" also matches /free/, and the counts end
+# the line — so take $NF and skip the tag-store row.
+free_gb() {
+  vm_stat | awk '/page size/{if (match($0,/[0-9]+/)) ps=substr($0,RSTART,RLENGTH)}
+    /^Pages free:/{f=$NF} /^Pages speculative:/{s=$NF} /^Pages purgeable:/{p=$NF}
+    END{print (f+s+p)*(ps?ps:4096)/1073741824}'
+}
+wait_settle() { # -> GB free when it stops climbing
+  local prev=0 cur=0 flat=0 i=0
+  while [ "$i" -lt "$SETTLE_MAX" ]; do
+    cur=$(free_gb)
+    if "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])-float(sys.argv[2])<0.2 else 1)' \
+        "$cur" "$prev"; then
+      flat=$((flat + 1))
+      [ "$flat" -ge 2 ] && { printf '%.1f' "$cur"; return 0; }
+    else
+      flat=0
+    fi
+    prev="$cur"
+    sleep "$POLL_S"
+    i=$((i + 1))
+  done
+  printf '%.1f' "$cur"
+}
+
+# ------------------------------------------------------------------- pre-flight
+
+# A live pi session shows up as a bare `pi` in ps. `pgrep -x pi` does NOT find
+# it: the process title carries a trailing space, so -x never matches and the
+# gate would pass with ten sessions running. Measured on this box.
+live_sessions() { ps -axo pid=,args= | awk '$2=="pi"{print $1}'; }
+
+bystanders() { # listeners on ports this schema does not own
+  local p out=""
+  for p in $OTHER_PORTS; do
+    if [ -n "$(lsof -nP -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null | head -1)" ]; then
+      out="$out $p"
+    fi
+  done
+  printf '%s' "${out# }"
+}
+
+preflight() { # read-only; refuses before anything is stopped
+  local key id state sessions other
+  key=$(key_of)
+  id=$(served_id "$key" 5) || id=""
+  if [ -z "$id" ]; then
+    log "PRECHECK FAIL  no engine answers on $HOST:$PORT — nothing to swap away from"
+    log "  start it first: $(cmd_up "$EM_MODEL")"
+    return 3
+  fi
+  if ! same_weights "$id" "$EM_MODEL"; then
+    log "PRECHECK FAIL  :$PORT serves $id, not the main leg $(sig "$EM_MODEL") ($EM_MODEL)"
+    return 3
+  fi
+  accept_line EM "$id" "$(serve_pid)" "resolved now (pre-flight)"
+
+  state=$("$PY" "$LIB/engine.py" busy --host "$HOST" --port "$PORT" --key "$key")
+  if [ "$state" != idle ]; then
+    log "PRECHECK FAIL  the engine is not idle ($state) — someone is mid-turn"
+    return 4
+  fi
+
+  sessions=$(live_sessions | tr '\n' ' ')
+  if [ "$(printf '%s' "$sessions" | wc -w | tr -d ' ')" != 1 ]; then
+    log "PRECHECK FAIL  expected exactly one live pi session (SM itself), found: $sessions"
+    log "  a swap stops the engine under every one of them"
+    return 5
+  fi
+
+  other=$(bystanders)
+  if [ -n "$other" ]; then
+    log "PRECHECK FAIL  a second engine is resident on: $other — two do not fit"
+    return 6
+  fi
+  log "PRECHECK  ok — EM $PROVIDER/$id on :$PORT, idle, one session, no bystander"
+  return 0
+}
+
+# ------------------------------------------------------------------- the resume
+
+tmux_inject() { # the resume line, into SM's window if it is a shell again
+  local target line pane_cmd
+  target=$(st parent.tmux)
+  line="$1"
+  [ -n "$target" ] || return 0
+  tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 0; }
+  pane_cmd=$(tmux display-message -p -t "$target" '#{pane_current_command}' 2>/dev/null)
+  case "$pane_cmd" in
+    zsh | bash | sh | login)
+      # Typed, not executed: the human decides when to come back.
+      tmux send-keys -t "$target" -l "$line" 2>/dev/null &&
+        log "  typed into $target (no Enter — press it)" ;;
+    *)
+      tmux display-message -t "$target" -p "pibar: $line" 2>/dev/null &&
+        log "  shown in $target (a session is still running there; nothing typed)" ;;
+  esac
+  return 0
+}
+
+resume_line() {
+  local sid cwd em_id
+  sid=$(st parent.session_id)
+  cwd=$(st parent.cwd)
+  em_id=$(st engine.em.model)
+  log "RESUME  pi --session $sid   # cwd=$cwd  EM=$PROVIDER/${em_id:-NONE}@$HOST:$PORT"
+  tmux_inject "pi --session $sid"
+}
+
+# ------------------------------------------------------------------ the exit rule
+
+# Idempotent, reentrant-safe, and the last thing both one-shots do. Safe to run
+# twice: `up` no-ops on a ready server, so a wrong-model EM needs the restart.
+EXIT_DONE=0
+exit_rule() { # reason, terminal phase (done|failed)
+  local reason="$1" phase="${2:-failed}" holder
+  [ "$EXIT_DONE" = 1 ] && return 0
+  EXIT_DONE=1
+  holder=$(st lease.holder)
+  if [ -n "$RUNNER" ] && [ -n "$holder" ] && [ "$holder" != "$RUNNER" ]; then
+    log "exit rule: lease belongs to $holder — standing down, not touching engines"
+    return 0
+  fi
+  log "exit rule ($reason)"
+  restore_em
+  resume_line
+  timing_row "$phase"
+  lease_release
+  st_set "result.exit=$reason"
+  st_phase "$phase"
+  return 0
+}
+
+restore_em() {
+  local key id t0
+  t0=$(now)
+  key=$(key_of)
+  id=$(served_id "$key" 5) || id=""
+  if same_weights "$id" "$EM_MODEL"; then
+    log "EM is already up on the main leg: $PROVIDER:$PORT serving $id"
+    accept_line EM "$id" "$(serve_pid)" "restored"
+    st_set "engine.em.model=$id"
+    return 0
+  fi
+  [ -n "$id" ] && log ":$PORT answers $(sig "$id") ($id), not the main leg — restarting"
+  if [ -n "$id" ]; then
+    run_cmd "restart EM" "$(cmd_restart "$EM_MODEL")" || true
+  else
+    run_cmd "start EM" "$(cmd_up "$EM_MODEL")" || true
+  fi
+  id=$(wait_ready "$READY_S") || id=""
+  if [ -n "$id" ] && ! same_weights "$id" "$EM_MODEL"; then
+    log "still $(sig "$id") after up — forcing the restart"
+    run_cmd "restart EM" "$(cmd_restart "$EM_MODEL")" || true
+    id=$(wait_ready "$READY_S") || id=""
+  fi
+  st_set "engine.em.model=${id:-}" "timing.em_ready_s=$(dur "$t0")"
+  if [ -n "$id" ]; then
+    accept_line EM "$id" "$(serve_pid)" "restored"
+  else
+    # The one outcome Decided 9 calls unacceptable: say it in those words.
+    log "EM IS DOWN on :$PORT — start it by hand: $(cmd_up "$EM_MODEL")"
+  fi
+}
+
+timing_row() { # the terminal phase, not the one the state file still holds
+  local row
+  row=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
+    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$ID" "$(st request.role)" "${1:-$(st phase)}" \
+    "$(st result.exit)" "$(st timing.em_stop_s)" "$(st timing.ram_settle_s)" \
+    "$(st timing.ed_ready_s)" "$(st timing.em_ready_s)")
+  printf '%s\n' "$row" >>"$TIMINGS" 2>/dev/null || true
+  log "TIMING  $(printf '%s\n' "$row" | tr '\t' ' ')"
+}
+
+# ------------------------------------------------------------------- the machine
+
+open_request() {
+  ID="$1"
+  STATE_FILE="$STATE_DIR/$ID.json"
+  LOG="$LOG_DIR/$ID.log"
+  [ -f "$STATE_FILE" ] || { echo "pibar: no such request: $STATE_FILE" >&2; exit 2; }
+  mkdir -p "$LOG_DIR"
+}
+
+cmd_run() {
+  WHO="run"
+  open_request "$1"
+  RUNNER="run/$$"
+  EXIT_DONE=0
+  trap 'exit_rule "signal"' INT TERM
+  trap 'rc=$?; [ "$EXIT_DONE" = 1 ] || exit_rule "conductor died at phase $(st phase)"; exit $rc' EXIT
+  lease_take
+  st_set "run.pid=$$" "run.started_at=$(now)" "log=$LOG"
+
+  local key id t0 rate
+
+  # --- EM down -------------------------------------------------------------
+  t0=$(now)
+  st_phase em_stopped
+  run_cmd "stop EM" "$(cmd_stop)" || { exit_rule "EM stop failed"; return 1; }
+  st_set "timing.em_stop_s=$(dur "$t0")"
+
+  t0=$(now)
+  local gb
+  gb=$(wait_settle)
+  st_set "timing.ram_settle_s=$(dur "$t0")"
+  log "RAM settled at ${gb} GB reclaimable"
+
+  # --- ED up ---------------------------------------------------------------
+  st_phase ed_loading
+  t0=$(now)
+  run_cmd "start ED" "$(cmd_up "$ED_MODEL")" || { exit_rule "ED start failed"; return 1; }
+  key=$(key_of)
+  id=$(wait_ready "$READY_S") || id=""
+  if [ -z "$id" ]; then
+    log "ED never answered on :$PORT within ${READY_S} s"
+    exit_rule "ED never ready"
+    return 1
+  fi
+  st_set "timing.ed_ready_s=$(dur "$t0")" "engine.ed.model=$id" \
+    "engine.ed.resolved_from=/v1/models"
+  st_phase ed_ready
+  accept_line ED "$id" "$(serve_pid)" "resolved after ready"
+  if same_weights "$id" "$EM_MODEL"; then
+    log "ED came up on the MAIN leg weights — MODEL did not reach the server"
+    exit_rule "ED served the wrong weights"
+    return 1
+  fi
+
+  # --- the dummy turn: a task that cannot fail -----------------------------
+  st_phase running
+  t0=$(now)
+  if rate=$("$PY" "$LIB/engine.py" turn --host "$HOST" --port "$PORT" --key "$key" \
+      --model "$id" --tokens "${PIBAR_DUMMY_TOKENS:-512}" 2>&1); then
+    log "dummy turn: $(printf '%s' "$rate" | tr '\t' ' ')  (s, prompt tok, tok/s)"
+    st_set "timing.dummy_turn_s=$(printf '%s' "$rate" | cut -f1)"
+  else
+    log "dummy turn FAILED: $rate"
+    exit_rule "dummy turn failed"
+    return 1
+  fi
+  st_set "timing.delegate_wall_s=$(dur "$t0")" "result.findings=0"
+
+  # --- back to EM ----------------------------------------------------------
+  st_phase ed_stopped
+  t0=$(now)
+  run_cmd "stop ED" "$(cmd_stop)" || { exit_rule "ED stop failed"; return 1; }
+  st_set "timing.ed_stop_s=$(dur "$t0")" 
+  st_phase em_starting
+  EXIT_DONE=0
+  exit_rule "swap complete" done
+  job_remove "$(label_for "$ID")"
+  return 0
+}
+
+# ------------------------------------------------------------------- the guard
+
+cmd_guard() {
+  WHO="guard"
+  open_request "$1"
+  RUNNER="guard/$$"
+  local t0 deadline holder pid ph reason
+  t0=$(now)
+  deadline=$((DEADLINE_S + GRACE_S))
+  log "guard up (lease ttl ${LEASE_S}s, deadline ${deadline}s)"
+
+  while :; do
+    ph=$(st phase)
+    case "$ph" in
+      done | failed) log "guard: phase=$ph, nothing to restore"; return 0 ;;
+    esac
+    holder=$(st lease.holder)
+    reason=""
+    case "$holder" in
+      run/*)
+        pid="${holder#run/}"
+        kill -0 "$pid" 2>/dev/null || reason="conductor pid $pid is gone"
+        [ "$(st lease.expires_at)" -lt "$(now)" ] && reason="$reason; lease expired"
+        ;;
+      guard/*) ;;                      # ours: mid-takeover
+      "")                              # run has not started yet
+        [ "$(( $(now) - t0 ))" -ge "$STARTUP_S" ] &&
+          reason="conductor never took the lease within ${STARTUP_S}s" ;;
+      *) reason="lease held by $holder" ;;
+    esac
+    if [ -n "$reason" ]; then
+      log "guard: takeover — $reason"
+      lease_force "$RUNNER"
+      EXIT_DONE=0
+      exit_rule "guard: $reason"
+      job_remove "$(label_for "$ID")"
+      return 1
+    fi
+    [ "$(( $(now) - t0 ))" -ge "$deadline" ] && {
+      log "guard: deadline ($deadline s) reached with phase=$ph"
+      lease_force "$RUNNER"
+      EXIT_DONE=0
+      exit_rule "guard: deadline"
+      job_remove "$(label_for "$ID")"
+      return 1
+    }
+    sleep "${PIBAR_GUARD_POLL_S:-2}"
+  done
+}
+
+# ---------------------------------------------------------------- launchd jobs
+
+label_for() { printf '%s.%s' "$LABEL_PREFIX" "$1"; }
+
+job_submit() { # label, program args...
+  local label="$1"
+  shift
+  case "$SUBMIT" in
+    none)
+      log "would submit: $label -- $*"
+      return 0
+      ;;
+    launchctl)
+      mkdir -p "$LOG_DIR"
+      launchctl submit -l "$label" -o "$LOG_DIR/${label}.out" -e "$LOG_DIR/${label}.err" -- "$@"
+      log "submitted: $label"
+      ;;
+    *)
+      log "PIBAR_SUBMIT=$SUBMIT is not launchctl or none"
+      return 2
+      ;;
+  esac
+}
+
+# Never the caller's own label: `launchctl remove` kills a running job.
+job_remove() {
+  local label="$1"
+  [ "$SUBMIT" = launchctl ] || return 0
+  launchctl remove "$label" 2>/dev/null && log "removed job $label"
+  return 0
+}
+
+job_prune() {
+  local label id
+  launchctl list 2>/dev/null | awk -v p="$LABEL_PREFIX" '$0 ~ p {print $3}' | while IFS= read -r label; do
+    id="${label#$LABEL_PREFIX.}"
+    id="${id%.guard}"
+    if [ ! -f "$STATE_DIR/$id.json" ] ||
+      ! "$PY" "$LIB/state.py" stale "$STATE_DIR/$id.json" 2>/dev/null; then
+      launchctl remove "$label" 2>/dev/null && echo "pruned job $label"
+    fi
+  done
+}
+
+# ------------------------------------------------------------------- ask
+
+cmd_ask() {
+  WHO="ask"
+  local dry=0 role=reviewer task="" repo="$PWD" deadline="$DEADLINE_S" arg
+  while [ $# -gt 0 ]; do
+    arg="$1"
+    shift
+    case "$arg" in
+      --dry-run) dry=1 ;;
+      --role) role="$1"; shift ;;
+      --task) task="$1"; shift ;;
+      --repo) repo="$1"; shift ;;
+      --deadline) deadline="$1"; shift ;;
+      *) echo "pibar ask: unknown argument $arg" >&2; return 2 ;;
+    esac
+  done
+
+  ID="r-$(date +%Y-%m-%d-%H%M%S)"
+  STATE_FILE="$STATE_DIR/$ID.json"
+  if [ "$dry" = 1 ]; then
+    LOG="$LOG_DIR/dry-$ID.log"
+  else
+    LOG="$LOG_DIR/$ID.log"
+  fi
+  mkdir -p "$STATE_DIR" "$LOG_DIR"
+  log "pibar $ID — schema B, one provider $PROVIDER on :$PORT"
+
+  preflight || return $?
+
+  local key id
+  key=$(key_of)
+  id=$(served_id "$key" 5) || id=""
+  accept_line ED "$ED_MODEL" "?" "planned — resolved for real only after ED is ready"
+
+  log "plan:"
+  log "  $(cmd_stop)                                  # EM down"
+  log "  wait for RAM to stop climbing"
+  log "  $(cmd_up "$ED_MODEL")     # ED up"
+  log "  dummy turn on the resolved id, then the acceptance line"
+  log "  $(cmd_stop)                                  # ED down"
+  log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg"
+  log "  resume line, printed on every exit path"
+  log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
+  log "RESUME  pi --session ${PI_SESSION_ID:-<parent-id>}   # cwd=$repo  EM=$PROVIDER/$id@$HOST:$PORT"
+
+  if [ "$dry" = 1 ]; then
+    log "DRY RUN — no state file, no launchd job, no engine was touched"
+    return 0
+  fi
+
+  "$PY" "$LIB/state.py" new "$STATE_FILE" \
+    "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
+    "request.deadline_s=$deadline" \
+    "parent.session_id=${PI_SESSION_ID:-}" "parent.session_file=${PI_SESSION_FILE:-}" \
+    "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
+    "engine.em.provider=$PROVIDER" "engine.em.port=$PORT" "engine.em.model=$id" \
+    "engine.ed.provider=$PROVIDER" "engine.ed.port=$PORT" "engine.ed.model=" \
+    "log=$LOG" phase=requested "request.created_at=$(now)" || {
+    log "could not write the state file"
+    return 2
+  }
+  log "state: $STATE_FILE"
+  log "log:   $LOG"
+
+  job_submit "$(label_for "$ID").guard" "$HERE/pibar" guard "$ID"
+  job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID"
+  log "submitted; the box stops serving the moment the run starts."
+  log "watch it: tail -f '$LOG'"
+  return 0
+}
+
+tmux_target() {
+  [ -n "${TMUX:-}" ] || return 0
+  tmux display-message -p -t "${TMUX_PANE:-last}" '#{session_name}:#{window_name}' 2>/dev/null
+  return 0
+}
+
+# ----------------------------------------------------------------- status, doctor
+
+cmd_status() {
+  WHO="status"
+  local latest
+  mkdir -p "$STATE_DIR" "$LOG_DIR"
+  latest=$(ls -1t "$STATE_DIR"/*.json 2>/dev/null | head -1)
+  if [ -z "$latest" ]; then
+    echo "no request yet — state dir: $STATE_DIR"
+  else
+    ID=$(basename "$latest" .json)
+    STATE_FILE="$latest"
+    echo "request $ID"
+    echo "  phase    $(st phase)  ($(st phase_at))"
+    echo "  lease    $(st lease.holder)  expires $(st lease.expires_at)"
+    echo "  role     $(st request.role)  repo $(st request.repo)"
+    echo "  parent   $(st parent.session_id)  tmux $(st parent.tmux)"
+    echo "  EM       $(st engine.em.provider)/$(st engine.em.model):$(st engine.em.port)"
+    echo "  ED       $(st engine.ed.provider)/$(st engine.ed.model):$(st engine.ed.port)"
+    echo "  exit     $(st result.exit)"
+    echo "  log      $LOG_DIR/$ID.log"
+  fi
+  echo "engine now:"
+  "$CTL/splash-ctl" status "$PORT" 2>&1 | sed 's/^/  /'
+  local other
+  other=$(bystanders)
+  [ -n "$other" ] && echo "  bystander engine on: $other"
+  return 0
+}
+
+cmd_doctor() {
+  WHO="doctor"
+  local fix=0 clean=0 file
+  for arg in "$@"; do
+    case "$arg" in
+      --fix) fix=1 ;;
+      --clean) clean=1 ;;
+      *) echo "pibar doctor: unknown argument $arg" >&2; return 2 ;;
+    esac
+  done
+  mkdir -p "$STATE_DIR" "$LOG_DIR"
+  [ "$clean" = 1 ] && job_prune
+  for file in "$STATE_DIR"/*.json; do
+    [ -e "$file" ] || continue
+    if "$PY" "$LIB/state.py" stale "$file"; then
+      ID=$(basename "$file" .json)
+      STATE_FILE="$file"
+      echo "STALLED  $ID  phase=$(st phase) lease=$(st lease.holder) expires=$(st lease.expires_at)"
+      if [ "$fix" = 1 ]; then
+        LOG="$LOG_DIR/$ID.log"
+        RUNNER="doctor/$$"
+        lease_force "$RUNNER"
+        EXIT_DONE=0
+        exit_rule "doctor --fix"
+      fi
+    fi
+  done
+  return 0
+}
+
+cmd_restore() {
+  WHO="restore"
+  local latest
+  mkdir -p "$STATE_DIR" "$LOG_DIR"
+  latest=$(ls -1t "$STATE_DIR"/*.json 2>/dev/null | head -1)
+  [ -n "$latest" ] || { echo "no state file to restore against"; return 2; }
+  ID=$(basename "$latest" .json)
+  STATE_FILE="$latest"
+  LOG="$LOG_DIR/$ID.log"
+  RUNNER="restore/$$"
+  lease_force "$RUNNER"
+  EXIT_DONE=0
+  exit_rule "manual restore"
+}
+
+cmd_main() {
+  exec "$CTL/splash-up" "$@"
+}
+
+usage() {
+  sed -n '4,11p' "$self" | sed 's/^# \{0,1\}//'
+  cat <<TXT
+
+Seams and defaults:
+  PIBAR_HOME=$HOME_DIR
+  PIBAR_CTL=$CTL
+  PIBAR_PROVIDER=$PROVIDER PIBAR_PORT=$PORT PIBAR_HOST=$HOST
+  PIBAR_EM_MODEL=$EM_MODEL
+  PIBAR_ED_MODEL=$ED_MODEL
+TXT
+}
+
+main() {
+  local cmd="${1:-help}"
+  shift || true
+  case "$cmd" in
+    ask) cmd_ask "$@" ;;
+    run) cmd_run "$@" ;;
+    guard) cmd_guard "$@" ;;
+    status) cmd_status "$@" ;;
+    doctor) cmd_doctor "$@" ;;
+    restore) cmd_restore "$@" ;;
+    main) cmd_main "$@" ;;
+    help | -h | --help) usage ;;
+    *) echo "pibar: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"

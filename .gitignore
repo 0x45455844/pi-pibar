@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+# PIBAR_HOME defaults outside the tree (~/Library/Application Support/pibar) so a
+# `git clean -fdx` cannot delete the record of a swap in flight. If you point it
+# in here, these keep the tree clean — they are a belt, not the reason.
+state/
+log/
+timings.tsv

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Fake lsof: which bystander engine ports answer, per the suite.
+for arg in "$@"; do
+  case "$arg" in
+    -tiTCP:*) port=${arg#-tiTCP:}
+      for p in ${FAKE_BYSTANDERS:-}; do
+        [ "$p" = "$port" ] && echo 99999
+      done ;;
+  esac
+done
+exit 0
