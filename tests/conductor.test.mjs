@@ -431,9 +431,6 @@ test("a live conductor frozen with no load in progress is a wedge, and the grace
   const gate = join(root, `gate-wedge-${tick}`);
   rmSync(gate, { force: true });
   const id = requestId((await pibar(["ask"])).stdout);
-  // Frozen in `stop`, so nothing is loading: the launcher answers READY, and the
-  // only thing separating this from a slow load is that fact. The guard's own knob
-  // is 30 s; the conductor declares 3, and the takeover must follow the declaration.
   const guard = spawnPibar(["guard", id], {
     env: { PIBAR_LEASE_S: "2", PIBAR_WEDGE_S: "30", PIBAR_STARTUP_S: "30", PIBAR_GRACE_S: "120" },
   });
@@ -492,6 +489,38 @@ test("a load in progress is evidence, not a wedge: the guard holds off while the
   if (run.exitCode === null) run.kill("SIGKILL");
   if (guard.exitCode === null) guard.kill("SIGKILL");
   rmSync(gate, { force: true });
+});
+
+test("the dummy turn waits for a cold engine instead of aborting a healthy swap", async () => {
+  writeFileSync(join(stateDir, "slow_turn"), "2000");
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id], { env: { PIBAR_TURN_S: "1" } })).status, 1);
+  const log = readLog(id);
+  assert.match(log, /dummy turn FAILED/);
+  assert.match(log, /ACCEPT  leg=EM .*restored/);
+  assert.match(log, /RESUME  pi --session/);
+
+  resetHome();
+  serve(EM);
+  writeFileSync(join(stateDir, "slow_turn"), "2000");
+  const ok = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", ok], { env: { PIBAR_TURN_S: "10" } })).status, 0,
+    "a 2 s page-in is normal on a cold pack, not a failed swap");
+  assert.match(readLog(ok), /dummy turn: .*tok\/s/);
+});
+
+test("the resume line never comes out blank, and restore does not rewrite history", async () => {
+  const id = requestId((await pibar(["ask"], { env: { PI_SESSION_ID: "" } })).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  assert.match(readLog(id), /RESUME  pi --continue/);
+  assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --continue/);
+
+  // A finished request is history: `restore` may bring the engine up, but it does
+  // not get to relabel a completed swap as a failure.
+  assert.equal(readState(id).phase, "done");
+  assert.equal((await pibar(["restore"])).status, 0);
+  assert.equal(readState(id).phase, "done");
+  assert.match(readLog(id), /already reads done|already terminal/);
 });
 
 // ------------------------------------------- the invariant the guard leans on

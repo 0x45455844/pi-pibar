@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.4 KB → ok, AT the line cap: the next line evicts in the same edit — a number
+     At 120 / 7.2 KB → ok, AT the line cap: the next line evicts in the same edit — a number
      into a test that asserts it, a fact into the doc that uses it, proof into the commit message.
      Check: ~/.pi/scripts/doc-budget -->
 
