@@ -11,7 +11,7 @@ Usage:
   state.py get   FILE key[.sub] [default]         print one value ('' if unset)
   state.py set   FILE key=value [key=value ...]   merge values in
   state.py phase FILE PHASE                       set the phase, append history
-  state.py lease FILE HOLDER TTL_SECONDS          take the lease
+  state.py lease FILE HOLDER TTL_SECONDS [--force]  take the lease (refuses a live one)
   state.py renew FILE HOLDER TTL_SECONDS          bump it, exit 3 if not yours
   state.py stale FILE                             exit 0 unless phase is terminal
 
@@ -134,6 +134,9 @@ def main(argv):
         phase = argv[3]
         if phase not in PHASES:
             die(f"unknown phase {phase!r} (enum: {', '.join(PHASES)})")
+        current = state.get("phase")
+        if current in TERMINAL and current != phase:
+            die(f"already {current}; refusing to rewrite it as {phase}", 4)
         now = int(time.time())
         state["phase"] = phase
         state["phase_at"] = now
@@ -147,6 +150,11 @@ def main(argv):
 
     if cmd == "lease":
         holder, ttl = argv[3], int(argv[4])
+        force = "--force" in argv[5:]
+        held = state.get("lease") or {}
+        live = held.get("holder") and int(held.get("expires_at") or 0) > int(time.time())
+        if live and not force and held["holder"] != holder:
+            die(f"lease is held by {held['holder']} until {held['expires_at']}", 3)
         state["lease"] = {"holder": holder, "taken_at": int(time.time()),
                           "expires_at": int(time.time()) + ttl}
         save(path, state)

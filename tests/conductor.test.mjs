@@ -16,7 +16,7 @@
  * real guard that notices.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -55,12 +55,16 @@ after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-beforeEach(() => {
+function resetHome() {
   tick += 1;
   home = join(root, `home-${tick}`);
   mkdirSync(join(home, "state"), { recursive: true });
   mkdirSync(join(home, "log"), { recursive: true });
   calls = join(root, `calls-${tick}`);
+}
+
+beforeEach(() => {
+  resetHome();
   for (const junk of ["busy", "fail_turn", "slow_turn"]) rmSync(join(stateDir, junk), { force: true });
   serve(EM);
 });
@@ -209,10 +213,14 @@ test("the resume line is typed into a shell window and only shown to a live sess
   const id = requestId(asked.stdout);
   assert.equal((await pibar(["run", id])).status, 0);
   assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --session sess-parent-1/);
+  const log1 = readLog(id);
 
+  // A second request needs a clean home: one swap in flight, enforced.
+  resetHome();
+  serve(EM);
   const id2 = requestId((await pibar(["ask"])).stdout);
   assert.equal((await pibar(["run", id2], { env: { FAKE_PANE_CMD: "node" } })).status, 0);
-  assert.match(readLog(id), /typed into pi:1/);
+  assert.match(log1, /typed into pi:1/);
   const log2 = readLog(id2);
   assert.match(log2, /shown in pi:1/, "a window still running a session gets the line shown, not typed");
   assert.doesNotMatch(log2, /typed into/);
@@ -373,4 +381,105 @@ test("the sampling knobs a stray shell left behind never reach the server", asyn
   }
   assert.match(ups.join("\n"), new RegExp(`cmd=up port=${port} MODEL=${ED}`));
   assert.match(ups.join("\n"), new RegExp(`cmd=up port=${port} MODEL=${EM}`));
+});
+
+// ------------------------------------------------- one swap in flight, enforced
+
+test("a second ask is refused while a swap is in flight or left stalled", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const again = await pibar(["ask"]);
+  assert.equal(again.status, 7, again.stdout);
+  assert.match(again.stdout, /a swap is already in flight/);
+  assert.match(again.stdout, new RegExp(id));
+  assert.match(again.stdout, /pibar doctor --fix/);
+
+  // A dry run reads the box and changes nothing, so it stays available.
+  const dry = await pibar(["ask", "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+});
+
+test("a conductor whose lease is taken mid-flight stops touching the engine", async () => {
+  const gate = join(root, `gate-stolen-${tick}`);
+  rmSync(gate, { force: true });
+  const id = requestId((await pibar(["ask"])).stdout);
+  const run = spawnPibar(["run", id], { env: { FAKE_UP_GATE: gate, PIBAR_LEASE_S: "60" } });
+  await waitFor("the run to be blocked in `up`", () => served() === "" && verbs().includes("up"));
+
+  // What a guard takeover does to the state file, done by hand so the case is
+  // about the CONDUCTOR's side of the race and not about the guard's polling.
+  const stateFile = join(home, "state", `${id}.json`);
+  const stolen = spawnSync(process.env.PY || "python3",
+    [join(REPO, "lib", "state.py"), "lease", stateFile, "guard/999999", "60", "--force"],
+    { encoding: "utf8" });
+  assert.equal(stolen.status, 0, stolen.stderr);
+  writeFileSync(gate, "open");
+  await waitFor("the conductor to exit", () => run.exitCode !== null, 20000);
+
+  const log = readLog(id);
+  assert.match(log, /lease held by guard\/999999 — standing down/);
+  assert.match(log, /lease belongs to guard\/999999 — standing down, not touching engines/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), ["stop", "up"],
+    "after the lease is gone the conductor must not stop the engine the guard restored");
+  assert.notEqual(readState(id).phase, "done", "a stolen swap does not get to record itself as finished");
+  rmSync(gate, { force: true });
+});
+
+test("a live conductor with an expired lease gets the wedge grace, then is taken over", async () => {
+  const gate = join(root, `gate-wedge-${tick}`);
+  rmSync(gate, { force: true });
+  const id = requestId((await pibar(["ask"])).stdout);
+  // A short lease and a short grace: `splash-ctl up` on the 27B is minutes and
+  // cannot renew from inside itself, so a live pid must not be assumed dead.
+  const guard = spawnPibar(["guard", id], {
+    env: { PIBAR_LEASE_S: "2", PIBAR_WEDGE_S: "3", PIBAR_STARTUP_S: "30", PIBAR_GRACE_S: "120" },
+  });
+  const run = spawnPibar(["run", id], { env: { FAKE_UP_GATE: gate, PIBAR_LEASE_S: "2" } });
+
+  await waitFor("the guard to start the grace clock",
+    () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("wedged, grace 3s"), 20000);
+  assert.ok(!readLog(id).includes("guard: takeover"),
+    "an expired lease alone must not put a second writer on the engine");
+  await waitFor("the guard to take over after the grace",
+    () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("held no lease for 3s"), 20000);
+
+  await waitFor("the guard to finish the exit rule", () => phaseIs(id, "failed"), 30000);
+  assert.equal(served(), EM, "the box ends on the main leg even when the conductor was only slow");
+  assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
+  rmSync(gate, { force: true });
+  if (run.exitCode === null) run.kill("SIGKILL");
+  if (guard.exitCode === null) guard.kill("SIGKILL");
+});
+
+// ------------------------------------------------------ the cold-engine probe
+
+test("the dummy turn waits for a cold engine instead of aborting a healthy swap", async () => {
+  writeFileSync(join(stateDir, "slow_turn"), "2000");
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id], { env: { PIBAR_TURN_S: "1" } })).status, 1);
+  const log = readLog(id);
+  assert.match(log, /dummy turn FAILED/);
+  assert.match(log, /ACCEPT  leg=EM .*restored/);
+  assert.match(log, /RESUME  pi --session/);
+
+  resetHome();
+  serve(EM);
+  writeFileSync(join(stateDir, "slow_turn"), "2000");
+  const ok = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", ok], { env: { PIBAR_TURN_S: "10" } })).status, 0,
+    "a 2 s page-in is normal on a cold pack, not a failed swap");
+  assert.match(readLog(ok), /dummy turn: .*tok\/s/);
+});
+
+test("the resume line never comes out blank, and restore does not rewrite history", async () => {
+  const id = requestId((await pibar(["ask"], { env: { PI_SESSION_ID: "" } })).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  assert.match(readLog(id), /RESUME  pi --continue/);
+  assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --continue/);
+
+  // A finished request is history: `restore` may bring the engine up, but it does
+  // not get to relabel a completed swap as a failure.
+  assert.equal(readState(id).phase, "done");
+  assert.equal((await pibar(["restore"])).status, 0);
+  assert.equal(readState(id).phase, "done");
+  assert.match(readLog(id), /already reads done|already terminal/);
 });

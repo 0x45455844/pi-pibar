@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 109 / 6.1 KB → ok, eleven lines under the cap: the twelfth evicts in the same edit — a number
+     At 120 / 7.0 KB → ok, AT the line cap: the next line evicts in the same edit — a number
      into a test that asserts it, a fact into the doc that uses it, proof into the commit message.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -19,26 +19,31 @@ says a run was local.
 
 ## The exit rule is the product
 
-On **every** exit path — success, EM stop failed, ED never ready, ED served the
-wrong weights, the dummy turn failed, the deadline, `kill -9` — EM is up again
-and a resume line is printed. A box left with no engine is the only unacceptable
-outcome, and it is the one this session would otherwise discover by finding a
-locked-out terminal.
+On **every** exit path — success, EM stop failed, ED never ready, ED served the wrong
+weights, the dummy turn failed, the deadline, `kill -9` — EM is up again and a resume
+line is printed. A box left with no engine is the only unacceptable outcome, and the
+one you would otherwise discover as a locked-out terminal.
 
 Two processes make that true, because no trap catches `SIGKILL`:
 
 | | |
 |---|---|
-| `pibar run <id>` | advances the phase machine, holds the lease, renews it every poll |
-| `pibar guard <id>` | the exit rule if `run`'s pid is gone or its lease expired |
+| `pibar run <id>` | advances the phase machine under a lease it renews before every engine verb and every poll |
+| `pibar guard <id>` | the exit rule if `run`'s pid is gone; on an expired lease with a **live** pid it waits `PIBAR_WEDGE_S` first |
+
+The lease arbitrates in both directions. A dead pid is taken over at once; a live one
+is not, because `splash-ctl up` on the 27B is minutes of weights read from disk and
+cannot renew from inside itself, so it gets the wedge grace first. And a conductor
+that finds its lease gone stops mid-swap without touching the engine — stopping what
+the guard just restored is the exact failure the guard exists to catch.
 
 Three measured facts about `launchctl submit` on this box (macOS 27.2) set the shape:
-a killed one-shot is **not** respawned (the label lingered at status `-9`, no new
-pid); `launchctl remove` **kills** a running job, so no job ever removes its own
-label (`run` removes the guard's, `guard` removes run's, `doctor --clean` prunes
-the rest); and a submitted job starts with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`
-and **none** of the submitting session's environment, so every path is absolute
-and everything the run needs is in the state file, never in the air.
+a killed one-shot is **not** respawned (the label lingered at status `-9`, no new pid);
+`launchctl remove` **kills** a running job, so no job removes its own label (`run`
+takes the guard's, `guard` takes run's, `doctor --clean` prunes the rest); and a
+submitted job starts with `PATH=/usr/bin:/bin:/usr/sbin:/sbin` and **none** of the
+submitting session's environment — so paths are absolute and the state file, not the
+air, carries the request.
 
 ## Commands
 
@@ -51,22 +56,23 @@ and everything the run needs is in the state file, never in the air.
 | `pibar restore` | the exit rule, by hand, now |
 | `pibar main [--session ID]` | the escape hatch: `splash-up`, the command you would type yourself |
 
-Pre-flight refuses **before** stopping anything: no engine on the port, EM not on
-the main leg, the engine not idle (`/status`: `active_requests`, `admission.waiting`,
-`scheduler.queued`), more or less than one live `pi` session, or a second engine
-resident on `:8080`/`:8000`. The session probe is `ps -axo pid=,args= | awk
-'$2=="pi"'` — `pgrep -x pi` finds nothing on this box, because the process title
-carries a trailing space, so the documented gate would pass with ten sessions running.
+Pre-flight refuses **before** stopping anything: a swap already in flight or left
+stalled (`ask` exits 7 and points at `doctor`; `state.py lease` also refuses to steal a
+live lease), no engine on the port, EM not on the main leg, the engine not idle
+(`/status`: `active_requests`, `admission.waiting`, `scheduler.queued`), not exactly one
+live `pi` session, or a second engine resident on `:8080`/`:8000`. The session probe is
+`ps -axo pid=,args= | awk '$2=="pi"'`: `pgrep -x pi` finds nothing here, because the
+title carries a trailing space, so the gate the spike notes documented would pass with
+ten sessions running.
 
 ## Seams
 
-`PIBAR_HOME` (state+log root), `PIBAR_CTL` (dir holding `*-ctl`, **prepended to
-PATH** — which is how the suite shadows `ps`, `tmux`, `lsof`, `vm_stat`),
-`PIBAR_PROVIDER` `PIBAR_PORT` `PIBAR_HOST` `PIBAR_EM_MODEL` `PIBAR_ED_MODEL`
-`PIBAR_OTHER_PORTS` `PIBAR_DEADLINE_S` `PIBAR_LEASE_S` `PIBAR_POLL_S`
-`PIBAR_SETTLE_MAX` `PIBAR_READY_S` `PIBAR_STARTUP_S` `PIBAR_GRACE_S`
-`PIBAR_LABEL_PREFIX`, and `PIBAR_SUBMIT=launchctl|none` (`none` prints the job
-command and submits nothing — what `--dry-run` and the suite use).
+`PIBAR_HOME` (state+log root), `PIBAR_CTL` (dir holding `*-ctl`, **prepended to PATH**
+— how the suite shadows `ps`, `tmux`, `lsof`, `vm_stat`), `PIBAR_PROVIDER` `_PORT`
+`_HOST` `_EM_MODEL` `_ED_MODEL` `_OTHER_PORTS` `_DEADLINE_S` `_LEASE_S` `_POLL_S`
+`_SETTLE_MAX` `_READY_S` `_TURN_S` `_WEDGE_S` `_STARTUP_S` `_GRACE_S` `_LABEL_PREFIX`,
+and `PIBAR_SUBMIT=launchctl|none` (`none` prints the job command and submits nothing —
+what `--dry-run` and the suite use).
 
 State and log live in `$PIBAR_HOME`, default `~/Library/Application Support/pibar`,
 **outside the working tree**: `git clean -fdx` deletes ignored files, and a clean
@@ -85,9 +91,14 @@ the moment the box has no engine) ends with EM on the main leg, `guard: takeover
 leg weights aborts instead of reviewing on EM; restoring a box left on the
 delegate weights uses `restart`, because `up` no-ops on a ready server; the
 sampling knobs a stray shell left behind (`TEMPERATURE TOP_P TOP_K MIN_P SEED CTX
-MAX_CONTEXT …`) never reach the server, while `MODEL` always does; and the resume
-line is *typed* into a window that is a shell again and only *shown* to one that
-still holds a running session.
+MAX_CONTEXT …`) never reach the server, while `MODEL` always does; the resume line is
+*typed* into a window that is a shell again and only *shown* to one that still holds a
+running session, and falls back to `pi --continue` rather than an empty id; a second
+`ask` is refused while one is in flight; a conductor whose lease is taken mid-swap
+stops without touching the engine and does not get to record itself as `done`; a live
+conductor with an expired lease gets the grace before the takeover; and the dummy turn
+waits out a 2 s page-in (`slow_turn`) instead of aborting a healthy swap on a 10 s
+HTTP default.
 
 The two live gates stop the engine a session is sitting on, so **dykzei runs them
 between SM runs**, from a plain terminal, and the log path goes in the commit message:

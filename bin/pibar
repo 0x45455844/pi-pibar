@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--task FILE] [--role R] [--repo DIR] [--deadline S]
+#   pibar ask [--dry-run] [--task FILE] [--role R] [--repo DIR] [--deadline S] [--session ID]
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
@@ -36,6 +36,9 @@
 #   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
 #   PIBAR_DEADLINE_S  PIBAR_LEASE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX
 #   PIBAR_READY_S   how long a leg may take to answer /v1/models   900
+#   PIBAR_TURN_S    how long the dummy turn may take (cold page-in)   300
+#   PIBAR_WEDGE_S   grace a LIVE pid gets on an expired lease before the guard
+#                   calls it wedged; a DEAD pid is taken over at once
 #   PIBAR_STARTUP_S   how long the guard waits for `run` to take the lease
 #   PIBAR_SUBMIT      launchctl | none (none: print the job command, submit nothing)
 #
@@ -71,6 +74,14 @@ LEASE_S="${PIBAR_LEASE_S:-180}"
 POLL_S="${PIBAR_POLL_S:-2}"
 SETTLE_MAX="${PIBAR_SETTLE_MAX:-90}"
 READY_S="${PIBAR_READY_S:-900}"
+# The dummy turn IS the cold-engine probe: /ready answers before an mmap'd pack is
+# resident, so the first request pays the SSD. A 10 s default would abort a healthy
+# swap for paging in.
+TURN_S="${PIBAR_TURN_S:-300}"
+# How long a LIVE pid may hold an expired lease before the guard calls it wedged.
+WEDGE_S="${PIBAR_WEDGE_S:-600}"
+# The longest step that cannot renew from inside itself (`splash-ctl up` on the 27B).
+UNATTENDED_S="${PIBAR_UNATTENDED_S:-600}"
 STARTUP_S="${PIBAR_STARTUP_S:-120}"
 GRACE_S="${PIBAR_GRACE_S:-900}"
 LABEL_PREFIX="${PIBAR_LABEL_PREFIX:-com.dykzei.pibar}"
@@ -103,10 +114,18 @@ log() {
 
 st()      { "$PY" "$LIB/state.py" get "$STATE_FILE" "$1" "${2:-}"; }
 st_set()  { "$PY" "$LIB/state.py" set "$STATE_FILE" "$@"; }
-st_phase(){ "$PY" "$LIB/state.py" phase "$STATE_FILE" "$1"; log "phase -> $1"; }
+st_phase(){
+  if "$PY" "$LIB/state.py" phase "$STATE_FILE" "$1"; then
+    log "phase -> $1"
+  else
+    log "phase -> $1 REFUSED: the request already reads $(st phase)"
+  fi
+}
 
 lease_take()  { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$RUNNER" "$LEASE_S"; }
-lease_force() { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$1" "$LEASE_S"; }
+# Only a human, or the guard after it proved the conductor is gone, takes a lease
+# that somebody else is holding.
+lease_force() { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$1" "$LEASE_S" --force; }
 lease_release() { st_set "lease.holder=" "lease.expires_at=0"; }
 
 # A conductor whose lease was taken is NOT the writer any more: two processes
@@ -161,8 +180,13 @@ cmd_restart() {
   printf 'env%s MODEL=%s %s/splash-ctl restart %s' "$scrub" "'$1'" "$CTL" "$PORT"
 }
 
+# Every engine verb is a mutating act, so every one of them first proves the
+# caller still owns the swap. A conductor whose lease was taken is not the writer
+# any more, and stopping the engine the guard just restored is the exact failure
+# the guard exists to catch.
 run_cmd() { # description, command string
   local out rc
+  lease_renew
   log "exec: $2"
   out=$(eval "$2" 2>&1)
   rc=$?
@@ -178,9 +202,12 @@ wait_ready() { # timeout -> served id
   key=$(key_of)
   t0=$(now)
   while :; do
+    # Renew FIRST: the fast path — engine already answering — used to return
+    # without ever bumping the lease, so a run that swapped quickly still left
+    # its lease ageing out behind it.
+    lease_renew
     id=$(served_id "$key" 5) || id=""
     if [ -n "$id" ]; then printf '%s' "$id"; return 0; fi
-    lease_renew
     [ "$(( $(now) - t0 ))" -ge "$lim" ] && { printf ''; return 1; }
     sleep "$POLL_S"
   done
@@ -197,6 +224,7 @@ free_gb() {
 wait_settle() { # -> GB free when it stops climbing
   local prev=0 cur=0 flat=0 i=0
   while [ "$i" -lt "$SETTLE_MAX" ]; do
+    lease_renew
     cur=$(free_gb)
     if "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])-float(sys.argv[2])<0.2 else 1)' \
         "$cur" "$prev"; then
@@ -287,13 +315,20 @@ tmux_inject() { # the resume line, into SM's window if it is a shell again
   return 0
 }
 
-resume_line() {
-  local sid cwd em_id
+# The resume line is the payoff of the whole exit rule, so it must never come out
+# blank: with no parent id captured (ask run from a plain terminal, not from SM)
+# the honest line is `pi --continue`, which opens the newest session for the cwd.
+resume_cmd() {
+  local sid
   sid=$(st parent.session_id)
-  cwd=$(st parent.cwd)
-  em_id=$(st engine.em.model)
-  log "RESUME  pi --session $sid   # cwd=$cwd  EM=$PROVIDER/${em_id:-NONE}@$HOST:$PORT"
-  tmux_inject "pi --session $sid"
+  if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"; else printf 'pi --continue'; fi
+}
+
+resume_line() {
+  local cmd
+  cmd=$(resume_cmd)
+  log "RESUME  $cmd   # cwd=$(st parent.cwd)  EM=$PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
+  tmux_inject "$cmd"
 }
 
 # ------------------------------------------------------------------ the exit rule
@@ -316,7 +351,11 @@ exit_rule() { # reason, terminal phase (done|failed)
   timing_row "$phase"
   lease_release
   st_set "result.exit=$reason"
-  st_phase "$phase"
+  if [ "$phase" = keep ]; then
+    log "state left at $(st phase): this request was already terminal — EM was the question, not the record"
+  else
+    st_phase "$phase"
+  fi
   return 0
 }
 
@@ -399,6 +438,11 @@ cmd_run() {
   # --- ED up ---------------------------------------------------------------
   st_phase ed_loading
   t0=$(now)
+  # `splash-ctl up` waits for the server itself, and on the 27B that is minutes of
+  # weights read from disk. Nothing in this process renews during it, so say how
+  # long the lease may go unattended: the guard gives a live pid that much grace.
+  st_set "lease.unattended_max_s=$UNATTENDED_S"
+  lease_renew
   run_cmd "start ED" "$(cmd_up "$ED_MODEL")" || { exit_rule "ED start failed"; return 1; }
   key=$(key_of)
   id=$(wait_ready "$READY_S") || id=""
@@ -421,7 +465,7 @@ cmd_run() {
   st_phase running
   t0=$(now)
   if rate=$("$PY" "$LIB/engine.py" turn --host "$HOST" --port "$PORT" --key "$key" \
-      --model "$id" --tokens "${PIBAR_DUMMY_TOKENS:-512}" 2>&1); then
+      --model "$id" --tokens "${PIBAR_DUMMY_TOKENS:-512}" --timeout "$TURN_S" 2>&1); then
     log "dummy turn: $(printf '%s' "$rate" | tr '\t' ' ')  (s, prompt tok, tok/s)"
     st_set "timing.dummy_turn_s=$(printf '%s' "$rate" | cut -f1)"
   else
@@ -449,7 +493,7 @@ cmd_guard() {
   WHO="guard"
   open_request "$1"
   RUNNER="guard/$$"
-  local t0 deadline holder pid ph reason
+  local t0 deadline holder pid ph reason wedged_at=""
   t0=$(now)
   deadline=$((DEADLINE_S + GRACE_S))
   log "guard up (lease ttl ${LEASE_S}s, deadline ${deadline}s)"
@@ -463,9 +507,21 @@ cmd_guard() {
     reason=""
     case "$holder" in
       run/*)
+        # A dead pid is the case the guard exists for: take over at once. A LIVE
+        # pid with an expired lease is only evidence of a long step — `splash-ctl
+        # up` on the 27B is minutes and cannot renew from inside itself — so it
+        # gets a grace window first, or a healthy swap gets two writers on one
+        # engine, which is worse than the crash.
         pid="${holder#run/}"
-        kill -0 "$pid" 2>/dev/null || reason="conductor pid $pid is gone"
-        [ "$(st lease.expires_at)" -lt "$(now)" ] && reason="$reason; lease expired"
+        if ! kill -0 "$pid" 2>/dev/null; then
+          reason="conductor pid $pid is gone"
+        elif [ "$(st lease.expires_at)" -lt "$(now)" ]; then
+          [ -n "$wedged_at" ] || { wedged_at=$(now); log "guard: lease expired while pid $pid lives — wedged, grace ${WEDGE_S}s"; }
+          [ "$(( $(now) - wedged_at ))" -ge "$WEDGE_S" ] &&
+            reason="conductor pid $pid held no lease for ${WEDGE_S}s"
+        else
+          wedged_at=""
+        fi
         ;;
       guard/*) ;;                      # ours: mid-takeover
       "")                              # run has not started yet
@@ -541,7 +597,7 @@ job_prune() {
 
 cmd_ask() {
   WHO="ask"
-  local dry=0 role=reviewer task="" repo="$PWD" deadline="$DEADLINE_S" arg
+  local dry=0 role=reviewer task="" repo="$PWD" deadline="$DEADLINE_S" session="${PI_SESSION_ID:-}" arg
   while [ $# -gt 0 ]; do
     arg="$1"
     shift
@@ -551,9 +607,26 @@ cmd_ask() {
       --task) task="$1"; shift ;;
       --repo) repo="$1"; shift ;;
       --deadline) deadline="$1"; shift ;;
+      --session) session="$1"; shift ;;
       *) echo "pibar ask: unknown argument $arg" >&2; return 2 ;;
     esac
   done
+
+  # One file, one swap in flight, ever — enforced, not just written down. A second
+  # ask would put two conductors and two guards on one engine, and the second
+  # `lease_take` would silently steal the first's lease.
+  if [ "$dry" != 1 ]; then
+    local stalled="" f
+    for f in "$STATE_DIR"/*.json; do
+      [ -e "$f" ] || continue
+      "$PY" "$LIB/state.py" stale "$f" 2>/dev/null && stalled="$stalled $(basename "$f" .json)"
+    done
+    if [ -n "$stalled" ]; then
+      log "REFUSED  a swap is already in flight, or was left stalled:$stalled"
+      log "  look: pibar doctor    reconcile: pibar doctor --fix"
+      return 7
+    fi
+  fi
 
   ID="r-$(date +%Y-%m-%d-%H%M%S)"
   STATE_FILE="$STATE_DIR/$ID.json"
@@ -581,7 +654,7 @@ cmd_ask() {
   log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg"
   log "  resume line, printed on every exit path"
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
-  log "RESUME  pi --session ${PI_SESSION_ID:-<parent-id>}   # cwd=$repo  EM=$PROVIDER/$id@$HOST:$PORT"
+  log "RESUME  ${session:+pi --session $session}${session:-pi --continue}   # cwd=$repo  EM=$PROVIDER/$id@$HOST:$PORT"
 
   if [ "$dry" = 1 ]; then
     log "DRY RUN — no state file, no launchd job, no engine was touched"
@@ -591,7 +664,7 @@ cmd_ask() {
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
     "request.deadline_s=$deadline" \
-    "parent.session_id=${PI_SESSION_ID:-}" "parent.session_file=${PI_SESSION_FILE:-}" \
+    "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
     "engine.em.provider=$PROVIDER" "engine.em.port=$PORT" "engine.em.model=$id" \
     "engine.ed.provider=$PROVIDER" "engine.ed.port=$PORT" "engine.ed.model=" \
@@ -687,7 +760,13 @@ cmd_restore() {
   RUNNER="restore/$$"
   lease_force "$RUNNER"
   EXIT_DONE=0
-  exit_rule "manual restore"
+  # A finished request is history: bring the engine up and print the line, but do
+  # not overwrite `done` with `failed` because someone typed restore.
+  if "$PY" "$LIB/state.py" stale "$STATE_FILE"; then
+    exit_rule "manual restore" failed
+  else
+    exit_rule "manual restore" keep
+  fi
 }
 
 cmd_main() {
