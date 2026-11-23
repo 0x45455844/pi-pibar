@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.2 KB → ok, AT the line cap: the next line evicts in the same edit — a number
+     At 118 / 7.3 KB → ok, two lines under the cap (spent on the typed-once rule): a number
      into a test that asserts it, a fact into the doc that uses it, proof into the commit message.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -81,25 +81,23 @@ during a swap would erase the only record that the box is standing with no engin
 
 ## Gates
 
-`npm test` — 11 cases, fake engines only, nothing opens a port except an
-in-process server the suite owns. It pins: the dry run touches no engine verb and
-leaves no state; the happy path walks `em_stopped → ed_loading → ed_ready →
-running → ed_stopped → em_starting → done` with both acceptance lines and the
-timings; **`kill -9` on the conductor mid-swap** (frozen inside `splash-ctl up`,
-the moment the box has no engine) ends with EM on the main leg, `guard: takeover
-— conductor pid N is gone`, and the resume line; a leg that never starts says
-`EM IS DOWN` out loud and still prints the resume line; ED coming up on the main
-leg weights aborts instead of reviewing on EM; restoring a box left on the
-delegate weights uses `restart`, because `up` no-ops on a ready server; the
-sampling knobs a stray shell left behind (`TEMPERATURE TOP_P TOP_K MIN_P SEED CTX
-MAX_CONTEXT …`) never reach the server, while `MODEL` always does; the resume line is
-*typed* into a window that is a shell again and only *shown* to one that still holds a
-running session, and falls back to `pi --continue` rather than an empty id; a second
-`ask` is refused while one is in flight; a conductor whose lease is taken mid-swap
-stops without touching the engine and does not get to record itself as `done`; a live
-conductor with an expired lease gets the grace before the takeover; and the dummy turn
-waits out a 2 s page-in (`slow_turn`) instead of aborting a healthy swap on a 10 s
-HTTP default.
+`npm test` — fake engines only; nothing opens a port except an in-process server the
+suite owns. It pins: the dry run touches no engine verb and leaves no state; the happy
+path walks `em_stopped → ed_loading → ed_ready → running → ed_stopped → em_starting →
+done` with both acceptance lines and the timings; **`kill -9` mid-swap** (frozen inside
+`splash-ctl up`, the moment the box has no engine) ends with EM on the main leg,
+`guard: takeover — conductor pid N is gone`, and the resume line; a leg that never
+starts says `EM IS DOWN` out loud and still prints it; ED on the main leg weights aborts
+instead of reviewing on EM; a box left on the delegate weights is restored with
+`restart`, because `up` no-ops on a ready server; the knobs a stray shell left behind
+(`TEMPERATURE TOP_P TOP_K MIN_P SEED CTX MAX_CONTEXT …`) never reach the server while
+`MODEL` always does; the resume line is *typed* into a window that is a shell again, only
+*shown* to one still holding a session, falls back to `pi --continue` rather than an
+empty id, and is typed **once per request** — a later `restore` shows it instead of
+concatenating a second command into the pane, and writes no timing row; a second `ask` is
+refused in flight; a conductor whose lease is taken mid-swap stops without touching the
+engine and cannot record itself `done`; an expired lease with a live pid is a wedge only
+when the port is not `loading`; and the dummy turn waits out a 2 s page-in (`slow_turn`).
 
 The two live gates stop the engine a session is sitting on, so **dykzei runs them
 between SM runs**, from a plain terminal, and the log path goes in the commit message:

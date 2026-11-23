@@ -515,12 +515,24 @@ test("the resume line never comes out blank, and restore does not rewrite histor
   assert.match(readLog(id), /RESUME  pi --continue/);
   assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --continue/);
 
-  // A finished request is history: `restore` may bring the engine up, but it does
-  // not get to relabel a completed swap as a failure.
+  // A finished request is history. `restore` may bring the engine up, but it does
+  // not get to relabel a completed swap, add a row to the measurement, or type a
+  // second resume line into the pane — round 5 planted exactly that and this case
+  // passed, so all three are asserted here, not just the phase.
+  const typedBefore = (callsText().match(/send-keys/g) ?? []).length;
+  const rows = () => (existsSync(join(home, "timings.tsv"))
+    ? readFileSync(join(home, "timings.tsv"), "utf8").split("\n").filter((r) => r.includes(id))
+    : []);
   assert.equal(readState(id).phase, "done");
+  assert.equal(rows().length, 1, "the swap itself wrote exactly one row");
   assert.equal((await pibar(["restore"])).status, 0);
   assert.equal(readState(id).phase, "done");
   assert.match(readLog(id), /already reads done|already terminal/);
+  assert.equal((callsText().match(/send-keys/g) ?? []).length, typedBefore,
+    "a restore that restored nothing must not type into the shell again");
+  assert.equal(rows().length, 1, "no timing row for an exit rule that changed nothing");
+  assert.equal(readState(id).result.exit, "swap complete", "the record is history");
+  assert.match(readLog(id), /already typed at \d+ — showing it, not typing it twice/);
 });
 
 // ------------------------------------------- the invariant the guard leans on

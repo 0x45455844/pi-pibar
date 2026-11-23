@@ -347,7 +347,16 @@ resume_line() {
   local cmd
   cmd=$(resume_cmd)
   log "RESUME  $cmd   # cwd=$(st parent.cwd)  EM=$PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
+  # Typed at most ONCE per request. The line is typed so a dead session's pane gets
+  # the command; a second copy concatenates into one broken input line, and every
+  # later exit rule — a manual `restore`, a guard that arrives after the fact — would
+  # otherwise add one. The pane is not a log.
+  if [ -n "$(st parent.resume_typed)" ]; then
+    log "        already typed at $(st parent.resume_typed) — showing it, not typing it twice"
+    return 0
+  fi
   tmux_inject "$cmd"
+  st_set "parent.resume_typed=$(now)"
 }
 
 # ------------------------------------------------------------------ the exit rule
@@ -367,8 +376,13 @@ exit_rule() { # reason, terminal phase (done|failed)
   log "exit rule ($reason)"
   restore_em
   resume_line
-  timing_row "$phase"
-  st_set "result.exit=$reason"
+  # `keep` means the request was already terminal: history. No timing row, no
+  # rewritten result.exit — a manual `restore` that changed nothing must not add a
+  # row to the measurement or overwrite `swap complete` with `manual restore`.
+  if [ "$phase" != keep ]; then
+    timing_row "$phase"
+    st_set "result.exit=$reason"
+  fi
   if [ "$phase" = keep ]; then
     log "state left at $(st phase): this request was already terminal — EM was the question, not the record"
   else
