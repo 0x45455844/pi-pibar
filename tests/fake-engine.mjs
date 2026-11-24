@@ -14,11 +14,11 @@
  *   fail_turn   present   -> /v1/chat/completions answers 500
  *   slow_turn   integer   -> the turn sleeps that many milliseconds
  *   dies-<port> integer   -> answer that many ready reads, then stop answering: the
- *                            process died AFTER it was ready. Armed by a start, so it
- *                            counts from the boot the conductor is watching.
+ *                            process died AFTER it was ready. Armed by a MAIN-leg start
+ *                            (tests/fake-bin/splash-ctl) and spent when it fires.
  */
 import http from "node:http";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const KEY = "fakekey";
@@ -55,8 +55,14 @@ export function startFakeEngine(stateDir) {
       const armed = read(marker);
       if (armed) {
         const left = Number(armed) - 1;
-        if (left <= 0) writeFileSync(join(stateDir, String(server.address().port)), "");
-        else writeFileSync(marker, String(left));
+        // The marker is spent once it fires: a case that starts a second engine would
+        // otherwise inherit a stale one and get an unexplained death later.
+        if (left <= 0) {
+          rmSync(marker, { force: true });
+          writeFileSync(join(stateDir, String(server.address().port)), "");
+        } else {
+          writeFileSync(marker, String(left));
+        }
       }
       return send(200, { data: [{ id, max_model_len: 262144 }] });
     }

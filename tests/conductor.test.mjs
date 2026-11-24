@@ -800,6 +800,23 @@ test("an engine that answers ready and then dies is not `restored`", async () =>
   assert.match(r.stdout, /EM IS DOWN on/);
   assert.equal(readState(id).phase, "failed",
     "the record may not read better than the box does");
+  // R1-F1: the exit code is part of the record too — a rule that could not leave EM
+  // standing is not a success for whoever ran it.
+  assert.equal(r.status, 1, `a failed restore must not exit 0:\n${r.stdout}${r.stderr}`);
+});
+
+test("a swap whose main leg dies after ready is recorded failed and exits non-zero", async () => {
+  // The shape of the live incident end to end: the whole ladder runs, ED reviews, the
+  // main leg comes back up — and then dies. Nothing may read `done`.
+  const id = requestId((await pibar(["ask"])).stdout);
+  const r = await pibar(["run", id], { env: { FAKE_DIES_AFTER_UP: "1" } });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.equal(readState(id).phase, "failed");
+  const log = readLog(id);
+  assert.match(log, /ACCEPT  leg=ED .*resolved after ready/, "the swap itself has to have really run");
+  assert.match(log, /the record reads failed, and the box agrees/);
+  assert.match(log, /swap complete \(EM not standing\)/);
+  assert.doesNotMatch(log, /ACCEPT  leg=EM .*restored/);
 });
 
 test("the guard checks the port, not just the record, before standing down from `done`", async () => {
@@ -817,7 +834,7 @@ test("the guard checks the port, not just the record, before standing down from 
   serve("");
   const r = await pibar(["guard", id]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /the record reads done and :\d+ answers nothing/);
+  assert.match(r.stdout, /the record reads done and :\d+ is not serving the main leg/);
   assert.match(r.stdout, /ACCEPT  leg=EM .*restored/);
   assert.ok(verbs().slice(before).includes("up"), "the guard has to actually start EM again");
   assert.equal(readState(id).phase, "done",

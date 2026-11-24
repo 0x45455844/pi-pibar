@@ -17,9 +17,10 @@
 #                never comes back, which is the path Decided 9 is named for
 #   FAKE_UP_IGNORES_MODEL  `up` serves the EM model whatever MODEL says: the
 #                wrong-weights trap, where MODEL never reached the server
-#   FAKE_DIES_AFTER_UP  on a start, arm the engine to answer that many ready reads and
-#                then stop answering: a process that came up and THEN died, which is the
-#                one state a single ready probe cannot tell from a healthy boot
+#   FAKE_DIES_AFTER_UP  on a MAIN-leg start, arm the engine to answer that many ready
+#                reads and then stop answering: a process that came up and THEN died,
+#                which is the one state a single ready probe cannot tell from a healthy
+#                boot
 #   FAKE_DEFAULT_MODEL     what an up with MODEL unset serves — the real
 #                splash-ctl falls back to models.list, and on this box that is
 #                the 27B, so a forgotten MODEL= is a silent wrong engine
@@ -50,8 +51,12 @@ start() {
   gate || return 1
   # The death is armed on the START, not on a read count from the top of the test: the
   # swap makes ready reads of its own, and a counter that started before the swap would
-  # make the fixture depend on how many of them there are.
-  [ -z "${FAKE_DIES_AFTER_UP:-}" ] || printf '%s' "$FAKE_DIES_AFTER_UP" > "${FAKE_STATE:?}/dies-$port"
+  # make the fixture depend on how many of them there are. Armed on a MAIN-leg start
+  # only: a fixture that kills the delegate leg too is the ED-never-ready case, and a
+  # case that has to survive a whole swap to reach its own defect says so here.
+  if [ -n "${FAKE_DIES_AFTER_UP:-}" ] && [ "${MODEL:-${FAKE_DEFAULT_MODEL:?}}" = "${FAKE_EM_MODEL:-}" ]; then
+    printf '%s' "$FAKE_DIES_AFTER_UP" > "${FAKE_STATE:?}/dies-$port"
+  fi
   if [ -n "${FAKE_UP_IGNORES_MODEL:-}" ]; then
     printf '%s' "${FAKE_EM_MODEL:?}" > "$state"; return 0
   fi

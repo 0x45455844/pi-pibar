@@ -464,9 +464,9 @@ exit_rule() { # reason, terminal phase (done|failed)
   # The caller's phase is a REQUEST, not a fact: `done` is only earned by a box that ends
   # with EM standing, and a run that restored nothing must not write `done` over an empty
   # port. The record and the box have to say the same thing.
-  local ok=1
-  restore_em || ok=0
-  if [ "$ok" = 0 ] && [ "$phase" = done ]; then
+  local rc=0
+  restore_em || rc=1
+  if [ "$rc" = 1 ] && [ "$phase" = done ]; then
     log "not $phase: EM is not standing on :$PORT — the record reads failed, and the box agrees"
     phase=failed
     reason="$reason (EM not standing)"
@@ -494,7 +494,9 @@ exit_rule() { # reason, terminal phase (done|failed)
   # row in timings.tsv. Re-checking before the takeover only shrinks that window;
   # this ordering removes it.
   lease_release
-  return 0
+  # R1-F1: the exit code is part of the record. A rule that could not leave EM standing
+  # is not a success, whichever caller ran it and whichever phase it asked for.
+  return "$rc"
 }
 
 restore_em() {
@@ -679,9 +681,15 @@ cmd_run() {
   st_set "timing.ed_stop_s=$(dur "$t0")" 
   st_phase em_starting
   EXIT_DONE=0
-  exit_rule "swap complete" done
+  # R1-F1: `exit_rule` now answers whether EM is standing, and a swap that ended with an
+  # empty port must not exit 0 while the state file reads `failed`. (On the live path the
+  # `job_remove` below boots this job out and the exit code is a kill, not this number —
+  # the hand-off in R1-N3 of the review ledger. The value is for a hand-run `pibar run`
+  # and for the suite, where PIBAR_SUBMIT removes nothing.)
+  local swap_rc=0
+  exit_rule "swap complete" done || swap_rc=1
   job_remove "$(label_for "$ID")"
-  return 0
+  return "$swap_rc"
 }
 
 # ------------------------------------------------------------------- the guard
@@ -726,7 +734,10 @@ cmd_guard() {
           log "guard: phase=$ph is terminal, the exit rule already ran — standing down (EM verified on :$PORT)"
           return 0
         fi
-        log "guard: the record reads $ph and :$PORT answers nothing — the exit rule did not hold"
+        log "guard: the record reads $ph and :$PORT is not serving the main leg — the exit rule did not hold"
+        # R1-F3: `em_standing` has already named WHICH failure this is (dead port, or the
+        # delegate leg standing where EM belongs); this line must not re-diagnose it as
+        # "nothing answering" and send the operator looking for a dead port.
         EXIT_DONE=0
         # Take the lease first: a terminal request has none, and `wait_ready` renews on
         # every poll — renewing nothing exits 5. This is what `pibar restore` does, and
@@ -734,8 +745,9 @@ cmd_guard() {
         lease_force "$RUNNER"
         # `keep`: the request is history. Bring the engine back and print the line, leave
         # the phase and the timing row exactly as the run wrote them.
-        exit_rule "post-run verify" keep
-        return 0
+        local verify_rc=0
+        exit_rule "post-run verify" keep || verify_rc=1
+        return "$verify_rc"
         ;;
     esac
     reason=""
