@@ -13,9 +13,12 @@
  *   busy        non-empty -> /status reports an active request (the pre-flight gate)
  *   fail_turn   present   -> /v1/chat/completions answers 500
  *   slow_turn   integer   -> the turn sleeps that many milliseconds
+ *   dies-<port> integer   -> answer that many ready reads, then stop answering: the
+ *                            process died AFTER it was ready. Armed by a start, so it
+ *                            counts from the boot the conductor is watching.
  */
 import http from "node:http";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const KEY = "fakekey";
@@ -46,6 +49,15 @@ export function startFakeEngine(stateDir) {
     if (req.method === "GET" && req.url === "/v1/models") {
       const id = served();
       if (!id) return send(503, { error: "no engine" });
+      // Answered first, then dead: the read that proves readiness is the last one the
+      // conductor gets, which is precisely the failure a ready-only probe calls success.
+      const marker = join(stateDir, `dies-${server.address().port}`);
+      const armed = read(marker);
+      if (armed) {
+        const left = Number(armed) - 1;
+        if (left <= 0) writeFileSync(join(stateDir, String(server.address().port)), "");
+        else writeFileSync(marker, String(left));
+      }
       return send(200, { data: [{ id, max_model_len: 262144 }] });
     }
 

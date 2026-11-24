@@ -65,7 +65,7 @@ function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", "fail_turn", "slow_turn"]) rmSync(join(stateDir, junk), { force: true });
+  for (const junk of ["busy", "fail_turn", "slow_turn", `dies-${port}`]) rmSync(join(stateDir, junk), { force: true });
   serve(EM);
 });
 
@@ -91,6 +91,10 @@ function env(over = {}) {
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
     PIBAR_READY_S: "4",
+    // The two re-probes are what the cases below are about; at 0 s each one still asks
+    // the port, it just does not wait to ask it.
+    PIBAR_SETTLE_S: "0",
+    PIBAR_VERIFY_S: "0",
     PIBAR_GUARD_POLL_S: "1",
     PIBAR_SUBMIT: "none",
     PI_SESSION_ID: "sess-parent-1",
@@ -702,6 +706,12 @@ test("the job spec is RunAtLoad with no KeepAlive, and carries the PATH", async 
     // `launchctl submit` is implicitly keep-alive: a job that EXITS 0 came back every
     // 10 s, and a guard that stands down by exiting 0 came back forever.
     assert.doesNotMatch(plist, /KeepAlive/, `${suffix}: KeepAlive is what respawned the guard`);
+    // The engine `splash-ctl up` starts is a grandchild of this job — `nohup … &` ignores
+    // SIGHUP but stays in the process group — and launchd's default false kills the group
+    // when the job exits. The second live swap logged `restored` and lost the engine in
+    // the same second; this key is why it no longer does.
+    assert.match(plist, /<key>AbandonProcessGroup<\/key><true\/>/,
+      `${suffix}: without it, the job exiting takes the engine down with it`);
     assert.match(plist, new RegExp(`<key>PATH</key><string>[^<]*${FAKE_BIN.replace(/[/]/g, "\\/")}`),
       "the job must inherit a PATH where `command -v splash` resolves");
     assert.match(plist, /<string>guard<\/string>|<string>run<\/string>/);
@@ -771,6 +781,47 @@ test("run re-checks the port before its first verb — a hand-started engine sta
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
     "it must stand down BEFORE the stop, not undo the stop afterwards");
   assert.equal(readState(id).phase, "failed", "the request is closed out, not left stalled");
+});
+
+// ------------------------------------------- the process-group incident, 2026-11-25
+// The second live swap did everything right — stop, settle, ED up, dummy turn, ED down,
+// EM up, resume line — and the engine died in the same second the job exited, because
+// launchd killed the job's process group and `splash-ctl up` leaves the engine in it.
+// The plist key is the fix; these two cases are the two observers that must not take a
+// ready answer on faith.
+
+test("an engine that answers ready and then dies is not `restored`", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  serve(""); // EM is down when the exit rule starts, so the restore really starts one
+  const r = await pibar(["restore"], { env: { FAKE_DIES_AFTER_UP: "1" } });
+  assert.match(r.stdout, /answered once and then stopped/);
+  assert.doesNotMatch(r.stdout, /ACCEPT  leg=EM .*restored/,
+    "`restored` printed over a dead port is the lie this case exists for");
+  assert.match(r.stdout, /EM IS DOWN on/);
+  assert.equal(readState(id).phase, "failed",
+    "the record may not read better than the box does");
+});
+
+test("the guard checks the port, not just the record, before standing down from `done`", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  const before = verbs().length;
+
+  const ok = await pibar(["guard", id]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /standing down \(EM verified on :\d+\)/);
+  assert.deepEqual(verbs().slice(before).filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "a verified stand-down issues no engine verb");
+
+  // The launchd case: the record says `done`, and the engine went when the job exited.
+  serve("");
+  const r = await pibar(["guard", id]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /the record reads done and :\d+ answers nothing/);
+  assert.match(r.stdout, /ACCEPT  leg=EM .*restored/);
+  assert.ok(verbs().slice(before).includes("up"), "the guard has to actually start EM again");
+  assert.equal(readState(id).phase, "done",
+    "a verify restores the box; it does not rewrite a finished request");
 });
 
 test("a PATH with XML metacharacters still yields a plist launchd can parse", async () => {

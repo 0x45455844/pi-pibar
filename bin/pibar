@@ -77,6 +77,13 @@ LEASE_S="${PIBAR_LEASE_S:-90}"
 POLL_S="${PIBAR_POLL_S:-2}"
 SETTLE_MAX="${PIBAR_SETTLE_MAX:-90}"
 READY_S="${PIBAR_READY_S:-120}"
+# `restored` is a claim about the port a few seconds LATER, not about the verb that just
+# returned. The second live swap wrote `restored` and `done` in the same second the engine
+# died: one probe is a point sample, so this is the second one.
+SETTLE_S="${PIBAR_SETTLE_S:-3}"
+# How long the guard waits after a terminal `done` before it asks the port. The death it
+# is looking for happens when the RUN job exits, so a probe before that cannot see it.
+VERIFY_S="${PIBAR_VERIFY_S:-5}"
 # The dummy turn IS the cold-engine probe: /ready answers before an mmap'd pack is
 # resident, so the first request pays the SSD. A 10 s default would abort a healthy
 # swap for paging in.
@@ -215,6 +222,16 @@ accept_line() { # leg model pid note
 }
 
 serve_pid() { "$CTL/splash-ctl" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
+
+# Decided 9 asked about the BOX, so ask the port: is the main leg standing there right
+# now. Weights from the other leg are a no — a delegate engine is not an EM.
+em_standing() {
+  local id
+  id=$(served_id "$(key_of)" 5) || id=""
+  [ -n "$id" ] || return 1
+  same_weights "$id" "$EM_MODEL" || { log ":$PORT serves $id, not the main leg"; return 1; }
+  return 0
+}
 
 # ------------------------------------------------------- engine verbs (schema B)
 
@@ -444,7 +461,16 @@ exit_rule() { # reason, terminal phase (done|failed)
     return 1
   fi
   log "exit rule ($reason) [attempt $tries/$max]"
-  restore_em
+  # The caller's phase is a REQUEST, not a fact: `done` is only earned by a box that ends
+  # with EM standing, and a run that restored nothing must not write `done` over an empty
+  # port. The record and the box have to say the same thing.
+  local ok=1
+  restore_em || ok=0
+  if [ "$ok" = 0 ] && [ "$phase" = done ]; then
+    log "not $phase: EM is not standing on :$PORT — the record reads failed, and the box agrees"
+    phase=failed
+    reason="$reason (EM not standing)"
+  fi
   resume_line
   # `keep` means the request was already terminal: history. No timing row, no
   # rewritten result.exit — a manual `restore` that changed nothing must not add a
@@ -503,11 +529,30 @@ restore_em() {
   fi
   st_set "engine.em.model=${id:-}" "timing.em_ready_s=$(dur "$t0")"
   if [ -n "$id" ]; then
+    settles "$id" || id=""
+  fi
+  if [ -n "$id" ]; then
     accept_line EM "$id" "$(serve_pid)" "restored"
   else
     # The one outcome Decided 9 calls unacceptable: say it in those words.
     log "EM IS DOWN on :$PORT — start it by hand: $(cmd_up "$EM_MODEL")"
+    return 1
   fi
+}
+
+# An engine that came up and then died — a crash on warmup, a killed process group — is
+# exactly what a single ready probe calls success. `restored` is only earned after the
+# wait, and the caller treats the failure as EM down rather than as a restored leg.
+settles() { # the id just started
+  case "$SETTLE_S" in '' | *[!0-9]*) SETTLE_S=0 ;; esac
+  [ "$SETTLE_S" -gt 0 ] && sleep "$SETTLE_S"
+  if em_standing; then
+    log "settled: $1 still on :$PORT after ${SETTLE_S}s"
+    return 0
+  fi
+  log "EM died after ready on :$PORT — it answered once and then stopped (${SETTLE_S}s)"
+  st_set "engine.em.model="
+  return 1
 }
 
 timing_row() { # the terminal phase, not the one the state file still holds
@@ -665,7 +710,33 @@ cmd_guard() {
     case "$term" in
       # The exit rule already ran: EM is up, the line is printed. Nothing to do, and
       # no reason to keep the job alive until its deadline.
-      1) log "guard: phase=$ph is terminal, the exit rule already ran — standing down"; return 0 ;;
+      1)
+        # A `done` record is a claim about the RECORD; Decided 9 is a claim about the PORT.
+        # The death this looks for happens when the run job EXITS — the engine is a
+        # grandchild in that job's process group — so only an observer still alive
+        # afterwards can see it, and the guard is the last one. A `failed` or `abandoned`
+        # record already handed the box to the operator: do not go starting engines then.
+        if [ "$ph" != done ]; then
+          log "guard: phase=$ph is terminal, the exit rule already ran — standing down"
+          return 0
+        fi
+        case "$VERIFY_S" in '' | *[!0-9]*) VERIFY_S=0 ;; esac
+        [ "$VERIFY_S" -gt 0 ] && sleep "$VERIFY_S"
+        if em_standing; then
+          log "guard: phase=$ph is terminal, the exit rule already ran — standing down (EM verified on :$PORT)"
+          return 0
+        fi
+        log "guard: the record reads $ph and :$PORT answers nothing — the exit rule did not hold"
+        EXIT_DONE=0
+        # Take the lease first: a terminal request has none, and `wait_ready` renews on
+        # every poll — renewing nothing exits 5. This is what `pibar restore` does, and
+        # for the same reason: the request is closed, the box is not.
+        lease_force "$RUNNER"
+        # `keep`: the request is history. Bring the engine back and print the line, leave
+        # the phase and the timing row exactly as the run wrote them.
+        exit_rule "post-run verify" keep
+        return 0
+        ;;
     esac
     reason=""
     case "$holder" in
@@ -755,6 +826,11 @@ job_write() { # label, program, args... -> plist path on stdout
     local arg
     for arg in "$@"; do printf '    <string>%s</string>\n' "$(xml "$arg")"; done
     printf '  </array>\n  <key>RunAtLoad</key><true/>\n'
+    # The engine `splash-ctl up` starts is a GRANDCHILD of this job: the launcher uses
+    # `nohup … &`, which ignores SIGHUP but never leaves the process group, and launchd's
+    # default AbandonProcessGroup=false kills the group when the job's main process exits.
+    # Without this key, `phase -> done` is the verb that stops the engine pibar restored.
+    printf '  <key>AbandonProcessGroup</key><true/>\n'
     printf '  <key>EnvironmentVariables</key><dict>\n'
     printf '    <key>PATH</key><string>%s</string>\n' "$(xml "$JOB_PATH")"
     printf '    <key>HOME</key><string>%s</string>\n' "$(xml "$HOME")"
@@ -1057,6 +1133,8 @@ Seams and defaults:
   PIBAR_PROVIDER=$PROVIDER PIBAR_PORT=$PORT PIBAR_HOST=$HOST
   PIBAR_EM_MODEL=$EM_MODEL
   PIBAR_ED_MODEL=$ED_MODEL
+  PIBAR_SETTLE_S=$SETTLE_S  re-probe the port before a restore is called `restored`
+  PIBAR_VERIFY_S=$VERIFY_S  the guard's check on the port after a terminal `done`
 TXT
 }
 
