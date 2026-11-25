@@ -1117,7 +1117,12 @@ test("pibar main --print prints one runnable line and starts nothing", async () 
 
   const r = await pibar(["main", "--print", "--session", "sess-parent-1"]);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), `pi --provider Splash --model ${EM} --session sess-parent-1`);
+  // The line names the client pibar WOULD exec — the seam's, here — not a literal `pi`:
+  // a printed line that names a different program than the one that runs is a fiction.
+  assert.equal(r.stdout.trim(),
+    `${join(FAKE_BIN, "pi")} --provider Splash --model ${EM} --session sess-parent-1`);
+  assert.ok(r.stdout.trim().startsWith(join(FAKE_BIN, "pi")),
+    "the printed client is the exec'd client, whatever PIBAR_PI says");
   assert.equal(callsText().split("\n").filter((l) => /^pi( arg=|$)/.test(l)).length, 0,
     "--print shows the line; it does not exec it");
   assert.equal(callsText().slice(before).match(/cmd=(up|stop|restart)\b/g), null,
@@ -1125,11 +1130,27 @@ test("pibar main --print prints one runnable line and starts nothing", async () 
   noLauncher(callsText());
 });
 
-test("pibar main with no pi client on PATH prints the line and exits 127", async () => {
+test("pibar main with no pi client on PATH prints the line it could not run, and exits 127", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   const r = await pibar(["main", "--session", "s-1"], { env: { PIBAR_PI: "no-such-pi-client" } });
   assert.equal(r.status, 127, r.stdout + r.stderr);
-  assert.match(r.stdout, new RegExp(`pi --provider Splash --model ${re(EM)} --session s-1`));
+  // R1-F1: the fallback used to print `pi …` while refusing `no-such-pi-client` — the
+  // operator copied a line for a client pibar had just said it could not find.
+  assert.match(r.stdout, new RegExp(`no-such-pi-client --provider Splash --model ${re(EM)} --session s-1`));
+  assert.doesNotMatch(r.stdout, /(^|\s)pi --provider/, "the line names the client that was refused");
+  noLauncher(callsText());
+});
+
+test("pibar main cannot name an empty model: an emptied PIBAR_EM_MODEL resolves to the built-in id", async () => {
+  // Round 1 noted that `PIBAR_EM_MODEL=""` might produce `--model ''`. It cannot: the
+  // config block reads `${PIBAR_EM_MODEL:-<built-in>}`, so an EMPTY value takes the
+  // default id. Pinned so the guard that would have handled the case stays out of the
+  // code as the dead branch it is.
+  serve("");
+  const r = await pibar(["main"], { env: { PIBAR_EM_MODEL: "" } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(piArgs(), ["--provider", "Splash", "--model", EM],
+    "no empty model id can reach the client");
   noLauncher(callsText());
 });
 

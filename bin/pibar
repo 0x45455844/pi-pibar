@@ -1258,12 +1258,14 @@ cmd_main() {
 
   pi_resolve
   local provider="$MAIN_PROVIDER"
-  # %q so the printed line is the line that runs, quotes and all.
-  line=$(printf 'pi --provider %q --model %q' "$provider" "$MAIN_MODEL")
+  # %q so the printed line is the line that runs, quotes and all — and it names the SAME
+  # client the exec below uses, which under PIBAR_PI is not `pi`.
+  line=$(printf '%q --provider %q --model %q' "$PI" "$provider" "$MAIN_MODEL")
   for a in "$@"; do line="$line $(printf '%q' "$a")"; done
 
   if [ "$print" = 1 ]; then
-    # stdout stays ONE line, so `pi $(pibar main --print)` works; the warning goes to stderr.
+    # stdout stays ONE line, so `$(pibar main --print)` runs the line as typed; the
+    # warning goes to stderr.
     [ -z "$MAIN_WARN" ] || printf 'WARN  %s\n' "$MAIN_WARN" >&2
     printf '%s\n' "$line"
     return 0
