@@ -171,7 +171,7 @@ engine_state() {
     *) echo unknown ;;
   esac
 }
-lease_release() { st_set "lease.holder=" "lease.expires_at=0"; }
+lease_release() { st_set "lease.holder=" "lease.expires_at=0" "lease.released_by=$$"; }
 
 held() { # the human's override: a FILE, so it works with pibar itself wedged
   [ -f "$HOLD" ] || return 1
@@ -906,7 +906,7 @@ job_list() {
 }
 
 job_prune() {
-  local label id holder pid ph
+  local label id holder pid ph who
   job_list | while IFS= read -r label; do
     id="${label#$LABEL_PREFIX.}"
     id="${id%.guard}"
@@ -917,18 +917,26 @@ job_prune() {
     fi
     # non-terminal => a swap in flight or stalled: never touched by a prune.
     "$PY" "$LIB/state.py" stale "$STATE_DIR/$id.json" 2>/dev/null && continue
-    # A TERMINAL phase is not an idle one. The guard's post-run verify holds a forced
-    # lease while it restores EM and the phase never leaves `done`; `run` keeps its lease
-    # from `st_phase done` until the release. Either one is a LIVE process under a terminal
-    # request, and booting its label out kills the process AND its process group — which
-    # takes the engine the guard has just brought back with it. `stale` reads the phase
-    # only, so the lease has to be read here, at the point where the kill happens.
+    # A TERMINAL phase is not an idle one, and the phase is not the whole truth: the
+    # record can name three processes, and any of them may still be alive INSIDE this
+    # label's process group — the current lease holder (`guard/123` while the verify
+    # restores EM, `run/123` from `st_phase done` to the release), the run conductor
+    # (`run.pid`, written when the lease is taken), and whoever last released the lease.
+    # The lease goes BEFORE the process does, so a record can read terminal, holder empty,
+    # over a live process; booting its label out then kills the process AND its group,
+    # which takes the engine the guard has just brought back with it. `stale` reads the
+    # phase only, so liveness has to be read here, at the point where the kill happens.
     holder=$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" lease.holder 2>/dev/null)
-    pid="${holder##*/}"
-    case "$pid" in '' | *[!0-9]*) pid="" ;; esac
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    who=""
+    for pid in "${holder##*/}" \
+        "$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" run.pid 2>/dev/null)" \
+        "$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" lease.released_by 2>/dev/null)"; do
+      case "$pid" in '' | *[!0-9]*) continue ;; esac
+      kill -0 "$pid" 2>/dev/null && { who="$pid"; break; }
+    done
+    if [ -n "$who" ]; then
       ph=$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" phase 2>/dev/null)
-      echo "keeping $label: $holder is alive on a request that reads $ph"
+      echo "keeping $label: pid $who is alive on a request that reads $ph"
       continue
     fi
     "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null && echo "pruned job $label"
@@ -1051,10 +1059,11 @@ cmd_ask() {
   log "log:   $LOG"
 
   # R1-N3: sweep the labels of FINISHED requests before submitting. `job_prune` boots out
-  # only labels whose request is TERMINAL *and* whose lease is not held by a live pid —
-  # a terminal request can still own a running conductor (the guard mid-restore, the run
-  # between `st_phase done` and its release), and booting one of those out is the incident
-  # this commit exists to end. A swap in flight is non-terminal and never touched.
+  # only a label whose request is TERMINAL *and* whose record names no live pid — a
+  # terminal request can still own a running conductor (the guard mid-restore, the run
+  # between `st_phase done` and its release, either one in the milliseconds between its
+  # last lease write and its exit), and booting one of those out is the incident that rule
+  # exists to end. A swap in flight is non-terminal and never touched.
   job_prune
   job_submit "$(label_for "$ID").guard" "$HERE/pibar" guard "$ID"
   job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID"

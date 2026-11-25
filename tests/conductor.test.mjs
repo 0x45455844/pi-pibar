@@ -880,6 +880,14 @@ test("the guard checks the port, not just the record, before standing down from 
 const bootouts = (text) =>
   [...text.matchAll(/cmd=launchctl-bootout arg=gui\/\d+\/(\S+)/g)].map((m) => m[1]);
 
+// A pid that is certainly DEAD: a child that ran and was reaped. (A child nobody waited
+// on stays a zombie, and `kill -0` answers "alive" for a zombie.)
+async function deadPid() {
+  const child = spawn("/usr/bin/true", [], { stdio: "ignore" });
+  await new Promise((done) => child.once("exit", done));
+  return child.pid;
+}
+
 test("a finished run boots out no label, and the next ask prunes the finished ones", async () => {
   const submit = { PIBAR_SUBMIT: "launchctl" };
   const id = requestId((await pibar(["ask"], { env: submit })).stdout);
@@ -935,6 +943,77 @@ test("a prune never boots a label whose lease is held by a live process", async 
   assert.match(after, /cmd=launchctl-list/, "the sweep really looked at the registrations");
   assert.deepEqual(bootouts(after).filter((l) => l === label || l === `${label}.guard`), [],
     "a terminal request with a LIVE lease holder is not a finished one");
+});
+
+// The prune sweep over a written state: patch the finished request's record into the
+// shape the case is about, list its two labels as still registered, and hand back the
+// next `ask` and the labels it booted out.
+async function pruneSweep(id, patch) {
+  const submit = { PIBAR_SUBMIT: "launchctl" };
+  const label = `com.dykzei.pibar.${id}`;
+  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify(await patch(readState(id))));
+  const list = `-\t0\t${label}\n-\t0\t${label}.guard\n`;
+  const mark = callsText().length;
+  const second = await pibar(["ask"], { env: { ...submit, FAKE_LAUNCHCTL_LIST: list } });
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  const after = callsText().slice(mark);
+  assert.match(after, /cmd=launchctl-list/, "the sweep really looked at the registrations");
+  return { label, second, kept: bootouts(after).filter((l) => l === label || l === `${label}.guard`) };
+}
+
+test("a prune keeps a label whose record names a process that has not exited", async () => {
+  // PB1: the lease is released BEFORE the process exits. `run` writes `done`, releases,
+  // returns; the guard's verify releases and returns. In the milliseconds between, the
+  // record reads terminal with `lease.holder` empty over a process still alive IN THE
+  // JOB'S GROUP — so a holder-only liveness read calls it idle and the bootout kills the
+  // group the engine sits in. The state shape is writable, so the case does not chase the
+  // timing: it writes the shape and reads the prune. Each row names a process the record
+  // has to be able to point at once the lease is gone.
+  const rows = [
+    ["run.pid", (state, pid) => ({ ...state, run: { ...state.run, pid } }),
+      "a terminal request whose conductor process has not exited is not a finished one"],
+    ["lease.released_by", (state, pid) => ({ ...state, lease: { ...state.lease, released_by: pid } }),
+      "the guard releases the lease and only then returns, and run.pid is the RUN's pid — long dead by the verify"],
+  ];
+  for (const [field, patch, why] of rows) {
+    const submit = { PIBAR_SUBMIT: "launchctl" };
+    const id = requestId((await pibar(["ask"], { env: submit })).stdout);
+    assert.equal((await pibar(["run", id], { env: submit })).status, 0);
+    // A live child stands in for the conductor that has not exited yet, named in the
+    // field under test exactly as the real conductor names itself (`st_set run.pid=$$`).
+    const child = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+    child.unref();
+    try {
+      const sweep = await pruneSweep(id, async (state) => patch({
+        ...state,
+        lease: { ...state.lease, holder: "", expires_at: 0 },
+        run: { ...state.run, pid: await deadPid() },
+      }, child.pid));
+      assert.deepEqual(sweep.kept, [], `holder empty, ${field} a live pid: ${why}`);
+      assert.match(sweep.second.stdout,
+        new RegExp(`keeping ${sweep.label.replace(/\./g, "\\.")}[^\n]*${child.pid}`),
+        `${field}: the prune has to say WHY it kept the label, naming the live pid it saw`);
+    } finally {
+      child.kill();
+    }
+  }
+});
+
+test("a prune boots the label of a finished request whose every recorded pid is dead", async () => {
+  // The other side of PB1: keeping a live pid must not turn into never pruning. The pids
+  // a finished request recorded stay in the file after its processes are gone, so the
+  // liveness read has to answer "dead" on every one of them and let the sweep through.
+  const submit = { PIBAR_SUBMIT: "launchctl" };
+  const id = requestId((await pibar(["ask"], { env: submit })).stdout);
+  assert.equal((await pibar(["run", id], { env: submit })).status, 0);
+  const gone = await deadPid();
+  const sweep = await pruneSweep(id, (state) => ({
+    ...state,
+    lease: { ...state.lease, holder: "", expires_at: 0, released_by: gone },
+    run: { ...state.run, pid: gone },
+  }));
+  assert.deepEqual(sweep.kept.sort(), [sweep.label, `${sweep.label}.guard`],
+    `a finished request whose run.pid (${gone}) is dead is still a finished request`);
 });
 
 test("a PATH with XML metacharacters still yields a plist launchd can parse", async () => {
