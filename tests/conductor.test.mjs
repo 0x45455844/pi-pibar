@@ -17,7 +17,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -416,6 +416,21 @@ test("a second ask is refused while a swap is in flight or left stalled", async 
   // The preview line is what the user reads to plan the resume: one session id, not
   // the same id twice from a `${x:+…}${x:-…}` pair.
   assert.match(dry.stdout, /RESUME  pi --session sess-parent-1   #/);
+});
+
+// The preview is the operator's escape hatch, and `pi --continue` opens the most recent
+// session FOR THE CURRENT DIRECTORY (docs/sessions.md). A preview naming `--repo` — the
+// repo under review, the normal case — sends them to some other session's history while
+// the SM's own sits unresumed. It names the cwd of the session that dies instead.
+test("the ask preview names the SM's cwd, not the repo under review", async () => {
+  const smCwd = join(root, `sm-cwd-${tick}`);
+  mkdirSync(smCwd, { recursive: true });
+  const dry = await pibar(["ask", "--dry-run", "--repo", REPO], { cwd: smCwd });
+  assert.equal(dry.status, 0, dry.stderr);
+  // The shell's `$PWD` is the physical path; on macOS the tmpdir arrives through the
+  // `/var` -> `/private/var` symlink, so compare against the resolved path.
+  const named = (dry.stdout.match(/RESUME  pi --session \S+   # cwd=(\S+)/) ?? [])[1];
+  assert.equal(named, realpathSync(smCwd), `preview must name the SM cwd, not ${REPO}\n${dry.stdout}`);
 });
 
 test("a conductor whose lease is taken mid-flight stops touching the engine", async () => {

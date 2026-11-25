@@ -1024,7 +1024,11 @@ cmd_ask() {
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
   local resume_preview
   if [ -n "$session" ]; then resume_preview="pi --session $session"; else resume_preview="pi --continue"; fi
-  log "RESUME  $resume_preview   # cwd=$repo  EM=$PROVIDER/$id@$HOST:$PORT"
+  # cwd=$PWD, not cwd=$repo: `pi --continue` opens the most recent session FOR THE
+  # CURRENT DIRECTORY, and the session that dies is the one running this ask, not one
+  # sitting in the repo under review. `$PWD` is the same value the state records as
+  # parent.cwd and the exit rule prints, so preview and resume line cannot disagree.
+  log "RESUME  $resume_preview   # cwd=$PWD  EM=$PROVIDER/$id@$HOST:$PORT"
 
   if [ "$dry" = 1 ]; then
     log "DRY RUN — no state file, no launchd job, no engine was touched"
