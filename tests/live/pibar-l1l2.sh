@@ -162,7 +162,7 @@ preflight() {
   n=$(live_pi | wc -w | tr -d ' ')
   if [ "$n" != 1 ]; then
     ylw "live pi sessions: $n — pibar's pre-flight wants exactly 1 (SM itself)."
-    ylw "  with 0, `ask` refuses with rc 5: open your SM session, then re-run this."
+    ylw "  with 0, the ask command refuses with rc 5: open your SM session, then re-run this."
     return 1
   fi
   say "live pi        exactly one — SM will lose the engine mid-run"
@@ -247,7 +247,8 @@ verdict_L2() { # id
   [ "$(port_model)" = "$EM_MODEL" ];                     check "the box ends on the main leg" $?
   not_stalled "$id";                                     check "no stalled request left behind" $?
   ylw "  note: the request reads '$(phase_of "$id")', and that is the honest record — a killed"
-  ylw "        conductor does not earn `done`. Decided 9 is a claim about the BOX, and the box is fine."
+  ylw "        conductor does not earn done. The phase is a claim about the RUN; the verdict"
+  ylw "        above is the claim about the BOX, and the box is fine."
 }
 
 # ------------------------------------------------------------------ the phases
