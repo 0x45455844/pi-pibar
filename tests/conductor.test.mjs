@@ -712,6 +712,13 @@ test("state.py names every process the record points at, and a stamp writes scal
   assert.equal(JSON.parse(readFileSync(f, "utf8")).guard.pid, 222,
     "and the scalar still answers who is running NOW");
 
+  // R1-F3: `--add` marks the ONE assignment after it, so a second `--add` in the same
+  // call appends too and a plain assignment beside it is still a scalar.
+  assert.equal(run(["set", f, "timing.x=1", "--add", "pids=333", "--add", "pids=444"]).status, 0);
+  assert.deepEqual(pidsOf(f), [111, 222, 333, 444], "two `--add`s in one call both append");
+  assert.equal(JSON.parse(readFileSync(f, "utf8")).timing.x, 1,
+    "and the assignment that was not marked did not become a list entry");
+
   // A record an older pibar wrote has no list; the scalars are the only answer there, and
   // forgetting them is the PB1 harm this branch must not re-open.
   const old = join(home, "state", "pids-legacy.json");
@@ -757,6 +764,33 @@ test("two writers on one record: both writes land and neither dies", async () =>
     assert.equal(state.lease.holder, `run/${i}`, `round ${i}: the lease take was overwritten`);
     assert.equal(state.guard.pid, i, `round ${i}: the guard stamp was overwritten`);
     assert.equal(state.pids.at(-1), i, `round ${i}: the pid list lost a stamp`);
+  }
+});
+
+test("a record is created by compare-and-create: two concurrent `new` on one id, one wins", async () => {
+  // This pins WHY the writer lock is taken BEFORE `new`'s existence check, which round 1
+  // asked to move the other way round. Request ids are per-second (`r-YYYY-MM-DD-HHMMSS`),
+  // so two `ask` runs in the same second both pass an unlocked `os.path.exists`, both
+  // create, and the later save silently replaces the first request's record — a swap in
+  // flight whose record belongs to someone else. The lock is the atomicity of the check;
+  // moving it after the check is the TOCTOU, dressed as a tidy-up.
+  const py = process.env.PY || "python3";
+  const statePy = join(REPO, "lib", "state.py");
+  const run = (args) => new Promise((done) => {
+    const c = spawn(py, [statePy, ...args], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    c.stderr.on("data", (chunk) => { err += chunk; });
+    c.on("close", (status) => done({ status, err }));
+  });
+
+  for (let i = 0; i < 15; i += 1) {
+    const f = join(home, "state", `create-${i}.json`);
+    const [a, b] = await Promise.all([run(["new", f]), run(["new", f])]);
+    const refused = [a, b].filter((r) => r.status !== 0);
+    assert.equal(refused.length, 1,
+      `round ${i}: both creators wrote the record (${a.status}, ${b.status}) — the check is not atomic`);
+    assert.match(refused[0].err, /refusing to overwrite/, `round ${i}: ${refused[0].err}`);
+    assert.ok(JSON.parse(readFileSync(f, "utf8")).phase, `round ${i}: the winner wrote no record`);
   }
 });
 

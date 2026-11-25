@@ -175,6 +175,13 @@ def add_to_list(state, dotted, value):
     parent, _ = dig(state, keys[:-1], create=True)
     if parent is None:
         die(f"cannot add to {dotted}: a parent is not an object")
+    # NO CAP, on purpose: a cap keeps the LAST N, and the entry PB3 exists to protect is
+    # the OLDEST one in the list — the first guard, whose name the second guard stamped
+    # over. Trimming would re-open the defect with extra steps. The list is bounded by
+    # what a request can actually do: one stamp per process that runs under the label, so
+    # one conductor, one submitted guard plus any hand-run one, and one release per
+    # restore attempt (`request.attempts_max`, 3 by default). A stale entry costs a
+    # deferred prune, which `job_prune` already argues is the safe direction.
     current = parent.get(keys[-1])
     if current is None:
         current = []
@@ -194,6 +201,14 @@ def main(argv):
     # copy on disk when their turn comes. Readers (`get`, `snapshot`, `pids`,
     # `stale`) never lock: they cannot lose a field, and making them wait behind a
     # restore would put a python startup in the guard's poll for no safety.
+    #
+    # `new` is in this list ON PURPOSE and the order is not a slip to tidy: the lock is
+    # what makes its existence check a compare-and-CREATE. Request ids are per-second,
+    # so two `ask` runs in the same second both pass an unlocked `os.path.exists`, both
+    # create, and the later save silently replaces the first request's record — a swap
+    # in flight whose record belongs to someone else. The cost of getting this right is
+    # that a REFUSED `new` still leaves its inert `.lock` file behind; that is the trade,
+    # not the bug.
     if cmd in ("new", "set", "phase", "lease", "renew"):
         lock_write(path)
 
@@ -262,13 +277,19 @@ def main(argv):
         return 0
 
     if cmd == "set":
-        # `--add` splits the arguments into the scalars that overwrite and the list
-        # entries that accumulate, applied in the SAME locked write.
-        rest, adds = argv[3:], []
-        if "--add" in rest:
-            at = rest.index("--add")
-            rest, adds = rest[:at], rest[at + 1:]
-        for key, value in parse_assignments(rest):
+        # `--add` marks the ONE assignment that follows it as an append to a list
+        # instead of an overwrite, and all of it lands in the SAME locked write. A stamp
+        # split over two calls leaves the gap between them, and the gap is the defect.
+        # It marks one assignment rather than the rest of the line so any number of them
+        # work and a scalar after an `--add` is still a scalar.
+        sets, adds, append_next = [], [], False
+        for token in argv[3:]:
+            if token == "--add":
+                append_next = True
+                continue
+            (adds if append_next else sets).append(token)
+            append_next = False
+        for key, value in parse_assignments(sets):
             assign(state, key, value)
         for key, value in parse_assignments(adds):
             add_to_list(state, key, coerce(value))
