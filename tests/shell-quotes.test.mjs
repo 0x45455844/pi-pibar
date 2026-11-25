@@ -26,114 +26,95 @@ import { test } from "node:test";
 
 const REPO = resolve(import.meta.dirname, "..");
 
-/** Strip a trailing `# comment` — only when the `#` is outside quotes and preceded by
- *  whitespace or line start, which is the only place bash treats it as a comment. */
-function codeOnly(line) {
-  let inD = false, inS = false, out = "";
+/**
+ * One pass over one line, with the string state CARRIED IN from the line before.
+ *
+ * Carrying it is the whole design. Bash lets a quoted string span lines, and a scanner
+ * that resets its quote state every line reads the continuation as code — which was the
+ * second review round's finding, in both directions: a `<<'X'` sitting in a string
+ * continuation opened a phantom QUOTED heredoc that reports nothing (and when a later line
+ * happens to equal `X` it closes again, so the file's middle is skipped in total silence),
+ * while the same phantom left open fails the suite on bash that runs clean.
+ *
+ * Heredocs are detected here, mid-walk, because this is the only place we know the `<<`
+ * sat outside every quote and outside a comment. `<<<WORD` is a HERE-STRING: reading the
+ * last two `<` of `<<<"$snap"` (bin/pibar:765) as `<<"$snap"` is what made the first
+ * version of this scanner blind from that line to EOF, and `sed -n "/<<'PYEOF'/…"` is a
+ * STRING that mentions a heredoc, which did the same thing to a splash-tel test.
+ */
+function scanLine(line, frames, lineNo, raw, hits) {
+  let cur = frames[frames.length - 1]; // the innermost open $( ... ), or the file frame
+  let opened = null;                   // the first heredoc this line opens, as an operator
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (c === "\\") { out += c + (line[i + 1] ?? ""); i++; continue; }
-    if (c === "'" && !inD) inS = !inS;
-    else if (c === '"' && !inS) inD = !inD;
-    else if (c === "#" && !inD && !inS && (i === 0 || /\s/.test(line[i - 1]))) break;
-    out += c;
-  }
-  return out;
-}
-
-/** Index of the `)` closing the `$(` that starts at `open` (index of the `$`). */
-function closeParen(s, open) {
-  let depth = 0, inD = false, inS = false;
-  for (let i = open + 1; i < s.length; i++) {
-    const c = s[i];
-    if (c === "\\") { i++; continue; }
-    if (inS) { if (c === "'") inS = false; continue; }
-    if (c === "$" && s[i + 1] === "(") { depth++; i++; continue; }
-    if (c === '"' && !inS) { inD = !inD; continue; }
-    if (c === "'" && !inD) { inS = true; continue; }
-    if (c === ")" && !inD && depth === 0) return i;
-    if (c === ")" && depth > 0) depth--;
-  }
-  return s.length;
-}
-
-/**
- * Walk one line of code, reporting every backtick the shell would expand.
- * `$( ... )` is entered with fresh quote state, because it is parsed on its own.
- */
-function walk(s, lineNo, raw, kind, hits) {
-  let inD = false, inS = false;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === "\\") { i++; continue; }
-    if (inS) { if (c === "'") inS = false; continue; }
-    if (c === "$" && s[i + 1] === "(") {
-      const end = closeParen(s, i);
-      walk(s.slice(i + 2, end), lineNo, raw, kind, hits);
-      i = end;
+    if (c === "\\") { i++; continue; } // an escaped character is never structural
+    if (cur.inS) { if (c === "'") cur.inS = false; continue; }
+    const atWordStart = i === 0 || /[\s;|&(`]/.test(line[i - 1]);
+    if (c === "#" && !cur.inD && atWordStart) break; // the rest of the line is a comment
+    if (c === '"') { cur.inD = !cur.inD; continue; }
+    if (c === "'" && !cur.inD) { cur.inS = true; continue; } // inside "..." an apostrophe is literal
+    if (c === "$" && line[i + 1] === "(") {
+      frames.push({ inD: false, inS: false, paren: 0 }); // bash parses $( ) with its own state
+      cur = frames[frames.length - 1];
+      i++;
       continue;
     }
-    if (c === '"') { inD = !inD; continue; }
-    if (c === "'") { inS = true; continue; }
+    if (c === "(" && !cur.inD) { cur.paren++; continue; }
+    if (c === ")") {
+      if (cur.paren > 0) cur.paren--;
+      else if (frames.length > 1 && !cur.inD) frames.pop(); // closes the $( we are inside
+      else if (frames.length > 1) cur.paren = 0;
+      // a stray `)` in outer code — a `case` pattern's `*)` — closes nothing
+      cur = frames[frames.length - 1];
+      continue;
+    }
     if (c === "`") {
-      // Inside double quotes this is a word someone meant to QUOTE; outside, it is an
-      // old-style substitution the house style writes as $(...). One finding per quoted
-      // word, not per backtick: the pair is the thing that runs. (A heredoc body reports
-      // once per line, since there is no string boundary to count there.)
-      hits.push({ n: lineNo, kind: inD ? "double-quoted-string" : kind, line: raw });
+      hits.push({ n: lineNo, kind: cur.inD ? "double-quoted-string" : "command-substitution", line: raw });
       let j = i + 1;
-      while (j < s.length) {
-        if (s[j] === "\\") { j += 2; continue; }
-        if (s[j] === "`") break;
+      while (j < line.length) {
+        if (line[j] === "\\") { j += 2; continue; }
+        if (line[j] === "`") break;
         j++;
       }
       i = j;
       continue;
     }
+    if (c === "<" && line[i + 1] === "<" && !cur.inD && !opened) {
+      if (line[i + 2] === "<") { i += 2; continue; } // here-string, not a heredoc
+      opened = parseHeredoc(line, i + 2);
+      i += 1;
+      continue;
+    }
   }
+  return opened;
 }
 
-/** Positions of `line` that are OUTSIDE any quote — a heredoc operator only counts there.
- *  Without this, `sed -n "/<<'PYEOF'/,/^PYEOF$/p"` reads as a heredoc and swallows the file. */
-function unquotedMask(line) {
-  const mask = new Array(line.length).fill(true);
-  let inD = false, inS = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (c === "\\") { mask[i] = false; if (i + 1 < line.length) mask[i + 1] = false; i++; continue; }
-    if (c === "'" && !inD) { inS = !inS; mask[i] = false; continue; }
-    if (c === '"' && !inS) { inD = !inD; mask[i] = false; continue; }
-    if (inD || inS) mask[i] = false;
+/** Parse a heredoc operator starting just after its `<<`. */
+function parseHeredoc(line, j) {
+  const word = (k) => (/[A-Za-z_]/.test(line[k] ?? "") ? /^[A-Za-z0-9_]+/.exec(line.slice(k))[0] : null);
+  if (line[j] === "-") j++; // `<<-` allows tab-indented bodies and terminators
+  while (line[j] === " " || line[j] === "\t") j++;
+  const q = line[j];
+  if (q === "'" || q === '"') {
+    const close = line.indexOf(q, j + 1);
+    return close < 0 ? null : { delim: line.slice(j + 1, close), quoted: true };
   }
-  return mask;
+  if (q === "\\") { const w = word(j + 1); return w ? { delim: w, quoted: true } : null; }
+  const w = word(j);
+  return w ? { delim: w, quoted: false } : null;
 }
 
-/** The first heredoc opened on this line, and whether its delimiter is quoted.
- *  The lookbehind and the `(?!<)` are load-bearing: `<<<WORD` is a HERE-STRING, and a
- *  matcher that reads the last two `<` of `<<<"$snap"` as `<<"$snap"` opens a phantom
- *  quoted heredoc that then swallows the rest of the file and reports nothing about it.
- *  That is how this scanner first passed over the real bug at `bin/pibar:1323`. The
- *  unquoted mask is the second half of the same lesson: `sed -n "/<<'PYEOF'/…"` is a
- *  string that MENTIONS a heredoc, and it opened a phantom one too. */
-function heredocStart(line) {
-  const code = codeOnly(line);
-  const mask = unquotedMask(code);
-  const re = /(?<![<\w])<<(?!<)(-?)[ \t]*(?:(['"])([^\s'"]+)\2|\\?([A-Za-z_][A-Za-z0-9_]*))/g;
-  for (let m = re.exec(code); m !== null; m = re.exec(code)) {
-    if (!mask[m.index]) continue; // the `<<` sits inside a quoted string: not an operator
-    const delim = m[3] ?? m[4];
-    return { delim, quoted: m[2] !== undefined || m[0].includes("\\") };
-  }
-  return null;
-}
-
-/** Every expandable backtick in `text`, as `file:line [kind] source`.
- *  A heredoc still open at EOF is reported too: the alternative is a scanner that loses
- *  its place and goes quiet, and a lint that passes because it stopped reading is worse
- *  than no lint, because it is trusted. */
+/**
+ * Every expandable backtick in `text`, as `file:line [kind] source`.
+ *
+ * A heredoc still open at EOF is reported too. That is a self-check on the scanner: the
+ * alternative is a scanner that loses its place and goes quiet, and a lint that passes
+ * because it stopped reading is worse than no lint, because it is trusted.
+ */
 export function expandableBackticks(text, name) {
   const lines = text.split("\n");
   const hits = [];
+  const frames = [{ inD: false, inS: false, paren: 0 }]; // one frame per open $( ... )
   let heredoc = null;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
@@ -142,16 +123,15 @@ export function expandableBackticks(text, name) {
       const terminator = raw.replace(/^\t+/, "").trim();
       if (terminator === heredoc.delim) { heredoc = null; continue; }
       // A quoted delimiter (`<<'TXT'`) expands nothing, which is the safe way to write one.
-      // Inside an unquoted body a backslash still escapes, so `\`` is a literal backtick —
-      // strip exactly the escapes a heredoc honours ($, backtick, backslash) before looking.
-      const body = raw.replace(/\\[$`\\]/g, "");
-      if (!heredoc.quoted && body.includes("`")) hits.push({ n, kind: "heredoc-body", line: raw });
+      // In an unquoted body a backslash still escapes, so `\`` is a literal backtick: strip
+      // exactly the escapes a heredoc honours ($, backtick, backslash) before looking.
+      if (!heredoc.quoted && raw.replace(/\\[$`\\]/g, "").includes("`")) {
+        hits.push({ n, kind: "heredoc-body", line: raw });
+      }
       continue;
     }
-    if (/^\s*#/.test(raw)) continue; // a whole-line comment is never expanded
-    walk(codeOnly(raw), n, raw, "command-substitution", hits);
-    const h = heredocStart(raw);
-    if (h) heredoc = { delim: h.delim, quoted: h.quoted, openedAt: n };
+    const opened = scanLine(raw, frames, n, raw, hits);
+    if (opened) heredoc = { delim: opened.delim, quoted: opened.quoted, openedAt: n };
   }
   if (heredoc) {
     hits.push({ n: heredoc.openedAt, kind: "unterminated-heredoc", line: lines[heredoc.openedAt - 1] });
@@ -199,12 +179,32 @@ test("the scanner catches the two shapes that shipped, and stays quiet about the
     { want: ["command-substitution"], src: 'x=`date`\n' },
     // a backtick buried in a string inside $( ) is still expanded, and still found.
     { want: ["double-quoted-string"], src: 'x=$(echo "run `pibar main` now")\n' },
-    // A here-string is not a heredoc. `<<<"$snap"` (bin/pibar:765) is the line that
-    // defeated the first version of this scanner: read as `<<"$snap"` it opened a phantom
-    // quoted heredoc that swallowed the file to EOF and reported nothing at all.
-    { want: ["double-quoted-string"], src: 'IFS=$\\x1f read -r a b <<<"$snap"\nylw "and `c` here"\n' },
+    // A here-string is not a heredoc. `<<<"$snap"` (bin/pibar:765, verbatim) is the line
+    // that defeated the first version of this scanner: read as `<<"$snap"` it opened a
+    // phantom quoted heredoc that swallowed the file to EOF and reported nothing at all.
+    { want: ["double-quoted-string"],
+      src: "IFS=$'\\x1f' read -r ph holder expires grace term <<<\"$snap\"\nylw \"and `c` here\"\n" },
     { want: ["double-quoted-string", "double-quoted-string"],
       src: 'read -r x <<< "a `b`"\nylw "and `c` here"\n' },
+    // A STRING THAT SPANS LINES is code to bash on every one of its lines, so quote state
+    // has to be carried across them. Both cases below were run under bash first and the
+    // expectation is bash's, not the scanner's: probe A prints `line 3: boom: command not
+    // found` (so line 3 MUST be reported), probe B exits 0 in silence (so it must NOT be).
+    // The old per-line scanner got both wrong: A it skipped behind the phantom `<<'X'`, and
+    // B it failed the suite over.
+    { want: ["double-quoted-string"], src: "s='\nb <<'X''\nboom \"earn `boom`.\"\nX\n" },
+    { want: [], src: "s='\nb <<'X''\n" },
+    // A `$( ... )` that spans lines, the shape that made the frame-stack rewrite
+    // necessary: `free_port=$(python3 -c 'import socket` opens a substitution AND a
+    // single-quoted string, and a scanner that resolves the substitution inside one line
+    // loses the quote state for the rest of the file. Verified under bash: lines 1-2 are
+    // the substitution's body (nothing to report), line 3 is code (reported).
+    { want: ["double-quoted-string"],
+      src: "free_port=$(python3 -c 'import socket\ns = socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1]); s.close()')\nylw \"and `boom` here\"\n" },
+    // A `case` pattern's `*)` closes nothing: it must not pop a substitution frame.
+    { want: ["double-quoted-string"],
+      src: 'x=$(echo one)\ncase "$x" in a*) y="run `boom`";; *) y="clean";; esac\n' },
+    { want: [], src: 'case "$(echo a)" in a*) ok "fine";; esac\n' },
     // A heredoc that never terminates is the scanner losing its place, and it is reported
     // (here alongside the two real findings around it: the line before, and the body).
     { want: ["double-quoted-string", "heredoc-body", "unterminated-heredoc"],
