@@ -44,13 +44,24 @@ const REPO = resolve(import.meta.dirname, "..");
  */
 function scanLine(line, frames, lineNo, raw, hits) {
   let cur = frames[frames.length - 1]; // the innermost open $( ... ), or the file frame
-  let opened = null;                   // the first heredoc this line opens, as an operator
+  const opened = [];                   // every heredoc this line opens, in operator order
+  let wasEscaped = false;              // the previous character was consumed by a `\` escape
+  let substClose = false;              // the previous `)` closed a `$(`, not a `(` group
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (c === "\\") { i++; continue; } // an escaped character is never structural
+    const prevEscaped = wasEscaped;
+    wasEscaped = false;
+    if (c === "\\") { i++; wasEscaped = true; continue; } // an escaped char is never structural
     if (cur.inS) { if (c === "'") cur.inS = false; continue; }
-    const atWordStart = i === 0 || /[\s;|&(`]/.test(line[i - 1]);
-    if (c === "#" && !cur.inD && atWordStart) break; // the rest of the line is a comment
+    // `#` starts a comment only at a word boundary — and the boundary matters twice: an
+    // escaped space (`echo a\ # …`) is not one, and `)` is one only when it closed a `(`
+    // group, never when it closed a `$( ` (bash: `x=$(echo a)# x` expands, `(echo a)# x`
+    // does not; both run under bash to prove it).
+    const atWordStart = i === 0
+      || (!prevEscaped && (/[\s;|&(`]/.test(line[i - 1])
+        || (line[i - 1] === ")" && !substClose)));
+    substClose = false;
+    if (c === "#" && !cur.inD && atWordStart) break;
     if (c === '"') { cur.inD = !cur.inD; continue; }
     if (c === "'" && !cur.inD) { cur.inS = true; continue; } // inside "..." an apostrophe is literal
     if (c === "$" && line[i + 1] === "(") {
@@ -61,11 +72,10 @@ function scanLine(line, frames, lineNo, raw, hits) {
     }
     if (c === "(" && !cur.inD) { cur.paren++; continue; }
     if (c === ")") {
-      if (cur.paren > 0) cur.paren--;
-      else if (frames.length > 1 && !cur.inD) frames.pop(); // closes the $( we are inside
-      else if (frames.length > 1) cur.paren = 0;
-      // a stray `)` in outer code — a `case` pattern's `*)` — closes nothing
-      cur = frames[frames.length - 1];
+      if (cur.paren > 0) { cur.paren--; substClose = false; }
+      else if (frames.length > 1 && !cur.inD) { frames.pop(); cur = frames[frames.length - 1]; substClose = true; }
+      else if (frames.length > 1) { cur.paren = 0; substClose = false; }
+      else { substClose = false; } // a stray `)` in outer code — a `case` pattern's `*)`
       continue;
     }
     if (c === "`") {
@@ -79,10 +89,11 @@ function scanLine(line, frames, lineNo, raw, hits) {
       i = j;
       continue;
     }
-    if (c === "<" && line[i + 1] === "<" && !cur.inD && !opened) {
+    if (c === "<" && line[i + 1] === "<" && !cur.inD) {
       if (line[i + 2] === "<") { i += 2; continue; } // here-string, not a heredoc
-      opened = parseHeredoc(line, i + 2);
-      i += 1;
+      const h = parseHeredoc(line, i + 2);
+      if (h) opened.push(h); // ALL of them: `cat <<A <<B` opens two bodies, and a scanner
+      i += 1;                // that reads the second one as code can lose a quote in it
       continue;
     }
   }
@@ -115,13 +126,14 @@ export function expandableBackticks(text, name) {
   const lines = text.split("\n");
   const hits = [];
   const frames = [{ inD: false, inS: false, paren: 0 }]; // one frame per open $( ... )
+  const queue = []; // heredocs opened and not yet terminated, in the order bash reads them
   let heredoc = null;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const n = i + 1;
     if (heredoc) {
       const terminator = raw.replace(/^\t+/, "").trim();
-      if (terminator === heredoc.delim) { heredoc = null; continue; }
+      if (terminator === heredoc.delim) { heredoc = queue.shift() ?? null; continue; }
       // A quoted delimiter (`<<'TXT'`) expands nothing, which is the safe way to write one.
       // In an unquoted body a backslash still escapes, so `\`` is a literal backtick: strip
       // exactly the escapes a heredoc honours ($, backtick, backslash) before looking.
@@ -130,11 +142,11 @@ export function expandableBackticks(text, name) {
       }
       continue;
     }
-    const opened = scanLine(raw, frames, n, raw, hits);
-    if (opened) heredoc = { delim: opened.delim, quoted: opened.quoted, openedAt: n };
+    for (const h of scanLine(raw, frames, n, raw, hits)) queue.push({ ...h, openedAt: n });
+    heredoc = heredoc ?? queue.shift() ?? null;
   }
-  if (heredoc) {
-    hits.push({ n: heredoc.openedAt, kind: "unterminated-heredoc", line: lines[heredoc.openedAt - 1] });
+  for (const open of [heredoc, ...queue].filter(Boolean)) {
+    hits.push({ n: open.openedAt, kind: "unterminated-heredoc", line: lines[open.openedAt - 1] });
   }
   return hits.map((h) => `${name}:${h.n} [${h.kind}] ${String(h.line).trim()}`);
 }
@@ -205,6 +217,18 @@ test("the scanner catches the two shapes that shipped, and stays quiet about the
     { want: ["double-quoted-string"],
       src: 'x=$(echo one)\ncase "$x" in a*) y="run `boom`";; *) y="clean";; esac\n' },
     { want: [], src: 'case "$(echo a)" in a*) ok "fine";; esac\n' },
+    // Two heredocs on ONE line: bash reads both bodies, and the second one is where the
+    // quote that hides a backtick lives. A scanner that registers only the first operator
+    // reads the second body as code — and with quote state now carried across lines, the
+    // apostrophe on its second line silences everything after it. Verified under bash: the
+    // backtick RUNS, so it must be reported (as a body line, which is what it is).
+    { want: ["heredoc-body"], src: 'cat <<A <<B\nA\nit\'s\n`boom`\nB\n' },
+    // Where `#` starts a comment — three cases, each run under bash first: an escaped space
+    // is not a word boundary (the first expands), and `)` is a boundary only when it closed
+    // a `(` group, never when it closed a `$( ` (the second expands, the third does not).
+    { want: ["command-substitution"], src: 'echo a\\ # `boom`\n' },
+    { want: ["command-substitution"], src: 'x=$(echo a)# `boom`\n' },
+    { want: [], src: '(echo a)# `boom`\n' },
     // A heredoc that never terminates is the scanner losing its place, and it is reported
     // (here alongside the two real findings around it: the line before, and the body).
     { want: ["double-quoted-string", "heredoc-body", "unterminated-heredoc"],
