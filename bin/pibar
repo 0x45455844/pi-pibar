@@ -1264,7 +1264,8 @@ cmd_main() {
   for a in "$@"; do line="$line $(printf '%q' "$a")"; done
 
   if [ "$print" = 1 ]; then
-    # stdout stays ONE line, so `$(pibar main --print)` runs the line as typed; the
+    # stdout stays ONE line, so `eval $(pibar main --print)` runs the line as typed — eval,
+    # because a bare `$(…)` word-splits and would not honor the %q escapes above. The
     # warning goes to stderr.
     [ -z "$MAIN_WARN" ] || printf 'WARN  %s\n' "$MAIN_WARN" >&2
     printf '%s\n' "$line"

@@ -1121,8 +1121,6 @@ test("pibar main --print prints one runnable line and starts nothing", async () 
   // a printed line that names a different program than the one that runs is a fiction.
   assert.equal(r.stdout.trim(),
     `${join(FAKE_BIN, "pi")} --provider Splash --model ${EM} --session sess-parent-1`);
-  assert.ok(r.stdout.trim().startsWith(join(FAKE_BIN, "pi")),
-    "the printed client is the exec'd client, whatever PIBAR_PI says");
   assert.equal(callsText().split("\n").filter((l) => /^pi( arg=|$)/.test(l)).length, 0,
     "--print shows the line; it does not exec it");
   assert.equal(callsText().slice(before).match(/cmd=(up|stop|restart)\b/g), null,
