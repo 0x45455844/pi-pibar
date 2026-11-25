@@ -1333,9 +1333,9 @@ Seams and defaults:
   PIBAR_PROVIDER=$PROVIDER PIBAR_PORT=$PORT PIBAR_HOST=$HOST
   PIBAR_EM_MODEL=$EM_MODEL
   PIBAR_ED_MODEL=$ED_MODEL
-  PIBAR_PI=$PI   the client `pibar main` execs
-  PIBAR_SETTLE_S=$SETTLE_S  re-probe the port before a restore is called `restored`
-  PIBAR_VERIFY_S=$VERIFY_S  the guard's check on the port after a terminal `done`
+  PIBAR_PI=$PI   the client \`pibar main\` execs
+  PIBAR_SETTLE_S=$SETTLE_S  re-probe the port before a restore is called \`restored\`
+  PIBAR_VERIFY_S=$VERIFY_S  the guard's check on the port after a terminal \`done\`
 TXT
 }
 
