@@ -839,6 +839,17 @@ test("the guard checks the port, not just the record, before standing down from 
   assert.ok(verbs().slice(before).includes("up"), "the guard has to actually start EM again");
   assert.equal(readState(id).phase, "done",
     "a verify restores the box; it does not rewrite a finished request");
+
+  // R2-noted: the verify's own FAILURE path. When the guard cannot bring EM back, the
+  // exit code is the only thing the operator sees that is not a log line it already
+  // scrolled past, so it has to say so.
+  serve("");
+  const bad = await pibar(["guard", id], { env: { FAKE_DIES_AFTER_UP: "1" } });
+  assert.equal(bad.status, 1,
+    `a verify that could not restore EM must not exit 0:\n${bad.stdout}${bad.stderr}`);
+  assert.match(bad.stdout, /EM IS DOWN on/);
+  assert.equal(readState(id).phase, "done",
+    "even a failed verify leaves a finished request finished");
 });
 
 test("a PATH with XML metacharacters still yields a plist launchd can parse", async () => {
