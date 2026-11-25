@@ -1,33 +1,61 @@
 #!/usr/bin/env python3
-"""State-file operations for pibar — the conductor's single source of truth.
+"""State for pibar — one writer per byte.
 
-One file, one swap in flight, ever. A one-shot reads it, advances one phase,
-writes it, exits. A crash leaves it stalled and `pibar doctor` reconciles from
-it, so every write here is atomic (tmp + rename: a crash mid-write leaves the
-previous file readable) and every field is answerable without memory.
+A request is THREE things on disk, and no two of them are written by the same
+process. Nothing here locks, because nothing here is read-modify-written.
 
-Usage:
-  state.py new   FILE key=value [key=value ...]   create (dotted keys nest)
-  state.py get   FILE key[.sub] [default]         print one value ('' if unset)
-  state.py set   FILE [key=value | --add key=value ...]
-                                                merge values in; --add marks the ONE
-                                                assignment after it (append, no dupes)
-  state.py phase FILE PHASE                       set the phase, append history
-  state.py lease FILE HOLDER TTL_SECONDS [--force]  take the lease (refuses a live one)
-  state.py snapshot FILE   phase, holder, expires, unattended_max_s in ONE read
-  state.py pids  FILE      every pid the record names, one per line (list + legacy scalars)
-  state.py renew FILE HOLDER TTL_SECONDS          bump it, exit 3 if not yours
-  state.py stale FILE                             exit 0 unless phase is terminal
+  <id>.json             the BASE. Written once, by `new`, from `ask`, and never
+                        rewritten: what the request was when it was asked (id, role,
+                        repo, parent, ports, the PATH the job gets).
+
+  <id>.facts/*.ndjson   the FACTS. One append-only log per writer — `run.ndjson`,
+                        `guard.ndjson`, `exit.ndjson` — plus `phase.ndjson`, the one
+                        log two writers share because its ORDER is the answer. A fact
+                        is one small `O_APPEND` line: the kernel picks the offset
+                        inside the append, so two writers cannot land on the same
+                        offset and cannot lose each other's line. There is no field
+                        two of them write, so there is nothing to serialize.
+
+  <id>.lease            the LEASE. The one thing two processes genuinely fight over,
+                        so it is the one thing never edited in place: taken by atomic
+                        create (`O_EXCL`), handed over by a rename tiebreak (§ lease_cas).
+
+Everything else is a READ. `view` merges the three into the record shape every caller
+already expects, and `get` / `snapshot` / `pids` / `stale` answer off that merge, so no
+caller learned a new path. A record written by an older pibar — one file, everything in
+it — merges the same way: the base IS the whole view when there are no facts beside it.
+
+Why not one file plus a lock: `lock_write` (an flock held across the whole
+read-modify-write) made the OLD layout safe and left the bug in place. Every command
+still loaded the record, edited one field, and wrote the whole thing back, so any field
+two parties mean differently is still possible — PB3 was exactly that bug, a set stored
+as a scalar. A lock cannot tell a lost update from an intended overwrite; a partition
+does not have to, because the second writer has no byte to write. The ownership table
+below is the enforcement: a new field must name its owner before any writer can touch
+it, and `--as` says who is writing.
+
+Usage (a write names its writer with `--as run|guard|exit`, and with `--pid` the process
+that owns the swap — the shell's `$$`, because this python is only its child):
+  state.py new     FILE key=value [...]     create the base (O_EXCL: refuses an existing file)
+  state.py set     FILE key=value [...] --as W   append facts (refuses a field W does not own)
+  state.py phase   FILE PHASE --as W        append one phase transition
+  state.py attempt FILE --as exit           spend one restore attempt, print how many are spent
+  state.py lease   FILE HOLDER TTL [--force]  take the lease (refuses a live one)
+  state.py renew   FILE HOLDER TTL          bump it, exit 3 if it is not yours
+  state.py release FILE HOLDER [--pid P]    empty it, exit 3 if a live other holds it
+  state.py unattended FILE HOLDER SECONDS   declare the longest step that cannot renew
+Reads (no writer, no lock, no wait):
+  state.py get     FILE key[.sub] [default] one value off the merged view
+  state.py view    FILE                     the whole merged record, as JSON
+  state.py snapshot FILE                     phase, holder, expires, unattended_max_s, terminal
+  state.py pids    FILE                     every pid the request names, one per line
+  state.py stale   FILE                     exit 0 unless the phase is terminal
 
 Values are coerced to int/float/true/false when they parse as such, so a phase
-timestamp stays a number in JSON and not a string that a later reader divides.
-
-Every command that WRITES takes the writer lock (an flock on a sibling `.lock`
-file) and holds it across its whole read-modify-write; readers take no lock, since
-`save` renames and a rename is atomic. See `lock_write`.
+timestamp stays a number in JSON and not a string a later reader divides.
 """
 
-import fcntl
+import hashlib
 import json
 import os
 import sys
@@ -38,6 +66,33 @@ PHASES = ["idle", "requested", "em_stopped", "ed_loading", "ed_ready", "running"
           "ed_stopped", "em_starting", "done", "failed", "abandoned"]
 TERMINAL = {"done", "failed", "abandoned"}
 HISTORY_MAX = 50
+# One fact is one `write()` and the atomicity argument is about a SMALL one, so the
+# size is a rule and not an observation: nothing long goes in a fact line. A value
+# this big belongs in the base record (written once) or in the log file, never here.
+FACT_MAX = 4096
+
+# WHO WRITES WHAT, enforced by `set`/`phase`. A trailing "." means the whole subtree.
+# `ask` owns the base and writes it once at `new`, so it owns nothing here.
+#
+# This table is the whole of PB5: the layout makes a shared field impossible to write
+# by accident, and a field that genuinely needs a second owner is a design change you
+# have to make HERE, where the second owner is visible, instead of in a shell script at
+# 2 a.m. with a swap in flight. `pids`, `history`, `phase`, `result.attempts` and
+# `lease.*` are DERIVED (from the logs and the lease file) and no writer owns them.
+WRITERS = {
+    "run": ("run.", "log", "result.findings", "engine.ed.",
+            "timing.em_stop_s", "timing.ram_settle_s", "timing.ed_ready_s",
+            "timing.ed_stop_s", "timing.dummy_turn_s", "timing.delegate_wall_s"),
+    "guard": ("guard.",),
+    "exit": ("result.exit", "engine.em.model", "timing.em_ready_s", "parent.resume_typed"),
+}
+# Who may move the phase to where. The machine is `run`'s; a terminal phase is earned
+# only by the exit rule, whoever invokes it (run, guard, doctor, restore all do).
+PHASE_WRITER = {p: "run" for p in ("em_stopped", "ed_loading", "ed_ready", "running",
+                                   "ed_stopped", "em_starting")}
+PHASE_WRITER.update({p: "exit" for p in TERMINAL})
+
+DERIVED = ("pids", "history", "phase", "phase_at", "result.attempts", "lease")
 
 
 def die(msg, code=2):
@@ -45,79 +100,27 @@ def die(msg, code=2):
     raise SystemExit(code)
 
 
-def load(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
-    except FileNotFoundError:
-        die(f"no state file {path}")
-    except ValueError as exc:
-        die(f"cannot parse {path}: {exc}")
+def take_flag(argv, name):
+    """Pop `--name VALUE` out of argv and return the value (None if absent)."""
+    if name in argv:
+        i = argv.index(name)
+        if i + 1 >= len(argv):
+            die(f"{name} needs a value")
+        argv.pop(i)
+        return argv.pop(i)
+    return None
 
 
-LOCK_FD = None  # held for the process lifetime; the OS drops it when we exit
+def stem(path):
+    return path[:-5] if path.endswith(".json") else path
 
 
-def lock_write(path):
-    """One writer per record, across the WHOLE read-modify-write.
-
-    `save` is atomic against a READER and never was atomic against another writer.
-    Every command here loads the record, edits its own field, and writes the whole
-    thing back, so two processes that overlap lose the loser's field outright. On
-    the shipped code, 150 rounds of the two writes the conductor really does run at
-    the same time — `run`'s `lease` take against a guard's `set guard.pid` — lost 12
-    lease takes, 3 guard stamps, and killed 11 of 300 writer processes on `os.replace`
-    (the tmp name was the same for every writer; the first rename moved it out from
-    under the second). A lost lease take is not cosmetic: the guard then reads
-    "conductor never took the lease", force-takes it, and puts a SECOND writer on
-    the engine, which is the one thing this machine forbids.
-
-    The lock is a separate file because `os.replace` swaps the record's inode: an
-    flock on the record itself would be held on an inode that no longer backs the
-    file. Blocking flock, no timeout — a critical section here is one json dump.
-
-    Two limits of this primitive, both true of flock and not of the design: it is
-    process-associated, so a process that HANGS (rather than dies) holds the key and
-    every writer queues behind it — which is why readers take no lock and the guard
-    can always still see the box; and it only serializes on a LOCAL filesystem, so
-    PIBAR_HOME must never live on a network mount. The state dir is under
-    ~/Library/Application Support on APFS, and the lease stays the arbiter either
-    way: this lock protects the record, it is not what keeps two processes off the
-    engine.
-    """
-    global LOCK_FD
-    directory = os.path.dirname(os.path.abspath(path)) or "."
-    os.makedirs(directory, exist_ok=True)
-    fd = os.open(os.path.join(directory, f".{os.path.basename(path)}.lock"),
-                 os.O_CREAT | os.O_RDWR, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    LOCK_FD = fd
+def lease_file(path):
+    return stem(path) + ".lease"
 
 
-def save(path, state):
-    """Write the record so a reader always sees one whole version of it.
-
-    The tmp file is UNIQUE per call and in the same directory, so a rename is all a
-    reader can ever catch — and two writers cannot trample each other's half-written
-    file on the way (a fixed `<path>.tmp` did exactly that: 4 of 120 concurrent
-    writes died on FileNotFoundError). mkstemp creates 0600; the record names pids,
-    session ids and paths, and no other user on this box needs to read it.
-    """
-    directory = os.path.dirname(os.path.abspath(path)) or "."
-    os.makedirs(directory, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(path)}.tmp-",
-                               suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(state, fh, indent=2)
-            fh.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+def facts_dir(path):
+    return stem(path) + ".facts"
 
 
 def coerce(raw):
@@ -142,12 +145,12 @@ def dig(node, keys, create=False):
     return node, None
 
 
-def assign(state, dotted, value):
+def set_dotted(state, dotted, value):
     keys = dotted.split(".")
     parent, _ = dig(state, keys[:-1], create=True)
     if parent is None:
         die(f"cannot set {dotted}: a parent is not an object")
-    parent[keys[-1]] = coerce(value)
+    parent[keys[-1]] = value
 
 
 def parse_assignments(argv):
@@ -160,201 +163,542 @@ def parse_assignments(argv):
         yield key, value
 
 
-def add_to_list(state, dotted, value):
-    """Append to the list at a dotted key, once. A missing key becomes a list; a scalar
-    already there is kept as the list's first element, so an older record's value is
-    never dropped. Used by `set --add`, never as its own call: a stamp that needs both
-    a scalar and the list is ONE write, or the gap between them is the window again.
+# ------------------------------------------------------------------- the base
 
-    The observer pids are a LIST because a scalar answers "who is it NOW", and
-    last-writer-wins is the right answer to that question — but the liveness question is
-    "is ANY process under this label alive", and there last-writer-wins is a lie: a
-    second guard stamps over the first's pid, the surviving guard is named nowhere, and a
-    prune in that gap boots the label out and kills the last observer of the engine.
+def load_base(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        die(f"no state file {path}")
+    except ValueError as exc:
+        die(f"cannot parse {path}: {exc}")
+
+
+def create_base(path, state):
+    """Create the record by compare-and-create — `O_EXCL` IS the atomicity.
+
+    Request ids are per-second, so two `ask` runs in the same second both see "no file",
+    and the later writer used to replace the first request's record with its own: a swap
+    in flight whose record belongs to someone else. The old code fixed that with the
+    writer lock held across the check; this needs no lock, because create-exclusive and
+    the check are the same syscall.
     """
-    keys = dotted.split(".")
-    parent, _ = dig(state, keys[:-1], create=True)
-    if parent is None:
-        die(f"cannot add to {dotted}: a parent is not an object")
-    # NO CAP, on purpose: a cap keeps the LAST N, and the entry PB3 exists to protect is
-    # the OLDEST one in the list — the first guard, whose name the second guard stamped
-    # over. Trimming would re-open the defect with extra steps. The list is bounded by
-    # what a request can actually do: one stamp per process that runs under the label, so
-    # one conductor, one submitted guard plus any hand-run one, and one release per
-    # restore attempt (`request.attempts_max`, 3 by default). A stale entry costs a
-    # deferred prune, which `job_prune` already argues is the safe direction.
-    current = parent.get(keys[-1])
-    if current is None:
-        current = []
-    elif not isinstance(current, list):
-        current = [current]
-    if value not in current:
-        current.append(value)
-    parent[keys[-1]] = current
+    os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        die(f"refusing to overwrite an existing state file {path}")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=2)
+        fh.write("\n")
 
+
+# --------------------------------------------------------------------- facts
+
+def append_fact(path, writer, fact, pid=None):
+    """One small O_APPEND line in THIS writer's log, in one write().
+
+    `O_APPEND` means the offset is chosen by the kernel inside the append, so two
+    processes appending cannot be handed the same offset, and a single small write() is
+    not interleaved with another's. That is the whole reason a fact needs no lock — and
+    the reason the line stays small (FACT_MAX) and the value it carries stays short: a
+    fact is a stamp, not a payload.
+
+    Every fact stamps its writer's pid whether the writer wanted to or not. PB3 was a
+    pid list that a second writer could overwrite; a pid that cannot be left out and
+    cannot be stamped over is the same fact with the failure mode removed, and `pids`
+    reads it back off the logs.
+
+    `--pid` says WHOSE pid, because the process that matters is usually not this one:
+    `pibar` is a shell script and the thing a prune must not kill is ITS pid, while this
+    python is a child that exits a millisecond later. The wrapper in `bin/pibar` passes
+    `$$`, so the stamp is still not a thing a command can forget.
+    """
+    fact = {"at": int(time.time()), "pid": int(pid if pid else os.getpid()), **fact}
+    line = json.dumps(fact, separators=(",", ":"), sort_keys=True) + "\n"
+    if len(line.encode("utf-8")) > FACT_MAX:
+        die(f"a fact is {len(line)} bytes; the cap is {FACT_MAX} — a small O_APPEND write "
+            f"is the atomicity, a long one is not")
+    directory = facts_dir(path)
+    os.makedirs(directory, exist_ok=True)
+    fd = os.open(os.path.join(directory, f"{writer}.ndjson"),
+                 os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(line)
+
+
+def read_facts(path):
+    """Every fact, grouped by log, each log in the order it was written.
+
+    Cross-log ORDER is not reconstructed and is not needed: two logs never write the
+    same field, so the only thing their interleaving could change is nothing. The one
+    log whose order IS the answer — `phase.ndjson`, written by `run` and by `exit` — is
+    a single file, where O_APPEND supplies the order.
+    """
+    directory = facts_dir(path)
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        return {}
+    out = {}
+    for name in names:
+        if not name.endswith(".ndjson"):
+            continue
+        lines = []
+        try:
+            with open(os.path.join(directory, name), encoding="utf-8") as fh:
+                raw = fh.readlines()
+        except OSError:
+            continue
+        for line in raw:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                lines.append(json.loads(line))
+            except ValueError:
+                # A torn line would be a fact nobody can read. Say so on stderr and
+                # keep going: a reader that dies leaves `doctor` unable to answer.
+                print(f"state.py: unreadable fact in {name}: {line[:80]!r}", file=sys.stderr)
+        if lines:
+            out[name[: -len(".ndjson")]] = lines
+    return out
+
+
+# --------------------------------------------------------------------- lease
+
+def lease_load(path, base):
+    """(the lease as it reads now, the raw bytes that say so).
+
+    Raw bytes are the token a takeover is voted on, so `None` means "there is no lease
+    file" — which is also the legacy shape, where the lease lives in the base record and
+    the first write to it creates the file that shadows it.
+    """
+    p = lease_file(path)
+    try:
+        with open(p, "rb") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
+        return dict(base.get("lease") or {}), None
+    try:
+        return json.loads(raw), raw
+    except ValueError as exc:
+        die(f"cannot parse {p}: {exc}")
+
+
+def lease_cas(path, expect, new):
+    """Put `new` in the lease file iff it still holds `expect`. True on success.
+
+    `expect` is the raw bytes from `lease_load`, or None for "the file does not exist".
+
+    Two operations, and the second is the interesting one:
+
+      * create — `link(tmp, lease)` fails `EEXIST` if anyone got there first, so an
+        absent lease is claimed by exactly one taker. That is the atomic create.
+      * takeover — a rename is atomic but NOT exclusive, so two takers would both
+        "win" and both believe they hold the engine. The tiebreak is a vote: each taker
+        links its candidate to a slot named for the lease it is taking over
+        (`<lease>.vote.<sha1 of those bytes>`), and `link` is exclusive, so exactly one
+        link succeeds per observed lease. The winner re-checks the bytes it voted on and
+        renames its slot over the lease; every loser sees `EEXIST`, learns the round is
+        gone, and refuses.
+
+    A crash between the link and the rename leaves a stale slot and NO takeover, which
+    is the safe direction: the lease stays with the holder it names and the guard simply
+    tries again. Slots for a superseded lease are swept here; a slot named for the
+    CURRENT bytes is somebody's live round and is left alone.
+    """
+    p = lease_file(path)
+    directory = os.path.dirname(os.path.abspath(p)) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(p)}.cand-",
+                               suffix=".tmp")
+    slot = None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(new, fh)
+            fh.write("\n")
+        if expect is None:
+            try:
+                os.link(tmp, p)
+            except FileExistsError:
+                return False
+            return True
+        slot = f"{p}.vote.{hashlib.sha1(expect).hexdigest()[:16]}"
+        try:
+            os.link(tmp, slot)
+        except FileExistsError:
+            return False
+        try:
+            with open(p, "rb") as fh:
+                if fh.read() != expect:
+                    return False
+            os.rename(slot, p)
+        except FileNotFoundError:
+            # The lease vanished, or the winner of this round swept the slot: either way
+            # the bytes this taker voted on are gone and its candidate does not go in.
+            return False
+        slot = None  # renamed into place: there is nothing left to clean up
+        sweep_votes(p)
+        return True
+    finally:
+        # A loser's slot must not outlive its round: the next reader would find a vote
+        # for a lease that no longer exists and could not tell it from a live round.
+        for leftover in (tmp, slot):
+            if leftover:
+                try:
+                    os.unlink(leftover)
+                except OSError:
+                    pass
+
+
+def sweep_votes(p):
+    """Drop vote slots left by rounds that observed a lease which no longer exists."""
+    try:
+        with open(p, "rb") as fh:
+            keep = f".vote.{hashlib.sha1(fh.read()).hexdigest()[:16]}"
+    except FileNotFoundError:
+        keep = ""
+    directory = os.path.dirname(os.path.abspath(p)) or "."
+    for name in os.listdir(directory):
+        if name.startswith(os.path.basename(p) + ".vote.") and not name.endswith(keep or "\0"):
+            try:
+                os.unlink(os.path.join(directory, name))
+            except OSError:
+                pass
+
+
+def lease_live(lease):
+    return bool(lease.get("holder")) and int(lease.get("expires_at") or 0) > int(time.time())
+
+
+def cmd_lease(path, base, argv):
+    """Take the lease. Refuses one a DIFFERENT live holder is holding, unless --force."""
+    if len(argv) < 2:
+        die("lease needs HOLDER TTL")
+    holder, ttl = argv[0], int(argv[1])
+    force = "--force" in argv[2:]
+    # A plain take may lose the create to another taker and re-read to find out what
+    # happened, so it retries. A FORCE take does not: losing the round means another
+    # taker took over the same lease in the same instant, and the second of two guards
+    # that both believe they won is exactly the pair of exit rules the lease exists to
+    # prevent. It exits 3, and its exit rule sees the lease belongs to someone else and
+    # stands down without touching an engine.
+    for _ in range(1 if force else 5):
+        held, raw = lease_load(path, base)
+        if lease_live(held) and held.get("holder") != holder and not force:
+            die(f"lease is held by {held['holder']} until {held['expires_at']}", 3)
+        now = int(time.time())
+        won = lease_cas(path, raw, {
+            "holder": holder, "taken_at": now, "expires_at": now + ttl,
+            "unattended_max_s": int(held.get("unattended_max_s") or 0),
+        })
+        if won:
+            return 0
+        base = load_base(path)
+    die("state.py: the lease moved under us; someone else took this round", 3)
+
+
+def cmd_renew(path, base, argv):
+    if len(argv) < 2:
+        die("renew needs HOLDER TTL")
+    holder, ttl = argv[0], int(argv[1])
+    held, raw = lease_load(path, base)
+    if held.get("holder") != holder:
+        print(f"lease held by {held.get('holder')!r}, not {holder!r}", file=sys.stderr)
+        return 3
+    new = dict(held)
+    new["expires_at"] = int(time.time()) + ttl
+    if not lease_cas(path, raw, new):
+        print("the lease changed while this renew was in flight", file=sys.stderr)
+        return 3
+    return 0
+
+
+def cmd_release(path, base, argv, pid=None):
+    """Empty the lease, naming who emptied it. A live OTHER holder refuses it.
+
+    `released_by` is a LIVENESS field, not a signature: the lease is released before the
+    process exits, so a record can read terminal with the holder empty over a process
+    still inside the label's process group, and this is the only place that process is
+    named once the lease is gone (PB1). Hence `--pid`: the releaser is the conductor.
+    """
+    if len(argv) < 1:
+        die("release needs HOLDER")
+    holder = argv[0]
+    held, raw = lease_load(path, base)
+    current = held.get("holder") or ""
+    if current and current != holder:
+        print(f"lease held by {current!r}, not {holder!r}", file=sys.stderr)
+        return 3
+    if raw is not None and not current:
+        return 0
+    new = {"holder": "", "taken_at": int(held.get("taken_at") or 0), "expires_at": 0,
+           "released_at": int(time.time()),
+           "released_by": int(pid) if pid else os.getpid(),
+           "unattended_max_s": int(held.get("unattended_max_s") or 0)}
+    if not lease_cas(path, raw, new):
+        print("the lease changed while this release was in flight", file=sys.stderr)
+        return 3
+    return 0
+
+
+def cmd_unattended(path, base, argv):
+    """Declare the longest step the holder can be stuck inside without renewing."""
+    if len(argv) < 2:
+        die("unattended needs HOLDER SECONDS")
+    holder, seconds = argv[0], int(argv[1])
+    held, raw = lease_load(path, base)
+    if held.get("holder") != holder:
+        print(f"lease held by {held.get('holder')!r}, not {holder!r}", file=sys.stderr)
+        return 3
+    new = dict(held)
+    new["unattended_max_s"] = seconds
+    if not lease_cas(path, raw, new):
+        print("the lease changed while this declaration was in flight", file=sys.stderr)
+        return 3
+    return 0
+
+
+# ---------------------------------------------------------------- the derived read
+
+def view(path):
+    """The record, as merged from base + facts + lease.
+
+    The merge is the ONLY place the layout is known; every reader above it sees one
+    dict with the fields it always asked for. A legacy record merges to itself.
+
+    The READ ORDER is load-bearing: the lease is read BEFORE the facts. The exit rule
+    commits its terminal phase and only then releases the lease, so a reader that sees an
+    empty lease has looked after the release, hence after the phase write, hence at a
+    phase that is already terminal — that is the invariant the guard leans on ("no lease
+    => terminal"). Read the other way round it could catch "no lease, still running"
+    across the two files, which is the straddle `snapshot` exists to remove.
+    """
+    base = load_base(path)
+    rec = json.loads(json.dumps(base))
+    # The lease is a file, not a field: whatever the base says about it is what an older
+    # pibar wrote, and the file shadows it from the first take.
+    lease, _ = lease_load(path, rec)
+    history = rec.get("history")
+    if not isinstance(history, list):
+        history = []
+    attempts = int((rec.get("result") or {}).get("attempts") or 0)
+    stamped = []
+
+    for name, lines in read_facts(path).items():
+        for fact in lines:
+            pid = fact.get("pid")
+            if pid is not None:
+                stamped.append(pid)
+            if "phase" in fact:
+                rec["phase"] = fact["phase"]
+                rec["phase_at"] = fact.get("at")
+                history = history + [{"phase": fact["phase"], "at": fact.get("at")}]
+            if "attempt" in fact:
+                attempts += 1
+            for key, value in (fact.get("set") or {}).items():
+                set_dotted(rec, key, value)
+
+    rec["history"] = history[-HISTORY_MAX:]
+    rec.setdefault("result", {})["attempts"] = attempts
+    rec["lease"] = lease
+    # `pids` is not stored anywhere: it is every process that ever appended a fact, plus
+    # what the record itself names. A writer cannot be missing from it, which is the
+    # property PB3 wanted and a stored list could not keep.
+    pids = rec.get("pids")
+    named = pids if isinstance(pids, list) else ([] if pids is None else [pids])
+    unique = {}
+    for one in named + stamped:
+        unique.setdefault(str(one), one)
+    rec["pids"] = list(unique.values())
+    return rec
+
+
+def cmd_snapshot(rec):
+    """ONE read, one line, fields separated by 0x1f (unit separator, which is not IFS
+    whitespace, so empty fields survive a bash `read`). A reader that wants the phase and
+    the lease must not ask twice: two calls let a poll straddle the exit rule's writes.
+    """
+    lease = rec.get("lease") or {}
+    # The terminal flag travels with the phase so no reader keeps its own enum of
+    # terminal phases: `abandoned` was added later and a hand-written `done | failed)` in
+    # bash would have kept a guard polling a finished request.
+    print("\x1f".join([str(rec.get("phase") or ""), str(lease.get("holder") or ""),
+                        str(lease.get("expires_at") or 0),
+                        str(lease.get("unattended_max_s") or ""),
+                        "1" if rec.get("phase") in TERMINAL else "0"]))
+    return 0
+
+
+def cmd_pids(rec):
+    """WHO MAY STILL BE ALIVE UNDER THIS LABEL — asked here, once, so a new stamp can
+    never be forgotten at the one place where a kill decision is made. The lease is
+    released BEFORE the process exits, so a record can read terminal with the holder
+    empty over a live conductor; `stale` reads the phase only, so the caller has to ask
+    for pids and `kill -0` them itself.
+    """
+    lease = rec.get("lease") or {}
+    seen = set()
+
+    def emit(value):
+        """One pid per line. A lease holder is `run/123`, so take the last field; anything
+        that is not a positive int names no process."""
+        text = str(value if value is not None else "").strip().rsplit("/", 1)[-1]
+        try:
+            pid = int(text)
+        except ValueError:
+            return
+        if pid > 0 and pid not in seen:
+            seen.add(pid)
+            print(pid)
+
+    named = rec.get("pids")
+    if isinstance(named, list):
+        for one in named:
+            emit(one)
+    elif named is not None:
+        emit(named)
+    # The scalars stay in the read on purpose: a request written by an older pibar names
+    # its processes only there, and a prune that forgot them would boot out the label of
+    # a guard mid-restore — the exact harm PB1 was closed for.
+    emit(lease.get("holder"))
+    emit(lease.get("released_by"))
+    for section in ("run", "guard"):
+        node = rec.get(section)
+        if isinstance(node, dict):
+            emit(node.get("pid"))
+    return 0
+
+
+# ------------------------------------------------------------------ write rules
+
+def owner_of(key):
+    for writer, prefixes in WRITERS.items():
+        for prefix in prefixes:
+            if prefix.endswith("."):
+                if key.startswith(prefix):
+                    return writer
+            elif key == prefix or key.startswith(prefix + "."):
+                return writer
+    return None
+
+
+def check_write(writer, key):
+    """Refuse a write this writer does not own, and any write to a derived field."""
+    for field in DERIVED:
+        if key == field or key.startswith(field + "."):
+            die(f"{key} is derived (from the fact logs and the lease file); it is read, "
+                f"never written", 2)
+    owner = owner_of(key)
+    if owner is None:
+        die(f"no writer owns {key}: it is not in WRITERS. A field the record gains has "
+            f"to name the ONE process that writes it — that is the partition", 2)
+    if owner != writer:
+        die(f"{key} belongs to {owner!r}, not {writer!r}: one field, one writer", 2)
+
+
+def check_writer(writer, cmd):
+    if not writer:
+        die(f"`{cmd}` writes, so it names its writer: --as {'|'.join(WRITERS)}", 2)
+    if writer not in WRITERS:
+        die(f"unknown writer {writer!r} (one of: {', '.join(WRITERS)})", 2)
+    return writer
+
+
+# ---------------------------------------------------------------------- main
 
 def main(argv):
     if len(argv) < 3:
         die(__doc__.strip().splitlines()[0])
     cmd, path = argv[1], argv[2]
-
-    # Writers serialize on the lock BEFORE they read, so the copy they edit is the
-    # copy on disk when their turn comes. Readers (`get`, `snapshot`, `pids`,
-    # `stale`) never lock: they cannot lose a field, and making them wait behind a
-    # restore would put a python startup in the guard's poll for no safety.
-    #
-    # `new` is in this list ON PURPOSE and the order is not a slip to tidy: the lock is
-    # what makes its existence check a compare-and-CREATE. Request ids are per-second,
-    # so two `ask` runs in the same second both pass an unlocked `os.path.exists`, both
-    # create, and the later save silently replaces the first request's record — a swap
-    # in flight whose record belongs to someone else. The cost of getting this right is
-    # that a REFUSED `new` still leaves its inert `.lock` file behind; that is the trade,
-    # not the bug.
-    if cmd in ("new", "set", "phase", "lease", "renew"):
-        lock_write(path)
+    rest = list(argv[3:])
+    writer = take_flag(rest, "--as")
+    # Whose pid a fact carries. The writer is usually a child of the process that owns
+    # the swap, and the prune's question is about the parent — see `append_fact`.
+    writer_pid = take_flag(rest, "--pid")
+    if writer_pid is not None and not writer_pid.isdigit():
+        die(f"--pid wants a pid, got {writer_pid!r}")
 
     if cmd == "new":
-        if os.path.exists(path):
-            die(f"refusing to overwrite an existing state file {path}")
         state = {"phase": "idle", "phase_at": int(time.time()), "history": [],
                  "lease": {}, "timing": {}, "log": ""}
-        for key, value in parse_assignments(argv[3:]):
-            assign(state, key, value)
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        save(path, state)
+        for key, value in parse_assignments(rest):
+            set_dotted(state, key, coerce(value))
+        create_base(path, state)
         print(path)
         return 0
 
-    state = load(path)
+    if cmd == "set":
+        check_writer(writer, cmd)
+        pairs = dict(parse_assignments(rest))
+        if not pairs:
+            die("set needs at least one key=value")
+        for key in pairs:
+            check_write(writer, key)
+        append_fact(path, writer, {"set": {k: coerce(v) for k, v in pairs.items()}},
+                    pid=writer_pid)
+        return 0
+
+    if cmd == "phase":
+        check_writer(writer, cmd)
+        if not rest:
+            die("phase needs PHASE")
+        phase = rest[0]
+        if phase not in PHASES:
+            die(f"unknown phase {phase!r} (enum: {', '.join(PHASES)})")
+        want = PHASE_WRITER.get(phase)
+        if want != writer:
+            die(f"phase {phase!r} is written by {want!r}, not {writer!r}", 2)
+        current = view(path).get("phase")
+        if current in TERMINAL and current != phase:
+            die(f"already {current}; refusing to rewrite it as {phase}", 4)
+        append_fact(path, "phase", {"phase": phase}, pid=writer_pid)
+        return 0
+
+    if cmd == "attempt":
+        check_writer(writer, cmd)
+        append_fact(path, writer, {"attempt": 1}, pid=writer_pid)
+        print(view(path)["result"]["attempts"])
+        return 0
+
+    if cmd in ("lease", "renew", "release", "unattended"):
+        base = load_base(path)
+        handler = {"lease": cmd_lease, "renew": cmd_renew, "release": cmd_release,
+                   "unattended": cmd_unattended}[cmd]
+        if handler is cmd_release:
+            return handler(path, base, rest, writer_pid)
+        return handler(path, base, rest)
+
+    rec = view(path)
 
     if cmd == "get":
-        keys = argv[3].split(".")
-        node, _ = dig(state, keys[:-1])
+        if not rest:
+            die("get needs KEY[.SUB] [DEFAULT]")
+        keys = rest[0].split(".")
+        node, _ = dig(rec, keys[:-1])
         value = None if node is None else node.get(keys[-1])
         if isinstance(value, (dict, list)):
             print(json.dumps(value))
         elif value is None:
-            print(argv[4] if len(argv) > 4 else "")
+            print(rest[1] if len(rest) > 1 else "")
         else:
             print(value)
         return 0
 
-    if cmd == "pids":
-        # WHO MAY STILL BE ALIVE UNDER THIS LABEL — asked here, once, so a new stamp can
-        # never be forgotten at the one place where a kill decision is made. The lease is
-        # released BEFORE the process exits, so a record can read terminal with the holder
-        # empty over a live conductor; `stale` reads the phase only, so the caller has to
-        # ask for pids and `kill -0` them itself.
-        lease = state.get("lease") or {}
-        seen = set()
-
-        def emit(value):
-            """One pid per line. A lease holder is `run/123`, so take the last field; anything
-            that is not a positive int names no process."""
-            text = str(value if value is not None else "").strip().rsplit("/", 1)[-1]
-            try:
-                pid = int(text)
-            except ValueError:
-                return
-            if pid > 0 and pid not in seen:
-                seen.add(pid)
-                print(pid)
-
-        named = state.get("pids")
-        if isinstance(named, list):
-            for one in named:
-                emit(one)
-        elif named is not None:
-            emit(named)
-        # The scalars stay in the read on purpose: a request written by an older pibar names
-        # its processes only there, and a prune that forgot them would boot out the label of
-        # a guard mid-restore — the exact harm PB1 was closed for.
-        emit(lease.get("holder"))
-        emit(lease.get("released_by"))
-        for section in ("run", "guard"):
-            node = state.get(section)
-            if isinstance(node, dict):
-                emit(node.get("pid"))
-        return 0
-
-    if cmd == "set":
-        # `--add` marks the ONE assignment that follows it as an append to a list
-        # instead of an overwrite, and all of it lands in the SAME locked write. A stamp
-        # split over two calls leaves the gap between them, and the gap is the defect.
-        # It marks one assignment rather than the rest of the line so any number of them
-        # work and a scalar after an `--add` is still a scalar.
-        sets, adds, append_next = [], [], False
-        for token in argv[3:]:
-            if token == "--add":
-                append_next = True
-                continue
-            (adds if append_next else sets).append(token)
-            append_next = False
-        for key, value in parse_assignments(sets):
-            assign(state, key, value)
-        for key, value in parse_assignments(adds):
-            add_to_list(state, key, coerce(value))
-        save(path, state)
-        return 0
-
-    if cmd == "phase":
-        phase = argv[3]
-        if phase not in PHASES:
-            die(f"unknown phase {phase!r} (enum: {', '.join(PHASES)})")
-        current = state.get("phase")
-        if current in TERMINAL and current != phase:
-            die(f"already {current}; refusing to rewrite it as {phase}", 4)
-        now = int(time.time())
-        state["phase"] = phase
-        state["phase_at"] = now
-        history = state.get("history")
-        if not isinstance(history, list):
-            history = []
-        history.append({"phase": phase, "at": now})
-        state["history"] = history[-HISTORY_MAX:]
-        save(path, state)
+    if cmd == "view":
+        print(json.dumps(rec, indent=2))
         return 0
 
     if cmd == "snapshot":
-        # ONE read, one line, fields separated by 0x1f (unit separator, which is not
-        # IFS whitespace, so empty fields survive a bash `read`). A reader that wants
-        # phase and lease must not ask twice: two calls let a poll straddle the exit
-        # rule's writes and see "non-terminal, no lease" on a finished swap.
-        lease = state.get("lease") or {}
-        # The terminal flag travels with the phase so no reader keeps its own enum of
-        # terminal phases: `abandoned` was added later and a hand-written
-        # `done | failed)` in bash would have kept a guard polling a finished request.
-        print("\x1f".join([str(state.get("phase") or ""), str(lease.get("holder") or ""),
-                            str(lease.get("expires_at") or 0),
-                            str(lease.get("unattended_max_s") or ""),
-                            "1" if state.get("phase") in TERMINAL else "0"]))
-        return 0
+        return cmd_snapshot(rec)
 
-    if cmd == "lease":
-        holder, ttl = argv[3], int(argv[4])
-        force = "--force" in argv[5:]
-        held = state.get("lease") or {}
-        live = held.get("holder") and int(held.get("expires_at") or 0) > int(time.time())
-        if live and not force and held["holder"] != holder:
-            die(f"lease is held by {held['holder']} until {held['expires_at']}", 3)
-        state["lease"] = {"holder": holder, "taken_at": int(time.time()),
-                          "expires_at": int(time.time()) + ttl}
-        save(path, state)
-        return 0
-
-    if cmd == "renew":
-        holder, ttl = argv[3], int(argv[4])
-        lease = state.get("lease") or {}
-        if lease.get("holder") != holder:
-            print(f"lease held by {lease.get('holder')!r}, not {holder!r}", file=sys.stderr)
-            return 3
-        lease["expires_at"] = int(time.time()) + ttl
-        state["lease"] = lease
-        save(path, state)
-        return 0
+    if cmd == "pids":
+        return cmd_pids(rec)
 
     if cmd == "stale":
-        return 0 if state.get("phase") not in TERMINAL else 1
+        return 0 if rec.get("phase") not in TERMINAL else 1
 
     die(f"unknown command {cmd!r}")
 

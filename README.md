@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 118 / 7.3 KB → ok: PB3's pid-list and flock lines went in, the launchd measurements
-     and the incident-pin list out (proof in the pibar commit, names in `npm test`). Next
-     eviction: "Not here yet" — its T-numbers live in the pi-home roadmap. Check: ~/.pi/scripts/doc-budget -->
+     At 117 / 7.5 KB → ok: PB5's one-writer-per-byte paragraph went in; the hand-typed L1/L2
+     sequence and the T-number ids went out (the runner names itself, the roadmap holds the
+     ids). Check: ~/.pi/scripts/doc-budget -->
 
 # pibar — the same-box conductor
 
@@ -39,9 +39,14 @@ the deadline bounds that. The invariant is
 lease stops a conductor mid-swap rather than letting it fight the guard for the engine.
 
 A **terminal phase is not an idle one**, and the phase is not the whole truth: every process
-under a label stamps its pid and the record keeps them as a `pids` **list** — a second guard
-overwrites the scalar, and a prune reading only scalars boots out the surviving observer with
-the engine it just restored. One writer per record: `state.py` flocks each read-modify-write.
+under a label stamps its pid and `pids` reads them back off the append-only fact logs — a
+second guard overwrites the scalar, and a prune reading only scalars boots out the surviving
+observer with the engine it just restored.
+
+**One writer per byte** (PB5), so nothing locks: the record is a base written once, facts as
+per-writer append-only logs, and a lease claimed by atomic create and handed over by a voted
+rename. `set` names its writer and a field it does not own is refused — a shared mutable
+field cannot be added quietly, which is the bug class PB3 was.
 
 Four measured facts about launchd (macOS 27.2) set the shape, and Gates names the case for
 each: a `submit` job that **exits 0 is relaunched** — both one-shots exit 0 on purpose, so
@@ -100,19 +105,13 @@ The incident pins are case names, one per defect from a live test: `ask` refuses
 missing engine binary **before** anything stops; a duplicate `run` issues no verb; `hold`
 refuses everything; past the bound, `GIVE UP`; a third model on the port is `NOT MINE TO STOP`.
 
-The two live gates stop the engine a session is sitting on, so **dykzei runs them between
-SM runs**, from a plain terminal, and the log path goes in the commit message:
-
-```sh
-pibar ask --repo ~/.tools/webuicat          # L1: the swap for real; SM dies, EM comes back
-tail -f ~/Library/Application\ Support/pibar/log/r-*.log
-# L2: same, then mid-swap from a second terminal:
-pkill -9 -f 'pibar run r-'                  # the guard must finish the job
-pibar doctor                                # what a lost conductor left behind
-```
+The two live gates stop the engine a session is sitting on, so **dykzei runs them between SM
+runs**, from a terminal that is not SM's pane, and the log path goes in the commit message:
+`tests/live/pibar-l1l2.sh` (`--check` read-only, `--dry` the plan, `--only L1|L2`; L2 fires
+the `kill -9` itself, `--selftest` rehearses that trigger with no engine, `--try-main` opens
+a real session on EM to prove the resume line).
 
 ## Not here yet
 
-SD's tmux window and the `RESULT` fork are T3, the handoff writer T4, the first real
-review round T6. Nothing is declared in `agent/settings.json`: no extension ships here, and
-the M2 box stays clean by never cloning the repo.
+Nothing is declared in `agent/settings.json`: no extension ships here, and the M2 box stays
+clean by never cloning the repo. The rest of the queue is ids in the pi-home roadmap.

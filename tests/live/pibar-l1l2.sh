@@ -36,6 +36,11 @@ PORT="${PIBAR_PORT:-8100}"
 PIBAR_HOME_DIR="${PIBAR_HOME:-$HOME/Library/Application Support/pibar}"
 LOG_DIR="$PIBAR_HOME_DIR/log"
 STATE_DIR="$PIBAR_HOME_DIR/state"
+# The derived read of the record, resolved through the same symlink the `pibar` command is:
+# a checkout under test has to read its OWN record layout, not the installed one's. The
+# watcher's phase question goes through this file, so a mismatch is a hung gate.
+PIBAR_REAL=$(readlink -f "$PIBAR" 2>/dev/null || printf '%s' "$PIBAR")
+STATE_PY="${PIBAR_STATE_PY:-$(dirname "$(dirname "$PIBAR_REAL")")/lib/state.py}"
 EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
 REPO="$HOME/.tools/webuicat"
 SESSION="${PI_SESSION_ID:-}"
@@ -103,9 +108,10 @@ req_log()    { printf '%s/%s.log' "$LOG_DIR" "$1"; }
 phase_of() {
   local f="$STATE_DIR/$1.json"
   [ -f "$f" ] || return 0
-  python3 -c 'import json,sys
-try: print(json.load(open(sys.argv[1])).get("phase",""))
-except Exception: pass' "$f" 2>/dev/null
+  # Ask `state.py`, do not parse the file: PB5 split the record into a base, per-writer
+  # fact logs and a lease, and the phase is a fact. The merge in state.py is the only
+  # place that knows where it is, and a grep here would read the wrong file.
+  python3 "$STATE_PY" get "$f" phase 2>/dev/null
 }
 
 show_box() {
@@ -116,6 +122,7 @@ show_box() {
   say "live pi      $(live_pi | tr '\n' ' ')— SM is the subject under test: the gates want exactly one"
   say "hold file    $([ -f "$PIBAR_HOME_DIR/hold" ] && echo HELD || echo no)"
   say "state dir    $STATE_DIR"
+  say "state reader $STATE_PY"
 }
 
 # ------------------------------------------------------------------- pre-flight
@@ -123,6 +130,7 @@ show_box() {
 preflight() {
   hdr "pre-flight (read-only)"
   [ -x "$PIBAR" ] || die "no pibar at $PIBAR (PIBAR_BIN overrides)"
+  [ -f "$STATE_PY" ] || die "no state.py at $STATE_PY (PIBAR_STATE_PY overrides): the phase watcher reads it and cannot watch without it"
   [ -x "$CTL/splash-ctl" ] || die "no splash-ctl in $CTL (PIBAR_CTL overrides)"
   [ -d "$REPO" ] || die "--repo $REPO does not exist"
 

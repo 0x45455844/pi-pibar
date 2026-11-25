@@ -135,6 +135,11 @@ PATH="$CTL:$PATH"
 
 # Per-request context, set by open_request.
 ID="" STATE_FILE="" LOG="" WHO="pibar" RUNNER=""
+# Which WRITER this process is, for `state.py`'s one-writer-per-field rule: every write
+# names it and the record refuses a field that belongs to someone else. `exit_rule`
+# switches it to `exit`, because the facts the exit rule writes are the exit rule's
+# whether run, guard, doctor or restore is the one holding the pen.
+WRITER=""
 
 # --------------------------------------------------------------- small helpers
 
@@ -149,13 +154,12 @@ log() {
 }
 
 st()      { "$PY" "$LIB/state.py" get "$STATE_FILE" "$1" "${2:-}"; }
-st_set()  { "$PY" "$LIB/state.py" set "$STATE_FILE" "$@"; }
-# `--add key=value` (PB3) appends to a list in the SAME write as the scalars beside it.
-# The observer pids are a list because "who is it NOW" is the wrong question for a
-# kill decision, where "who has run under this label" is the one that matters — and
-# one write, because a stamp split over two writes leaves the window open between them.
+# PB5: a write appends one fact to THIS writer's log; it never rewrites the record.
+# `--as` names the writer, and `state.py` refuses a field another process owns — so a
+# shared mutable field cannot be added from here by accident.
+st_set()  { "$PY" "$LIB/state.py" set "$STATE_FILE" --as "$WRITER" --pid "$$" "$@"; }
 st_phase(){
-  if "$PY" "$LIB/state.py" phase "$STATE_FILE" "$1"; then
+  if "$PY" "$LIB/state.py" phase "$STATE_FILE" "$1" --as "$WRITER" --pid "$$"; then
     log "phase -> $1"
   else
     log "phase -> $1 REFUSED: the request already reads $(st phase)"
@@ -181,10 +185,13 @@ engine_state() {
   esac
 }
 lease_release() {
-  # The releaser is still RUNNING after this line, and it may be inside the label's
-  # process group — so it stamps the list too, not just the scalar another releaser
-  # will overwrite.
-  st_set "lease.holder=" "lease.expires_at=0" "lease.released_by=$$" --add "pids=$$"
+  # The lease is its own file, emptied by a compare-and-swap that names who emptied it.
+  # The releaser is still RUNNING after this line and may be inside the label's process
+  # group, so it stays named: the release stamps its pid into the lease, and every fact
+  # this process appended stamped it into the fact log (PB5: a stamp cannot be left out,
+  # so `pids` cannot miss it).
+  "$PY" "$LIB/state.py" release "$STATE_FILE" "$RUNNER" --pid "$$" ||
+    log "  ! the lease moved while it was being released — it stays with whoever holds it"
 }
 
 held() { # the human's override: a FILE, so it works with pibar itself wedged
@@ -458,6 +465,9 @@ exit_rule() { # reason, terminal phase (done|failed)
   local reason="$1" phase="${2:-failed}" holder
   [ "$EXIT_DONE" = 1 ] && return 0
   EXIT_DONE=1
+  # Everything below this line is the exit rule's, whoever invoked it: the attempt, the
+  # restored model, the resume stamp, the terminal phase.
+  WRITER="exit"
   holder=$(st lease.holder)
   if [ -n "$RUNNER" ] && [ -n "$holder" ] && [ "$holder" != "$RUNNER" ]; then
     log "exit rule: lease belongs to $holder — standing down, not touching engines"
@@ -469,14 +479,18 @@ exit_rule() { # reason, terminal phase (done|failed)
   # The bound is DECLARED on the request, not inherited from the environment: the exit
   # rule runs in run, guard, doctor and restore, and a per-process default would give one
   # request several different notions of how many times it may fail.
+  # One attempt is SPENT, not counted-then-written: `attempt` appends the fact and
+  # answers how many are spent, so two exit rules cannot both read 2 and both write 3.
   local tries max
   max=$(st request.attempts_max)
   case "$max" in "" | *[!0-9]*) max="$ATTEMPTS_MAX" ;; esac
-  tries=$(st result.attempts)
-  tries=$(( ${tries:-0} + 1 ))
-  st_set "result.attempts=$tries"
+  tries=$("$PY" "$LIB/state.py" attempt "$STATE_FILE" --as exit --pid "$$") || tries=""
+  # No count means no bound, and an unbounded recovery loop is the incident this bound was
+  # added for (a job that came back every 10 s and stopped the engine until a box reboot),
+  # so a counter that did not answer is spent, not free.
+  case "$tries" in '' | *[!0-9]*) tries=$(( max + 1 )) ;; esac
   if [ "$tries" -gt "$max" ]; then
-    log "GIVE UP  $((tries - 1)) restore attempts already spent — pibar will not touch the"
+    log "GIVE UP  the restore bound ($max) is spent — pibar will not touch the"
     log "  engine again. The box is yours:  $(cmd_up "$EM_MODEL")"
     log "  and if a job is still in your way:  pibar stop-jobs"
     st_phase abandoned
@@ -602,6 +616,7 @@ open_request() {
 
 cmd_run() {
   WHO="run"
+  WRITER="run"
   held && return 7
   open_request "$1"
   job_path_from_state
@@ -627,9 +642,7 @@ cmd_run() {
     log "REFUSED  $lease_err — nothing was touched"
     return 7
   fi
-  # PB3: the scalar says who the conductor is NOW; the list is every process a prune
-  # has to keep the label alive for.
-  st_set "run.pid=$$" "run.started_at=$(now)" "log=$LOG" --add "pids=$$"
+  st_set "run.pid=$$" "run.started_at=$(now)" "log=$LOG"
 
   local key id t0 rate
 
@@ -665,7 +678,8 @@ cmd_run() {
   # `splash-ctl up` waits for the server itself, and on the 27B that is minutes of
   # weights read from disk. Nothing in this process renews during it, so say how
   # long the lease may go unattended: the guard gives a live pid that much grace.
-  st_set "lease.unattended_max_s=$UNATTENDED_S"
+  "$PY" "$LIB/state.py" unattended "$STATE_FILE" "$RUNNER" "$UNATTENDED_S" ||
+    log "  ! could not declare the unattended window — the guard keeps its default grace"
   lease_renew
   run_cmd "start ED" "$(cmd_up "$ED_MODEL")" || { exit_rule "ED start failed"; return 1; }
   key=$(key_of)
@@ -723,6 +737,7 @@ cmd_run() {
 
 cmd_guard() {
   WHO="guard"
+  WRITER="guard"
   held && { log "guard: not starting"; return 7; }
   open_request "$1"
   job_path_from_state
@@ -730,8 +745,10 @@ cmd_guard() {
   # The guard runs under its own label and is alive in that job's group whether or not it
   # holds a lease: the stand-down path below verifies the port with NO lease taken. The
   # record has to name it, or a prune cannot see it — see `job_prune`.
-  # PB3: a SECOND guard overwrites that scalar; the list keeps the first observer named.
-  st_set "guard.pid=$$" --add "pids=$$"
+  # The scalar says who is running NOW and the next guard overwrites it; `pids` reads
+  # every pid that ever appended a fact, so the first observer stays named (PB3, now
+  # structural: a fact cannot be appended without one).
+  st_set "guard.pid=$$"
   local t0 deadline holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0
   t0=$(now)
   deadline=$((DEADLINE_S + GRACE_S))
@@ -939,27 +956,28 @@ job_prune() {
     # non-terminal => a swap in flight or stalled: never touched by a prune.
     "$PY" "$LIB/state.py" stale "$STATE_DIR/$id.json" 2>/dev/null && continue
     # A TERMINAL phase is not an idle one, and the phase is not the whole truth: whoever
-    # runs under this label writes its own pid into the record, and any of them may still
-    # be alive INSIDE the label's process group — the current lease holder (`guard/123`,
-    # `run/123`), the run conductor (`run.pid`, at the lease take), the guard
-    # (`guard.pid`, at its start, because it verifies the port leaseless), and whoever last
-    # released the lease (`lease.released_by`, at the release). The lease goes BEFORE the
-    # process does, so a record can read terminal, holder empty, over a live process;
-    # booting that label out kills the process AND its group, which takes the engine the
-    # guard has just brought back with it. `stale` reads the phase only, so liveness has to
-    # be read here, at the point where the kill happens.
-    # PB3: those scalars answer "who is it NOW", and last-writer-wins is the right answer
-    # to THAT question — which is why two guards coexisting (the poll loop's `guard/*`
-    # branch exists because it happens) erased the first one's name and left the SURVIVING
-    # observer unnamed, exactly the harm above. So every stamper also appends to `pids`,
-    # and the read is one question to state.py: the list, plus those scalars for a record
-    # an older pibar wrote.
+    # runs under this label stamps its pid, and any of them may still be alive INSIDE the
+    # label's process group — the current lease holder (`guard/123`, `run/123`), whoever
+    # last released the lease (`lease.released_by`, at the release), and every conductor
+    # that ever appended a fact under this request. The lease goes BEFORE the process does,
+    # so a record can read terminal, holder empty, over a live process; booting that label
+    # out kills the process AND its group, which takes the engine the guard has just
+    # brought back with it. `stale` reads the phase only, so liveness has to be read here,
+    # at the point where the kill happens.
+    # PB3: the `run.pid` / `guard.pid` scalars answer "who is it NOW", and last-writer-wins
+    # is the right answer to THAT question — which is why two guards coexisting (the poll
+    # loop's `guard/*` branch exists because it happens) erased the first one's name and
+    # left the SURVIVING observer unnamed, exactly the harm above. PB5 removed the field a
+    # writer could overwrite: the stamp is on the append, so a process that wrote anything
+    # under this label cannot be missing from the answer. The read stays one question to
+    # state.py, which also reads those scalars and the stored `pids` list for a record an
+    # older pibar wrote.
     # A pid recorded by a process that has since EXITED can only ever DEFER a prune, never
     # cause a kill: nothing clears these fields on a FINISHED request, so if one is recycled
     # to a live process the finished label waits out that process. A leftover registration is
     # inert — the job is not running, and the next prune (or `pibar stop-jobs`) takes it when
-    # it can. (A new `lease` take does replace the lease dict, and from then the taker is the
-    # named holder.)
+    # it can. (A new `lease` take does replace the lease file, and from then the taker is
+    # the named holder.)
     who=""
     # `< <(...)` and not a pipe: a piped `while` runs in a subshell and `who` would not
     # survive the loop, so the prune would read it as "nobody alive" — the bug it exists

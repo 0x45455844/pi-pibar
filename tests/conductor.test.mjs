@@ -144,7 +144,28 @@ const requestId = (text) => {
   assert.ok(match, `no request id in:\n${text}`);
   return match[0];
 };
-const readState = (id) => JSON.parse(readFileSync(join(home, "state", `${id}.json`), "utf8"));
+const STATE_PY = join(REPO, "lib", "state.py");
+const PY = process.env.PY || "python3";
+// A record is three things on disk (the base, the per-writer fact logs, the lease), so
+// "what does the state say" is a question for `state.py`: the merge is the one place the
+// layout is known, and a test that re-implemented it would be reading its own logic
+// instead of the product's.
+const readState = (id) => {
+  const r = spawnSync(PY, [STATE_PY, "view", join(home, "state", `${id}.json`)], { encoding: "utf8" });
+  assert.equal(r.status, 0, `state.py view failed: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+};
+// Hand a WHOLE record to the state dir. The request's own facts and lease go with it:
+// leave them and the hand-written base is merged UNDER them, so the shape the case is
+// about is never the shape a reader sees. What is left is the legacy layout — one file,
+// everything in it — which is a real thing a record can be (PB5 reads it, and so does
+// every `doctor`/prune call against a request an older pibar wrote).
+const writeState = (id, obj) => {
+  const stem = join(home, "state", id);
+  rmSync(`${stem}.lease`, { force: true });
+  rmSync(`${stem}.facts`, { recursive: true, force: true });
+  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify(obj));
+};
 const readLog = (id, dry = false) => readFileSync(join(home, "log", `${dry ? "dry-" : ""}${id}.log`), "utf8");
 
 // A probe that never settles must not hang the poll: a child that already
@@ -328,12 +349,12 @@ test("restore from a box left on the delegate weights uses restart, not up", asy
   serve(ED);
   const id = requestId((await pibar(["ask"])).stdout);
   // `ask` refuses to swap away from a wrong-model EM, so pin the state by hand:
-  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify({
+  writeState(id, {
     phase: "ed_ready", phase_at: 0, history: [], lease: {}, timing: {}, log: "",
     request: { id, role: "reviewer", repo: REPO, deadline_s: 60 },
     parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
     engine: { em: { provider: "Splash", port: port, model: EM }, ed: { provider: "Splash", port: port, model: ED } },
-  }));
+  });
 
   const r = await pibar(["restore"]);
   assert.equal(r.status, 0, r.stderr);
@@ -345,12 +366,12 @@ test("restore from a box left on the delegate weights uses restart, not up", asy
 
 test("doctor finds the stalled request and --fix brings EM back", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
-  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify({
+  writeState(id, {
     phase: "em_stopped", phase_at: 0, history: [], lease: { holder: "run/999999", expires_at: 1 },
     timing: {}, log: "", request: { id, role: "reviewer", deadline_s: 60 },
     parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
     engine: { em: { provider: "Splash", port: port, model: EM }, ed: {} },
-  }));
+  });
   serve("");
 
   const seen = await pibar(["doctor"]);
@@ -592,12 +613,16 @@ test("no lease always means a terminal phase, and a finished swap gets one exit 
     let started = false;
     try {
       while (sampling) {
-        let st2 = null;
-        try { st2 = JSON.parse(readFileSync(stateFile, "utf8")); } catch { /* not written yet */ }
-        if (st2) {
-          if (String(st2.lease?.holder ?? "").startsWith("run/")) started = true;
-          if (started && !["done", "failed"].includes(st2.phase) && st2.lease?.holder === "")
-            violations.push(`${st2.phase} with no lease holder`);
+        // Sample the reader the guard uses, not the files behind it: the lease and the
+        // phase are different files now, and the invariant is about what ONE snapshot can
+        // answer. `state.py snapshot` reads the lease BEFORE the phase, which is what
+        // keeps "no lease => terminal" true across the two files.
+        const snap = spawnSync(PY, [STATE_PY, "snapshot", stateFile], { encoding: "utf8" }).stdout;
+        const fields = snap.replace(/\n$/, "").split("\x1f");
+        if (fields.length === 5) {
+          const [ph, holder, , , term] = fields;
+          if (holder.startsWith("run/")) started = true;
+          if (started && term !== "1" && holder === "") violations.push(`${ph} with no lease holder`);
         }
         await new Promise((r) => setTimeout(r, 3));
       }
@@ -634,6 +659,32 @@ test("no lease always means a terminal phase, and a finished swap gets one exit 
   assert.equal(rows.length, 1, `one timing row for $id, got ${rows.length}`);
 });
 
+test("the snapshot reads the lease before the facts: the invariant IS the read order", () => {
+  // "No lease => terminal" is not a property of the files, it is a property of the ORDER
+  // the reader reads them in: the exit rule writes the terminal phase and only then
+  // releases, so a reader that found an empty lease must have looked after the release,
+  // hence after the phase. Swap the two reads and the invariant is gone while every other
+  // case in this file still passes — so the order is pinned directly, not sampled.
+  const f = join(home, "state", "read-order.json");
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
+  const probe = spawnSync(PY, ["-c", `
+import sys
+sys.dont_write_bytecode = True  # the suite must not leave bytecode in the repo
+sys.path.insert(0, sys.argv[1])
+import state
+seen = []
+facts, lease = state.read_facts, state.lease_load
+state.read_facts = lambda p: (seen.append("facts"), facts(p))[1]
+state.lease_load = lambda p, b: (seen.append("lease"), lease(p, b))[1]
+state.view(sys.argv[2])
+print(",".join(seen))
+`, join(REPO, "lib"), f], { encoding: "utf8" });
+  assert.equal(probe.status, 0, probe.stderr);
+  assert.equal(probe.stdout.trim(), "lease,facts",
+    "the lease first, then the phase: the other order answers \"no lease, still running\" " +
+    `across the two files (got ${probe.stdout.trim()})`);
+});
+
 test("a run that cannot take the lease writes nothing", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   const stateFile = join(home, "state", `${id}.json`);
@@ -654,29 +705,38 @@ test("a run that cannot take the lease writes nothing", async () => {
 });
 
 // ------------------------------------------------ the refusals in state.py
+//
+// PB5 moved the enforcement from "a lock is held while one process overwrites the
+// record" to "a writer may write only the fields it owns". Both are refusals, so they
+// are pinned in one place: the phase and lease refusals the new layout keeps, and the
+// ownership refusal the new layout adds.
+
+const stateRun = (args) => spawnSync(PY, [STATE_PY, ...args], { encoding: "utf8" });
+const stateField = (f, key) => stateRun(["get", f, key]).stdout.replace(/\n$/, "");
 
 test("state.py refuses to rewrite a terminal phase and to steal a live lease", () => {
-  const py = process.env.PY || "python3";
-  const statePy = join(REPO, "lib", "state.py");
   const f = join(home, "state", "unit.json");
-  const run = (args) => spawnSync(py, [statePy, ...args], { encoding: "utf8" });
 
-  assert.equal(run(["new", f, "phase=requested"]).status, 0);
-  assert.equal(run(["phase", f, "done"]).status, 0);
-  const rewrite = run(["phase", f, "failed"]);
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
+  assert.equal(stateRun(["phase", f, "done", "--as", "exit"]).status, 0);
+  const rewrite = stateRun(["phase", f, "failed", "--as", "exit"]);
   assert.equal(rewrite.status, 4, rewrite.stdout + rewrite.stderr);
   assert.match(rewrite.stderr, /already done/);
-  assert.equal(JSON.parse(readFileSync(f, "utf8")).phase, "done", "the refusal does not write");
-  assert.equal(run(["phase", f, "done"]).status, 0, "the same terminal phase is idempotent");
+  assert.equal(stateField(f, "phase"), "done", "the refusal does not write");
+  assert.equal(stateRun(["phase", f, "done", "--as", "exit"]).status, 0,
+    "the same terminal phase is idempotent");
 
-  assert.equal(run(["lease", f, "run/111", "120"]).status, 0);
-  const steal = run(["lease", f, "guard/222", "120"]);
+  assert.equal(stateRun(["lease", f, "run/111", "120"]).status, 0);
+  const steal = stateRun(["lease", f, "guard/222", "120"]);
   assert.equal(steal.status, 3, steal.stdout + steal.stderr);
-  assert.equal(JSON.parse(readFileSync(f, "utf8")).lease.holder, "run/111");
-  assert.equal(run(["lease", f, "guard/222", "120", "--force"]).status, 0, "a proven takeover still works");
+  assert.equal(stateField(f, "lease.holder"), "run/111", "a refused take writes no lease");
+  assert.equal(stateRun(["lease", f, "guard/222", "120", "--force"]).status, 0,
+    "a proven takeover still works");
+  assert.equal(stateRun(["renew", f, "run/111", "60"]).status, 3,
+    "the conductor whose lease was taken cannot renew it back");
 
   // The snapshot is the single read the guard decides from: all five fields, one call.
-  const snap = run(["snapshot", f]);
+  const snap = stateRun(["snapshot", f]);
   assert.equal(snap.status, 0, snap.stderr);
   const fields = snap.stdout.replace(/\n$/, "").split("\x1f");
   assert.equal(fields.length, 5, JSON.stringify(fields));
@@ -686,106 +746,175 @@ test("state.py refuses to rewrite a terminal phase and to steal a live lease", (
   assert.equal(fields[4], "1", "`done` is terminal, and the reader does not keep the enum");
 });
 
-// ---------------------------------------------------- who the record can point at
-//
-// PB3. A scalar answers "who is it NOW" and last-writer-wins is the right answer to
-// THAT question; the liveness question a prune asks is "is ANYONE under this label
-// still alive", and there last-writer-wins is a lie. Two guards can coexist (the poll
-// loop's `guard/*) # ours: mid-takeover` branch exists because they do), so the second
-// one's stamp erased the first one's name and left the SURVIVING observer unnamed — and
-// a prune in that gap kills the last process watching the engine.
+test("one field, one writer: a write names who is writing, and the record refuses the rest", () => {
+  // The partition is only real if it REFUSES. `run` writing `run.pid` is the design;
+  // `guard` writing `run.pid` is PB3 one field later, and the only thing between the two
+  // is this check. A field nobody owns is refused for the same reason: a field the
+  // record gains has to name its ONE writer here, where a second one would be visible,
+  // instead of turning up in a shell script with a swap in flight.
+  const f = join(home, "state", "owners.json");
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
 
-test("state.py names every process the record points at, and a stamp writes scalar + list once", () => {
-  const py = process.env.PY || "python3";
-  const statePy = join(REPO, "lib", "state.py");
-  const run = (args) => spawnSync(py, [statePy, ...args], { encoding: "utf8" });
-  const pidsOf = (f) => run(["pids", f]).stdout.split("\n").filter(Boolean).map(Number);
+  assert.equal(stateRun(["set", f, "--as", "run", "run.pid=111", "timing.em_stop_s=1.5"]).status, 0);
+  assert.equal(stateRun(["set", f, "--as", "guard", "guard.pid=222"]).status, 0);
+  assert.equal(stateField(f, "run.pid"), "111");
+  assert.equal(stateField(f, "guard.pid"), "222");
 
-  const f = join(home, "state", "pids-unit.json");
-  assert.equal(run(["new", f, "phase=requested"]).status, 0);
-  // ONE call for the scalar and the list. Two calls would leave a gap between them, and
-  // the gap is the whole defect: an observer that dies in it is named nowhere.
-  assert.equal(run(["set", f, "guard.pid=111", "--add", "pids=111"]).status, 0);
-  assert.equal(run(["set", f, "guard.pid=222", "--add", "pids=222"]).status, 0);
-  assert.deepEqual(pidsOf(f), [111, 222],
-    "the second guard's stamp must not unname the first — the list is not last-writer-wins");
-  assert.equal(JSON.parse(readFileSync(f, "utf8")).guard.pid, 222,
-    "and the scalar still answers who is running NOW");
+  const cross = stateRun(["set", f, "--as", "guard", "run.pid=222"]);
+  assert.equal(cross.status, 2, cross.stdout + cross.stderr);
+  assert.match(cross.stderr, /belongs to 'run', not 'guard'/);
+  assert.equal(JSON.parse(readFileSync(f, "utf8")).run, undefined,
+    "the refused write appended nothing — the base is still the only copy on disk");
 
-  // R1-F3: `--add` marks the ONE assignment after it, so a second `--add` in the same
-  // call appends too and a plain assignment beside it is still a scalar.
-  assert.equal(run(["set", f, "timing.x=1", "--add", "pids=333", "--add", "pids=444"]).status, 0);
-  assert.deepEqual(pidsOf(f), [111, 222, 333, 444], "two `--add`s in one call both append");
-  assert.equal(JSON.parse(readFileSync(f, "utf8")).timing.x, 1,
-    "and the assignment that was not marked did not become a list entry");
+  const unowned = stateRun(["set", f, "--as", "run", "result.verdict=ok"]);
+  assert.equal(unowned.status, 2, unowned.stderr);
+  assert.match(unowned.stderr, /no writer owns result\.verdict/);
 
-  // A record an older pibar wrote has no list; the scalars are the only answer there, and
-  // forgetting them is the PB1 harm this branch must not re-open.
-  const old = join(home, "state", "pids-legacy.json");
-  assert.equal(run(["new", old]).status, 0);
-  assert.equal(run(["new", old]).status, 2, "`new` still refuses to clobber a record");
-  assert.equal(run(["set", old, "run.pid=333", "lease.released_by=444", "lease.holder=run/555",
-    "guard.pid=abc", "--add", "pids=0"]).status, 0);
-  assert.deepEqual(pidsOf(old), [555, 444, 333],
-    "the legacy scalars are read, the `run/` prefix is stripped, and junk (`abc`, `0`) names no process");
+  for (const derived of ["pids", "history", "phase", "lease.holder", "result.attempts"]) {
+    const r = stateRun(["set", f, "--as", "run", `${derived}=1`]);
+    assert.equal(r.status, 2, `${derived}: ${r.stderr}`);
+    assert.match(r.stderr, /is derived/, `${derived} is read off the logs, never written`);
+  }
+
+  const anonymous = stateRun(["set", f, "run.pid=3"]);
+  assert.equal(anonymous.status, 2, anonymous.stderr);
+  assert.match(anonymous.stderr, /names its writer/);
+
+  // A phase is a field like any other: the machine is `run`'s, a terminal phase is
+  // earned by the exit rule whoever holds the pen for it.
+  assert.equal(stateRun(["phase", f, "em_stopped", "--as", "run"]).status, 0);
+  const wrongHand = stateRun(["phase", f, "failed", "--as", "run"]);
+  assert.equal(wrongHand.status, 2, wrongHand.stderr);
+  assert.match(wrongHand.stderr, /written by 'exit', not 'run'/);
 });
 
-test("two writers on one record: both writes land and neither dies", async () => {
-  // The root cause PB3 walked into. `save` was tmp+rename, which makes a READ see one
-  // whole version and never made a WRITE atomic against another write: every command
-  // loads the record, edits its own field, and writes the whole thing back, so two
-  // overlapping writers lose the loser's field outright — and both writers wrote the one
-  // fixed name `<record>.tmp`, so the first rename moved it out from under the second.
-  // Measured on the shipped code over 150 rounds of the two writes the conductor really
-  // does run at once: 12 lease takes lost, 3 guard stamps lost, 11 of 300 writer
-  // processes dead on `os.replace`. A lost lease take is the harm: the guard then reads
+test("the record is partitioned, not locked: there is no writer lock left to grow back", () => {
+  // PB5's whole claim is that the lock is GONE because there is nothing left to
+  // read-modify-write. Every other case in this file would still pass if someone put an
+  // flock back around the writes — the layout would be silently optional again, and with
+  // it the rule that a field has exactly one writer. So the absence is what is pinned.
+  const src = readFileSync(STATE_PY, "utf8");
+  assert.doesNotMatch(src, /^import fcntl/m, "a lock in state.py means a shared mutable " +
+    "field came back with it: PB5 deleted the mechanism that made one survivable");
+  assert.doesNotMatch(src, /fcntl\.flock|os\.lockf|def lock_write/, "no lock, no lock helper");
+  assert.match(src, /O_APPEND/, "the facts are appended, never rewritten");
+  assert.match(src, /O_EXCL/, "the base record and an untaken lease are created exclusively");
+});
+
+test("a fact names its writer whether or not the writer remembered to, and no stamp erases another", () => {
+  // PB3's property, made structural. It used to be a list a writer had to remember to
+  // append to (`--add pids=$$`, in the SAME write as its scalar, because the gap between
+  // two writes was the window again). Now the append carries the pid: a command cannot
+  // stamp a field and forget to stamp itself, and a second guard cannot stamp the first
+  // one out of the record because the logs are append-only and both lines are there.
+  const f = join(home, "state", "pids-unit.json");
+  const pidsOf = (file) => stateRun(["pids", file]).stdout.split("\n").filter(Boolean).map(Number);
+
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
+  assert.deepEqual(pidsOf(f), [], "a read is not a writer: `new` names no process");
+  assert.equal(stateRun(["set", f, "--as", "guard", "--pid", "111", "guard.pid=111"]).status, 0);
+  assert.deepEqual(pidsOf(f), [111], "one writer process, one name");
+
+  assert.equal(stateRun(["set", f, "--as", "guard", "--pid", "222", "guard.pid=222"]).status, 0);
+  assert.deepEqual(pidsOf(f), [111, 222],
+    "the second guard's stamp did not unname the first — the log is not last-writer-wins — " +
+    "and it named itself");
+  assert.equal(stateField(f, "guard.pid"), "222",
+    "the scalar still answers who is running NOW, last writer wins");
+
+  assert.equal(stateRun(["phase", f, "em_stopped", "--as", "run", "--pid", "333"]).status, 0);
+  assert.deepEqual(pidsOf(f), [111, 222, 333],
+    "a phase transition is a fact, so its writer is named by it");
+
+  // The stamp is not a flag the writer has to remember to pass. `--pid` says WHOSE pid
+  // (the conductor's, when the writer is its child); with no `--pid` the append names the
+  // process that made it, so an anonymous fact is not a thing that can happen.
+  assert.equal(stateRun(["set", f, "--as", "run", "timing.em_stop_s=1.5"]).status, 0);
+  assert.equal(pidsOf(f).length, 4, "a fact written with no --pid still names its writer");
+  assert.equal(stateRun(["set", f, "--as", "run", "--pid", "not-a-pid", "timing.x=1"]).status, 2,
+    "a stamp that names no process is refused, not stored");
+
+  // A record an older pibar wrote is one file with everything in it, and the prune's
+  // liveness question still has to be answered from that alone.
+  const old = join(home, "state", "pids-legacy.json");
+  assert.equal(stateRun(["new", old]).status, 0);
+  assert.equal(stateRun(["new", old]).status, 2, "`new` still refuses to clobber a record");
+  writeFileSync(old, JSON.stringify({
+    phase: "done", pids: [777], lease: { holder: "run/555", released_by: 444 },
+    run: { pid: 333 }, guard: { pid: "abc" },
+  }));
+  assert.deepEqual(pidsOf(old), [777, 555, 444, 333],
+    "the stored list and the legacy scalars are all read, the `run/` prefix is stripped, " +
+    "and junk (`abc`) names no process");
+});
+
+test("two writers on one request: both writes land and neither dies", async () => {
+  // The root cause PB5 removes. `run`'s lease take and a guard's startup stamp were two
+  // read-modify-writes of the SAME file, and 150 rounds of exactly this pair on the
+  // shipped code lost 12 lease takes, lost 3 guard stamps, and killed 11 of 300 writer
+  // processes on `os.replace` (the tmp name was fixed, so the first rename moved it out
+  // from under the second). A lost lease take is the harm: the guard then reads
   // "conductor never took the lease", force-takes it, and puts a SECOND writer on the
   // engine, which is the one thing this machine forbids.
-  const py = process.env.PY || "python3";
-  const statePy = join(REPO, "lib", "state.py");
+  //
+  // They are not the same file now: the lease is a file claimed by atomic create, the
+  // stamp is one line appended to the guard's own log. The loop is kept at 40 rounds and
+  // the claims are the same three, because the point was never that they interleave
+  // nicely — it is that neither write can be lost and no writer dies.
   const f = join(home, "state", "race.json");
-  assert.equal(spawnSync(py, [statePy, "new", f, "phase=requested"], { encoding: "utf8" }).status, 0);
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
   const write = (args) => new Promise((done) => {
-    const c = spawn(py, [statePy, ...args], { stdio: ["ignore", "ignore", "pipe"] });
+    const c = spawn(PY, [STATE_PY, ...args], { stdio: ["ignore", "ignore", "pipe"] });
     let err = "";
     c.stderr.on("data", (chunk) => { err += chunk; });
-    c.on("close", (status) => done({ status, err }));
+    c.on("close", (status) => done({ status, err, pid: c.pid }));
   });
 
+  const stampers = [];
   for (let i = 0; i < 40; i += 1) {
     // `run`'s lease take against a guard's startup stamp, launched together.
     const [a, b] = await Promise.all([
       write(["lease", f, `run/${i}`, "60", "--force"]),
-      write(["set", f, "guard.pid=" + i, "--add", "pids=" + i]),
+      write(["set", f, "--as", "guard", "guard.pid=" + i]),
     ]);
     assert.equal(a.status, 0, `round ${i}, the lease take died: ${a.err}`);
     assert.equal(b.status, 0, `round ${i}, the guard stamp died: ${b.err}`);
-    const state = JSON.parse(readFileSync(f, "utf8"));
-    assert.equal(state.lease.holder, `run/${i}`, `round ${i}: the lease take was overwritten`);
-    assert.equal(state.guard.pid, i, `round ${i}: the guard stamp was overwritten`);
-    assert.equal(state.pids.at(-1), i, `round ${i}: the pid list lost a stamp`);
+    assert.equal(stateField(f, "lease.holder"), `run/${i}`, `round ${i}: the lease take was overwritten`);
+    assert.equal(stateField(f, "guard.pid"), String(i), `round ${i}: the guard stamp was overwritten`);
+    stampers.push(b.pid);
+  }
+
+  // And every one of those 40 processes is still named: a stamp that accumulated into a
+  // list could be trimmed, and one that a later writer overwrote is gone — this is the
+  // read the prune makes its kill decision from.
+  const named = new Set(stateRun(["pids", f]).stdout.split("\n").filter(Boolean).map(Number));
+  for (const pid of stampers) {
+    assert.ok(named.has(pid), `the guard that stamped round ${pid} is named nowhere`);
   }
 });
 
 test("a record is created by compare-and-create: two concurrent `new` on one id, one wins", async () => {
-  // This pins WHY the writer lock is taken BEFORE `new`'s existence check, which round 1
-  // asked to move the other way round. Request ids are per-second (`r-YYYY-MM-DD-HHMMSS`),
-  // so two `ask` runs in the same second both pass an unlocked `os.path.exists`, both
-  // create, and the later save silently replaces the first request's record — a swap in
-  // flight whose record belongs to someone else. The lock is the atomicity of the check;
-  // moving it after the check is the TOCTOU, dressed as a tidy-up.
-  const py = process.env.PY || "python3";
-  const statePy = join(REPO, "lib", "state.py");
-  const run = (args) => new Promise((done) => {
-    const c = spawn(py, [statePy, ...args], { stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    c.stderr.on("data", (chunk) => { err += chunk; });
-    c.on("close", (status) => done({ status, err }));
-  });
-
+  // Request ids are per-second (`r-YYYY-MM-DD-HHMMSS`), so two `ask` runs in the same
+  // second both see "no file", and the later one used to replace the first request's
+  // record with its own: a swap in flight whose record belongs to someone else. The
+  // writer lock used to be what made the check atomic; now the check IS the create
+  // (`O_EXCL`), so this case pins the syscall rather than the lock around it.
   for (let i = 0; i < 15; i += 1) {
     const f = join(home, "state", `create-${i}.json`);
-    const [a, b] = await Promise.all([run(["new", f]), run(["new", f])]);
+    const [a, b] = await Promise.all([
+      new Promise((done) => {
+        const c = spawn(PY, [STATE_PY, "new", f], { stdio: ["ignore", "ignore", "pipe"] });
+        let err = "";
+        c.stderr.on("data", (chunk) => { err += chunk; });
+        c.on("close", (status) => done({ status, err }));
+      }),
+      new Promise((done) => {
+        const c = spawn(PY, [STATE_PY, "new", f], { stdio: ["ignore", "ignore", "pipe"] });
+        let err = "";
+        c.stderr.on("data", (chunk) => { err += chunk; });
+        c.on("close", (status) => done({ status, err }));
+      }),
+    ]);
     const refused = [a, b].filter((r) => r.status !== 0);
     assert.equal(refused.length, 1,
       `round ${i}: both creators wrote the record (${a.status}, ${b.status}) — the check is not atomic`);
@@ -794,15 +923,60 @@ test("a record is created by compare-and-create: two concurrent `new` on one id,
   }
 });
 
+test("the lease has one holder per round: a takeover is voted, not renamed", async () => {
+  // A rename is atomic but NOT exclusive, so a takeover built on rename alone lets every
+  // taker believe it won — and two processes that both hold the lease are two processes
+  // swapping one engine, which is the failure the lease exists to prevent. So a takeover
+  // is a compare-and-swap: the candidate is linked into a slot named for the exact bytes
+  // it replaces (`link` is exclusive), and a taker that observed bytes which are already
+  // gone is refused.
+  const f = join(home, "state", "takeover.json");
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
+  assert.equal(stateRun(["lease", f, "run/1", "60"]).status, 0);
+
+  // The tiebreak, decided without a stopwatch: two takes of the SAME observed lease. The
+  // first is the round; the second votes on bytes that no longer exist and must lose.
+  const cas = spawnSync(PY, ["-c", `
+import json, sys
+sys.dont_write_bytecode = True  # the suite must not leave bytecode in the repo
+sys.path.insert(0, sys.argv[1])
+import state
+path = sys.argv[2]
+_, raw = state.lease_load(path, {})
+assert raw is not None, "a takeover votes on the lease file's bytes"
+won = state.lease_cas(path, raw, {"holder": "guard/1", "taken_at": 1, "expires_at": 9e9})
+lost = state.lease_cas(path, raw, {"holder": "guard/2", "taken_at": 1, "expires_at": 9e9})
+print(json.dumps([won, lost, state.lease_load(path, {})[0]["holder"]]))
+`, join(REPO, "lib"), f], { encoding: "utf8" });
+  assert.equal(cas.status, 0, cas.stderr);
+  assert.deepEqual(JSON.parse(cas.stdout), [true, false, "guard/1"],
+    `one observed lease, one winner: ${cas.stdout}${cas.stderr}`);
+
+  // Under real racing the record still answers exactly one holder, and no half-finished
+  // round is left lying around to be mistaken for a live one. (Who gets refused is a
+  // matter of timing; that the refused are refused LOUDLY is pinned above.)
+  const race = (args) => new Promise((done) => {
+    const c = spawn(PY, [STATE_PY, ...args], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    c.stderr.on("data", (chunk) => { err += chunk; });
+    c.on("close", (status) => done({ status, err }));
+  });
+  const takers = await Promise.all(
+    [0, 1, 2, 3, 4, 5].map((i) => race(["lease", f, `guard/${i}`, "60", "--force"])));
+  assert.ok(takers.some((t) => t.status === 0), "somebody won the round");
+  assert.match(stateField(f, "lease.holder"), /^guard\/\d+$/, "one holder, and it is a taker");
+  assert.deepEqual(readdirSync(join(home, "state")).filter((n) => n.includes(".vote.")), [],
+    "a spent vote slot must not outlive its round — a reader cannot tell it from a live one");
+});
+
 test("a terminal phase of ANY name stands the guard down — the enum lives in state.py", async () => {
   // `abandoned` was added after the guard was written. A `done | failed)` list here would
   // have left the guard polling a request that had already given up — a job that will not
   // die, which is the failure this whole branch exists to remove.
   const id = requestId((await pibar(["ask"])).stdout);
-  const f = join(home, "state", `${id}.json`);
-  const state = JSON.parse(readFileSync(f, "utf8"));
+  const state = readState(id);
   state.phase = "abandoned";
-  writeFileSync(f, JSON.stringify(state));
+  writeState(id, state);
   const r = await pibar(["guard", id]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /phase=abandoned is terminal, the exit rule already ran — standing down/);
@@ -882,7 +1056,7 @@ test("past the restore bound pibar gives up instead of looping", async () => {
 
   const before = verbs().length;
   const r = await pibar(["restore"]);
-  assert.match(r.stdout, /GIVE UP  1 restore attempts already spent/);
+  assert.match(r.stdout, /GIVE UP  the restore bound \(1\) is spent/);
   assert.match(r.stdout, /pibar will not touch the/);
   assert.equal(verbs().length, before, "past the bound there are no more engine verbs, ever");
   assert.equal(readState(id).phase, "failed", "the give-up does not rewrite a terminal phase");
@@ -1071,7 +1245,7 @@ test("a prune never boots a label whose lease is held by a live process", async 
 
   const state = readState(id);
   state.lease = { ...state.lease, holder: `guard/${process.pid}`, expires_at: Math.floor(Date.now() / 1000) + 60 };
-  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify(state));
+  writeState(id, state);
 
   const list = `-\t0\t${label}\n-\t0\t${label}.guard\n`;
   const mark = callsText().length;
@@ -1089,7 +1263,7 @@ test("a prune never boots a label whose lease is held by a live process", async 
 async function pruneSweep(id, patch) {
   const submit = { PIBAR_SUBMIT: "launchctl" };
   const label = `com.dykzei.pibar.${id}`;
-  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify(await patch(readState(id))));
+  writeState(id, await patch(readState(id)));
   const list = `-\t0\t${label}\n-\t0\t${label}.guard\n`;
   const mark = callsText().length;
   const second = await pibar(["ask"], { env: { ...submit, FAKE_LAUNCHCTL_LIST: list } });
@@ -1264,7 +1438,7 @@ test("pibar main falls back to the port, then to the box default, and says which
   const id = requestId((await pibar(["ask"])).stdout);
   const state = readState(id);
   state.engine.em.model = ""; // a request whose restore never resolved an id
-  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify(state));
+  writeState(id, state);
 
   serve(ED);
   const asked = await pibar(["main"]);
