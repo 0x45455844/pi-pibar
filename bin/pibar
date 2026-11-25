@@ -932,9 +932,11 @@ job_prune() {
     # guard has just brought back with it. `stale` reads the phase only, so liveness has to
     # be read here, at the point where the kill happens.
     # A pid recorded by a process that has since EXITED can only ever DEFER a prune, never
-    # cause a kill: these fields are never cleared, so if one is recycled to a live process
-    # the finished label waits out that process. A leftover registration is inert — the job
-    # is not running, and the next prune (or `pibar stop-jobs`) takes it when it can.
+    # cause a kill: nothing clears these fields on a FINISHED request, so if one is recycled
+    # to a live process the finished label waits out that process. A leftover registration is
+    # inert — the job is not running, and the next prune (or `pibar stop-jobs`) takes it when
+    # it can. (A new `lease` take does replace the lease dict, and from then the taker is the
+    # named holder.)
     holder=$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" lease.holder 2>/dev/null)
     who=""
     for pid in "${holder##*/}" \
