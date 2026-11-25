@@ -9,8 +9,9 @@ previous file readable) and every field is answerable without memory.
 Usage:
   state.py new   FILE key=value [key=value ...]   create (dotted keys nest)
   state.py get   FILE key[.sub] [default]         print one value ('' if unset)
-  state.py set   FILE key=value [...] [--add key=value ...]
-                                                merge values in; --add appends to a list
+  state.py set   FILE [key=value | --add key=value ...]
+                                                merge values in; --add marks the ONE
+                                                assignment after it (append, no dupes)
   state.py phase FILE PHASE                       set the phase, append history
   state.py lease FILE HOLDER TTL_SECONDS [--force]  take the lease (refuses a live one)
   state.py snapshot FILE   phase, holder, expires, unattended_max_s in ONE read
