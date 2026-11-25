@@ -1,0 +1,26 @@
+#!/bin/sh
+# Fake launchctl for the pibar suite: records every call and succeeds at all of them.
+#
+# The suite runs with PIBAR_SUBMIT=none, so nothing here is reached except by the cases
+# that ask for the REAL submit path — and those cases exist to answer "who boots whose
+# job out", a question the `none` seam makes unaskable: `job_remove` returns before it
+# touches launchd. Nothing here registers or kills anything, so a bug in the conductor's
+# teardown cannot hurt the box running the suite.
+#
+# Env:
+#   FAKE_CALLS              every invocation is appended here
+#   FAKE_LAUNCHCTL_LIST     canned `launchctl list` output (label in field 3, the only
+#                           field job_list reads)
+set -u
+sub="${1:-}"
+shift || true
+# ONE write, redirected: a line built with bare `printf` and only its newline redirected
+# puts the record on the caller's stdout — which `job_list` then swallows in an awk pipe,
+# so the suite would read its own assertions out of a stream that never existed.
+line="cmd=launchctl-$sub"
+for arg in "$@"; do line="$line arg=$arg"; done
+printf '%s\n' "$line" >>"${FAKE_CALLS:-/dev/null}"
+case "$sub" in
+  list) printf '%s\n' "${FAKE_LAUNCHCTL_LIST:-}" ;;
+  *) exit 0 ;;
+esac

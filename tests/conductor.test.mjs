@@ -852,6 +852,47 @@ test("the guard checks the port, not just the record, before standing down from 
     "even a failed verify leaves a finished request finished");
 });
 
+// ------------------------------------------------------- the label teardown
+// `run` used to boot out its OWN label as its last act. Booting a label out kills a
+// RUNNING job and its process group, so the conductor killed itself on the live box and
+// took the engine's group with it. Asking who boots whose job out needs the REAL submit
+// path, so these cases bring their own launchctl (tests/fake-bin/launchctl): with
+// PIBAR_SUBMIT=none, `job_remove` returns before it ever reaches launchd.
+
+const bootouts = (text) =>
+  [...text.matchAll(/cmd=launchctl-bootout arg=gui\/\d+\/(\S+)/g)].map((m) => m[1]);
+
+test("a finished run boots out no label, and the next ask prunes the finished ones", async () => {
+  const submit = { PIBAR_SUBMIT: "launchctl" };
+  const id = requestId((await pibar(["ask"], { env: submit })).stdout);
+  const label = `com.dykzei.pibar.${id}`;
+  const esc = label.replace(/\./g, "\\.");
+
+  // The seam is live before anything is asserted: with a submit that never happened,
+  // "no bootout happened" would be true of a run that never got here.
+  assert.match(callsText(), new RegExp(`cmd=launchctl-bootstrap arg=gui/\\d+ arg=.*${esc}\\.plist`),
+    "the case has to be on the real submit path");
+  assert.deepEqual(bootouts(callsText()).filter((l) => l === label || l === `${label}.guard`).sort(),
+    [label, `${label}.guard`],
+    "ask pre-boots the labels it is about to submit; that is a dead registration, not the bug");
+
+  const mark = callsText().length;
+  assert.equal((await pibar(["run", id], { env: submit })).status, 0);
+  assert.deepEqual(bootouts(callsText().slice(mark)), [],
+    "the run job booting out its own label is what killed the conductor and its group");
+
+  // The next request sweeps the finished one's registrations away, so a swap does not
+  // leave two jobs registered until someone thinks to run `doctor --clean`. Its own two
+  // labels are pre-booted by `job_submit` on the way in, so they are filtered out: this
+  // assertion is about the PREVIOUS request.
+  const list = `-\t0\t${label}\n-\t0\t${label}.guard\n`;
+  const second = await pibar(["ask"], { env: { ...submit, FAKE_LAUNCHCTL_LIST: list } });
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  const finished = bootouts(callsText().slice(mark)).filter((l) => !l.includes(requestId(second.stdout)));
+  assert.deepEqual(finished.sort(), [label, `${label}.guard`],
+    "a finished request's labels are pruned by the next ask");
+});
+
 test("a PATH with XML metacharacters still yields a plist launchd can parse", async () => {
   const r = await pibar(["ask"], { env: { PIBAR_SUBMIT: "plist", PIBAR_PATH: `/opt/&<x>:/bin:${FAKE_BIN}:/bin:/usr/bin` } });
   assert.equal(r.status, 0, r.stdout + r.stderr);

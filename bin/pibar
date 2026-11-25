@@ -20,9 +20,13 @@
 # lingered at status -9 and no new pid appeared). So `run` advances the machine
 # and `guard` runs the exit rule when `run`'s pid is gone or its lease expired.
 #
-# Neither ever removes its OWN launchd label: `launchctl remove` kills a running
-# job (measured, same box), so `run` removes the guard's label, `guard` removes
-# run's, and `pibar doctor --clean` prunes whatever is left.
+# Neither one-shot removes its OWN launchd label, because booting a label out kills a
+# RUNNING job and its process group (measured twice on this box: the second live swap's
+# engine died exactly there). So `run` removes nothing at all — by the time it finishes,
+# its own label is a finished registration, and the guard's label must stay registered so
+# the guard can outlive `run` and verify the port. `guard` boots out `run`'s label only
+# where `run` is provably dead (takeover, deadline); `ask` prunes the labels of FINISHED
+# requests before it submits; `doctor --clean` and `stop-jobs` are the manual versions.
 #
 # A launchd one-shot starts with PATH=/usr/bin:/bin:/usr/sbin:/sbin and NONE of
 # the submitting session's environment, so engine paths are absolute through
@@ -688,7 +692,12 @@ cmd_run() {
   # and for the suite, where PIBAR_SUBMIT removes nothing.)
   local swap_rc=0
   exit_rule "swap complete" done || swap_rc=1
-  job_remove "$(label_for "$ID")"
+  # R1-N3: this line used to be `job_remove "$(label_for "$ID")"` — the run job booting
+  # out its OWN label. Booting a label out kills a running job AND its process group
+  # (measured twice: the live swap's engine died here, and a self-bootout never reaches
+  # the line after it, so the exit code below used to be a fiction). Removing nothing is
+  # what makes this return the truth; the next `ask` prunes the finished labels, and
+  # `doctor --clean` is the manual version of the same sweep.
   return "$swap_rc"
 }
 
@@ -1017,6 +1026,13 @@ cmd_ask() {
   log "state: $STATE_FILE"
   log "log:   $LOG"
 
+  # R1-N3: sweep the labels of FINISHED requests before submitting. `job_prune` boots out
+  # only labels whose request is TERMINAL, so a swap in flight is never touched; the one
+  # live thing a terminal request can still own is its guard, mid-verify — and the
+  # pre-flight that just passed is the same proof that guard was going to produce, namely
+  # EM standing on the main leg. Without this, every swap leaves two registrations behind
+  # until someone runs `doctor --clean`.
+  job_prune
   job_submit "$(label_for "$ID").guard" "$HERE/pibar" guard "$ID"
   job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID"
   log "submitted; the box stops serving the moment the run starts."
