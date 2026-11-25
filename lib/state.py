@@ -304,17 +304,26 @@ def lease_cas(path, expect, new):
         renames its slot over the lease; every loser sees `EEXIST`, learns the round is
         gone, and refuses.
 
-    A crash between the link and the rename leaves a stale slot and NO takeover, which
-    is the safe direction: the lease stays with the holder it names and the guard simply
-    tries again. Slots for a superseded lease are swept here; a slot named for the
-    CURRENT bytes is somebody's live round and is left alone.
+    WHO MAY DELETE A SLOT: its creator, and nobody else. A loser that unlinks the slot it
+    collided with deletes the WINNER's in-flight round as well — the winner's rename then
+    finds no slot and both takers lose a round that had exactly one winner (this was
+    R1-F1, found in review). So a loser leaves the slot standing and only its own
+    candidate file goes away.
+
+    The case that has to be handled instead of deleted is the taker that CRASHED between
+    the link and the rename: its slot is named for the bytes the lease still holds, so
+    every later round collides with it forever. `slot_abandoned` answers that — the slot's
+    own content names its taker (`guard/123`), and a dead taker has no round left to
+    finish, so its slot is reaped and the link is retried once. A slot for a SUPERSEDED
+    lease can never be collided with again (nobody will observe those bytes twice), so if
+    one is left behind it is inert litter in a directory nothing globs.
     """
     p = lease_file(path)
     directory = os.path.dirname(os.path.abspath(p)) or "."
     os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(p)}.cand-",
                                suffix=".tmp")
-    slot = None
+    slot = None   # set only once THIS call owns one
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(new, fh)
@@ -325,26 +334,35 @@ def lease_cas(path, expect, new):
             except FileExistsError:
                 return False
             return True
-        slot = f"{p}.vote.{hashlib.sha1(expect).hexdigest()[:16]}"
-        try:
-            os.link(tmp, slot)
-        except FileExistsError:
-            return False
+        slot_name = f"{p}.vote.{hashlib.sha1(expect).hexdigest()[:16]}"
+        for round_try in (1, 2):
+            try:
+                os.link(tmp, slot_name)
+                slot = slot_name          # from here it is mine to clean up
+                break
+            except FileExistsError:
+                # Somebody else holds this round. Leave their slot standing (deleting it
+                # would delete their win) and take the round only if it is a corpse.
+                if round_try == 2 or not slot_abandoned(slot_name):
+                    return False
+                try:
+                    os.unlink(slot_name)
+                except OSError:
+                    return False
         try:
             with open(p, "rb") as fh:
                 if fh.read() != expect:
                     return False
             os.rename(slot, p)
         except FileNotFoundError:
-            # The lease vanished, or the winner of this round swept the slot: either way
-            # the bytes this taker voted on are gone and its candidate does not go in.
+            # The lease vanished: the bytes this taker voted on are gone and its candidate
+            # does not go in. Its own slot is unlinked by the finally below.
             return False
         slot = None  # renamed into place: there is nothing left to clean up
-        sweep_votes(p)
         return True
     finally:
-        # A loser's slot must not outlive its round: the next reader would find a vote
-        # for a lease that no longer exists and could not tell it from a live round.
+        # `tmp` is always this call's; `slot` only when this call linked it and did not
+        # rename it away. A slot this call merely collided with is never touched.
         for leftover in (tmp, slot):
             if leftover:
                 try:
@@ -353,20 +371,31 @@ def lease_cas(path, expect, new):
                     pass
 
 
-def sweep_votes(p):
-    """Drop vote slots left by rounds that observed a lease which no longer exists."""
+def slot_abandoned(slot):
+    """Is the round this slot holds one nobody will finish?
+
+    The slot's content is the candidate lease, and a candidate's holder is `guard/123` —
+    the taker's own pid, the same one `run.pid` and `guard.pid` carry. If that process is
+    gone, whoever linked this slot died between the link and the rename: the lease still
+    names its old holder, the slot is named for those same bytes, and without reaping it
+    every later takeover collides with a corpse forever.
+
+    A pid that cannot be read names no process, so an unreadable slot is abandoned too; a
+    slot whose holder is empty (a release candidate) names nothing and is left alone,
+    because the safe direction here is a refused takeover, not a double writer.
+    """
     try:
-        with open(p, "rb") as fh:
-            keep = f".vote.{hashlib.sha1(fh.read()).hexdigest()[:16]}"
-    except FileNotFoundError:
-        keep = ""
-    directory = os.path.dirname(os.path.abspath(p)) or "."
-    for name in os.listdir(directory):
-        if name.startswith(os.path.basename(p) + ".vote.") and not name.endswith(keep or "\0"):
-            try:
-                os.unlink(os.path.join(directory, name))
-            except OSError:
-                pass
+        with open(slot, "rb") as fh:
+            holder = (json.loads(fh.read()) or {}).get("holder") or ""
+    except (OSError, ValueError):
+        return True
+    try:
+        os.kill(int(str(holder).rsplit("/", 1)[-1]), 0)
+    except (ValueError, ProcessLookupError):
+        return True
+    except PermissionError:
+        return False  # somebody else's live process: that round is alive
+    return False
 
 
 def lease_live(lease):
@@ -487,17 +516,32 @@ def view(path):
     attempts = int((rec.get("result") or {}).get("attempts") or 0)
     stamped = []
 
+    # A terminal phase is FINAL at the read, and that is not decoration: the check in
+    # `phase` is a check-then-append, so two exit rules CAN both commit one (the run
+    # finishes a slow restore while the guard's deadline takes the lease over), and the
+    # old flock used to make the second one die. Last-writer-wins there is the wrong
+    # answer — it lets a late `failed` overwrite a `done` the box already earned, and the
+    # guard's terminal branch stands down on `failed` without re-verifying the port. So
+    # the FIRST terminal phase is the record's phase, and every later phase transition is
+    # kept in `history` as what that process tried, never as what the request became.
+    committed = None
     for name, lines in read_facts(path).items():
         for fact in lines:
             pid = fact.get("pid")
             if pid is not None:
                 stamped.append(pid)
             if "phase" in fact:
-                rec["phase"] = fact["phase"]
-                rec["phase_at"] = fact.get("at")
                 history = history + [{"phase": fact["phase"], "at": fact.get("at")}]
+                if committed is None:
+                    rec["phase"] = fact["phase"]
+                    rec["phase_at"] = fact.get("at")
+                    if fact["phase"] in TERMINAL:
+                        committed = fact["phase"]
             if "attempt" in fact:
                 attempts += 1
+            # A `set` fact lands even after the terminal phase: the guard's post-run
+            # verify restores EM on a request that stays `done`, and its model id and
+            # timing have to be readable. Only the PHASE is final.
             for key, value in (fact.get("set") or {}).items():
                 set_dotted(rec, key, value)
 
@@ -575,12 +619,16 @@ def cmd_pids(rec):
 # ------------------------------------------------------------------ write rules
 
 def owner_of(key):
+    """The writer of `key`, or None. A name ending in "." is a SUBTREE; every other entry
+    is ONE field and takes no children — `log` owned as a scalar must not make `log.x`
+    writable, because `set_dotted` would replace the scalar with a dict and the reader of
+    `log` would get a structure it never asked for.
+    """
     for writer, prefixes in WRITERS.items():
         for prefix in prefixes:
-            if prefix.endswith("."):
-                if key.startswith(prefix):
-                    return writer
-            elif key == prefix or key.startswith(prefix + "."):
+            if prefix.endswith(".") and key.startswith(prefix):
+                return writer
+            if key == prefix:
                 return writer
     return None
 
@@ -658,7 +706,11 @@ def main(argv):
         return 0
 
     if cmd == "attempt":
-        check_writer(writer, cmd)
+        # The counter IS the restore bound, and the bound is the exit rule's: a `run` or a
+        # `guard` that spends an attempt by mistake has silently shortened the number of
+        # times the box may be recovered. `--as exit` or nothing.
+        if writer != "exit":
+            die("`attempt` is the exit rule\'s: --as exit (it spends the restore bound)", 2)
         append_fact(path, writer, {"attempt": 1}, pid=writer_pid)
         print(view(path)["result"]["attempts"])
         return 0

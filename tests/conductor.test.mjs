@@ -780,6 +780,18 @@ test("one field, one writer: a write names who is writing, and the record refuse
   assert.equal(anonymous.status, 2, anonymous.stderr);
   assert.match(anonymous.stderr, /names its writer/);
 
+  // An owned NAME is one field, not a subtree: `log` is a scalar, and accepting `log.x`
+  // would have `set_dotted` replace that scalar with a dict the readers never asked for.
+  const child = stateRun(["set", f, "--as", "run", "log.x=1"]);
+  assert.equal(child.status, 2, child.stderr);
+  assert.match(child.stderr, /no writer owns log\.x/);
+
+  // The restore bound is the exit rule's to spend: a `run` or `guard` that spent an
+  // attempt by mistake would silently shorten how many times the box may be recovered.
+  assert.equal(stateRun(["attempt", f, "--as", "run"]).status, 2, "run may not spend it");
+  assert.equal(stateRun(["attempt", f, "--as", "guard"]).status, 2, "guard may not spend it");
+  assert.equal(stateRun(["attempt", f, "--as", "exit"]).stdout.trim(), "1", "exit may");
+
   // A phase is a field like any other: the machine is `run`'s, a terminal phase is
   // earned by the exit rule whoever holds the pen for it.
   assert.equal(stateRun(["phase", f, "em_stopped", "--as", "run"]).status, 0);
@@ -967,6 +979,96 @@ print(json.dumps([won, lost, state.lease_load(path, {})[0]["holder"]]))
   assert.match(stateField(f, "lease.holder"), /^guard\/\d+$/, "one holder, and it is a taker");
   assert.deepEqual(readdirSync(join(home, "state")).filter((n) => n.includes(".vote.")), [],
     "a spent vote slot must not outlive its round — a reader cannot tell it from a live one");
+});
+
+// A round is a slot, and a slot belongs to whoever linked it. R1-F1 was a loser unlinking
+// the slot it collided with, which deletes the WINNER's in-flight round too: the winner's
+// rename then finds no slot, and a round with exactly one winner ends with nobody holding
+// the lease and the guard walking away from the engine. The other half is the taker that
+// crashed between the link and the rename — its slot is named for the bytes the lease
+// still holds, so unless it is reaped every later takeover collides with a corpse.
+//
+// Both fixtures below plant a slot the way a taker leaves one (same slot name the product
+// computes, same candidate content), because the case is about a slot that already exists.
+const plantSlot = (f, holder) => {
+  const planted = spawnSync(PY, ["-c", `
+import hashlib, json, os, sys, tempfile
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import state
+path, holder = sys.argv[2], sys.argv[3]
+_, raw = state.lease_load(path, {})
+assert raw is not None, "a takeover votes on the lease file's bytes"
+p = state.lease_file(path)
+slot = p + ".vote." + hashlib.sha1(raw).hexdigest()[:16]
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix=".cand", suffix=".tmp")
+os.write(fd, (json.dumps({"holder": holder, "taken_at": 0, "expires_at": 99e9}) + chr(10)).encode())
+os.close(fd)
+os.link(tmp, slot)
+os.unlink(tmp)
+print(slot)
+`, join(REPO, "lib"), f, holder], { encoding: "utf8" });
+  assert.equal(planted.status, 0, planted.stderr);
+  return planted.stdout.trim();
+};
+
+test("a takeover leaves a live round's slot standing, and reaps one whose taker is gone", async () => {
+  const f = join(home, "state", "slot.json");
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
+  assert.equal(stateRun(["lease", f, "run/1", "60"]).status, 0);
+
+  // The slot of a round that is still running: its taker is this very process.
+  const live = plantSlot(f, `guard/${process.pid}`);
+  const lost = stateRun(["lease", f, "guard/777", "60", "--force"]);
+  assert.equal(lost.status, 3, `a collided round is refused, not fought: ${lost.stderr}`);
+  assert.ok(existsSync(live), "the loser must not delete a round it does not own");
+  assert.equal(stateField(f, "lease.holder"), "run/1", "and the lease is not the loser's to write");
+
+  // That round is over (the slot is removed by hand here, which is exactly what a winner
+  // does when it renames the slot into the lease). Now the same shape, but its taker died
+  // between the link and the rename: nobody is coming to rename it in, so it must be
+  // reaped or every later takeover of this lease collides with a corpse forever — the
+  // guard does not retry a force-take, so a wedge there is a box left unserved.
+  rmSync(live, { force: true });
+  const dead = await deadPid();
+  const corpse = plantSlot(f, `guard/${dead}`);
+  const won = stateRun(["lease", f, "guard/777", "60", "--force"]);
+  assert.equal(won.status, 0, `a dead taker must not wedge the takeover: ${won.stderr}`);
+  assert.equal(stateField(f, "lease.holder"), "guard/777");
+  assert.ok(!existsSync(corpse), "the reaped slot is gone, not renamed into the record");
+  assert.deepEqual(readdirSync(join(home, "state")).filter((n) => n.includes(".vote.")), [],
+    "and the round leaves nothing behind to be mistaken for a live one");
+});
+
+test("the first terminal phase is the record's, and a later one is history, not truth", () => {
+  // R1-F2: the terminal check is a check-then-append, so two exit rules CAN both commit a
+  // phase — the run finishes a slow EM restore while the guard's deadline takes the lease
+  // over and writes `failed`. Under the old flock the second died; last-writer-wins there
+  // would let a late `failed` overwrite a `done` the box had earned, and the guard's
+  // terminal branch stands down on `failed` without re-verifying the port. So the read
+  // takes the FIRST terminal phase and keeps the rest as what that process tried.
+  const f = join(home, "state", "terminal-race.json");
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
+  const appended = spawnSync(PY, ["-c", `
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import state
+# Both exit rules committing, in the order the worst case produces them: done first,
+# the late takeover second, and a machine phase after that which must un-terminal it.
+state.append_fact(sys.argv[2], "phase", {"phase": "done"}, pid=111)
+state.append_fact(sys.argv[2], "phase", {"phase": "failed"}, pid=222)
+state.append_fact(sys.argv[2], "phase", {"phase": "em_starting"}, pid=111)
+`, join(REPO, "lib"), f], { encoding: "utf8" });
+  assert.equal(appended.status, 0, appended.stderr);
+
+  assert.equal(stateField(f, "phase"), "done",
+    "the phase the box earned is the phase the record keeps");
+  const snap = stateRun(["snapshot", f]).stdout.replace(/\n$/, "").split("\x1f");
+  assert.equal(snap[4], "1", "and it is still terminal, so the guard stands down and verifies");
+  const history = JSON.parse(stateField(f, "history"));
+  assert.deepEqual(history.map((h) => h.phase), ["done", "failed", "em_starting"],
+    "every transition is kept: the log says what each process tried, the phase says what won");
 });
 
 test("a terminal phase of ANY name stands the guard down — the enum lives in state.py", async () => {
@@ -1243,18 +1345,26 @@ test("a prune never boots a label whose lease is held by a live process", async 
   const label = `com.dykzei.pibar.${id}`;
   assert.equal((await pibar(["run", id], { env: submit })).status, 0);
 
-  const state = readState(id);
-  state.lease = { ...state.lease, holder: `guard/${process.pid}`, expires_at: Math.floor(Date.now() / 1000) + 60 };
-  writeState(id, state);
+  // A REAL lease file, not a lease patched into the base: the holder the prune has to
+  // respect lives in `<id>.lease` now, and a case that only ever wrote the legacy shape
+  // would leave the file path untested.
+  const child = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+  child.unref();
+  try {
+    assert.equal(stateRun(["lease", join(home, "state", `${id}.json`),
+      `guard/${child.pid}`, "60", "--force"]).status, 0);
+    const list = `-\t0\t${label}\n-\t0\t${label}.guard\n`;
+    const mark = callsText().length;
+    const second = await pibar(["ask"], { env: { ...submit, FAKE_LAUNCHCTL_LIST: list } });
+    assert.equal(second.status, 0, second.stdout + second.stderr);
+    const after = callsText().slice(mark);
+    assert.match(after, /cmd=launchctl-list/, "the sweep really looked at the registrations");
+    assert.deepEqual(bootouts(after).filter((l) => l === label || l === `${label}.guard`), [],
+      "a terminal request with a LIVE lease holder is not a finished one");
+  } finally {
+    child.kill();
+  }
 
-  const list = `-\t0\t${label}\n-\t0\t${label}.guard\n`;
-  const mark = callsText().length;
-  const second = await pibar(["ask"], { env: { ...submit, FAKE_LAUNCHCTL_LIST: list } });
-  assert.equal(second.status, 0, second.stdout + second.stderr);
-  const after = callsText().slice(mark);
-  assert.match(after, /cmd=launchctl-list/, "the sweep really looked at the registrations");
-  assert.deepEqual(bootouts(after).filter((l) => l === label || l === `${label}.guard`), [],
-    "a terminal request with a LIVE lease holder is not a finished one");
 });
 
 // The prune sweep over a written state: patch the finished request's record into the
