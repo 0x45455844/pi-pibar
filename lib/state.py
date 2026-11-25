@@ -18,11 +18,17 @@ Usage:
 
 Values are coerced to int/float/true/false when they parse as such, so a phase
 timestamp stays a number in JSON and not a string that a later reader divides.
+
+Every command that WRITES takes the writer lock (an flock on a sibling `.lock`
+file) and holds it across its whole read-modify-write; readers take no lock, since
+`save` renames and a rename is atomic. See `lock_write`.
 """
 
+import fcntl
 import json
 import os
 import sys
+import tempfile
 import time
 
 PHASES = ["idle", "requested", "em_stopped", "ed_loading", "ed_ready", "running",
@@ -46,12 +52,69 @@ def load(path):
         die(f"cannot parse {path}: {exc}")
 
 
+LOCK_FD = None  # held for the process lifetime; the OS drops it when we exit
+
+
+def lock_write(path):
+    """One writer per record, across the WHOLE read-modify-write.
+
+    `save` is atomic against a READER and never was atomic against another writer.
+    Every command here loads the record, edits its own field, and writes the whole
+    thing back, so two processes that overlap lose the loser's field outright. On
+    the shipped code, 150 rounds of the two writes the conductor really does run at
+    the same time — `run`'s `lease` take against a guard's `set guard.pid` — lost 12
+    lease takes, 3 guard stamps, and killed 11 of 300 writer processes on
+    `os.replace` (the tmp name was the same for every writer; the first rename moved
+    it out from under the second). A lost lease take is not cosmetic: the guard then
+    reads "conductor never took the lease", force-takes it, and puts a SECOND writer
+    on the engine, which is the one thing this machine forbids.
+
+    The lock is a separate file because `os.replace` swaps the record's inode: an
+    flock on the record itself would be held on an inode that no longer backs the
+    file. Blocking flock, no timeout — a critical section here is one json dump.
+
+    Two limits of this primitive, both true of flock and not of the design: it is
+    process-associated, so a process that HANGS (rather than dies) holds the key and
+    every writer queues behind it — which is why readers take no lock and the guard
+    can always still see the box; and it only serializes on a LOCAL filesystem, so
+    PIBAR_HOME must never live on a network mount. The state dir is under
+    ~/Library/Application Support on APFS, and the lease stays the arbiter either
+    way: this lock protects the record, it is not what keeps two processes off the
+    engine.
+    """
+    global LOCK_FD
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd = os.open(os.path.join(directory, f".{os.path.basename(path)}.lock"),
+                 os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    LOCK_FD = fd
+
+
 def save(path, state):
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, indent=2)
-        fh.write("\n")
-    os.replace(tmp, path)
+    """Write the record so a reader always sees one whole version of it.
+
+    The tmp file is UNIQUE per call and in the same directory, so a rename is all a
+    reader can ever catch — and two writers cannot trample each other's half-written
+    file on the way (a fixed `<path>.tmp` did exactly that: 11 of 300 concurrent
+    writes died on FileNotFoundError). mkstemp creates 0600; the record names pids,
+    session ids and paths, and no other user on this box needs to read it.
+    """
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(path)}.tmp-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=2)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def coerce(raw):
@@ -98,6 +161,13 @@ def main(argv):
     if len(argv) < 3:
         die(__doc__.strip().splitlines()[0])
     cmd, path = argv[1], argv[2]
+
+    # Writers serialize on the lock BEFORE they read, so the copy they edit is the
+    # copy on disk when their turn comes. Readers (`get`, `snapshot`, `stale`) never
+    # lock: they cannot lose a field, and making them wait behind a restore would put
+    # a python startup in the guard's poll for no safety.
+    if cmd in ("new", "set", "phase", "lease", "renew"):
+        lock_write(path)
 
     if cmd == "new":
         if os.path.exists(path):

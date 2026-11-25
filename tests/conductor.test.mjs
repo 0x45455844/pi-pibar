@@ -686,6 +686,45 @@ test("state.py refuses to rewrite a terminal phase and to steal a live lease", (
   assert.equal(fields[4], "1", "`done` is terminal, and the reader does not keep the enum");
 });
 
+// ------------------------------------------------------- one writer per record
+//
+// `save` was tmp+rename, which makes a READ see one whole version of the record and
+// never made a WRITE atomic against another write: every state.py command loads the
+// record, edits its own field, and writes the whole thing back, so two overlapping
+// writers lose the loser's field outright — and both writers wrote the one fixed name
+// `<record>.tmp`, so the first rename moved it out from under the second.
+
+test("two writers on one record: both writes land and neither dies", async () => {
+  // The two writes the conductor really does run at the same time: `run`'s lease take
+  // against a guard's startup stamp. Measured on the code before the lock, 150 rounds
+  // lost 12 lease takes and 3 guard stamps and left 11 of 300 writer processes dead on
+  // `os.replace`. A lost lease take is the harm, not the field: the guard then reads
+  // "conductor never took the lease", force-takes it, and puts a SECOND writer on the
+  // engine, which is the one thing this machine forbids.
+  const py = process.env.PY || "python3";
+  const statePy = join(REPO, "lib", "state.py");
+  const f = join(home, "state", "race.json");
+  assert.equal(spawnSync(py, [statePy, "new", f, "phase=requested"], { encoding: "utf8" }).status, 0);
+  const write = (args) => new Promise((done) => {
+    const c = spawn(py, [statePy, ...args], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    c.stderr.on("data", (chunk) => { err += chunk; });
+    c.on("close", (status) => done({ status, err }));
+  });
+
+  for (let i = 0; i < 40; i += 1) {
+    const [a, b] = await Promise.all([
+      write(["lease", f, `run/${i}`, "60", "--force"]),
+      write(["set", f, "guard.pid=" + i]),
+    ]);
+    assert.equal(a.status, 0, `round ${i}, the lease take died: ${a.err}`);
+    assert.equal(b.status, 0, `round ${i}, the guard stamp died: ${b.err}`);
+    const state = JSON.parse(readFileSync(f, "utf8"));
+    assert.equal(state.lease.holder, `run/${i}`, `round ${i}: the lease take was overwritten`);
+    assert.equal(state.guard.pid, i, `round ${i}: the guard stamp was overwritten`);
+  }
+});
+
 test("a terminal phase of ANY name stands the guard down — the enum lives in state.py", async () => {
   // `abandoned` was added after the guard was written. A `done | failed)` list here would
   // have left the guard polling a request that had already given up — a job that will not
