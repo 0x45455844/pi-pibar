@@ -711,6 +711,10 @@ cmd_guard() {
   open_request "$1"
   job_path_from_state
   RUNNER="guard/$$"
+  # The guard runs under its own label and is alive in that job's group whether or not it
+  # holds a lease: the stand-down path below verifies the port with NO lease taken. The
+  # record has to name it, or a prune cannot see it — see `job_prune`.
+  st_set "guard.pid=$$"
   local t0 deadline holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0
   t0=$(now)
   deadline=$((DEADLINE_S + GRACE_S))
@@ -917,19 +921,25 @@ job_prune() {
     fi
     # non-terminal => a swap in flight or stalled: never touched by a prune.
     "$PY" "$LIB/state.py" stale "$STATE_DIR/$id.json" 2>/dev/null && continue
-    # A TERMINAL phase is not an idle one, and the phase is not the whole truth: the
-    # record can name three processes, and any of them may still be alive INSIDE this
-    # label's process group — the current lease holder (`guard/123` while the verify
-    # restores EM, `run/123` from `st_phase done` to the release), the run conductor
-    # (`run.pid`, written when the lease is taken), and whoever last released the lease.
-    # The lease goes BEFORE the process does, so a record can read terminal, holder empty,
-    # over a live process; booting its label out then kills the process AND its group,
-    # which takes the engine the guard has just brought back with it. `stale` reads the
-    # phase only, so liveness has to be read here, at the point where the kill happens.
+    # A TERMINAL phase is not an idle one, and the phase is not the whole truth: whoever
+    # runs under this label writes its own pid into the record, and any of them may still
+    # be alive INSIDE the label's process group — the current lease holder (`guard/123`,
+    # `run/123`), the run conductor (`run.pid`, at the lease take), the guard
+    # (`guard.pid`, at its start, because it verifies the port leaseless), and whoever last
+    # released the lease (`lease.released_by`, at the release). The lease goes BEFORE the
+    # process does, so a record can read terminal, holder empty, over a live process;
+    # booting that label out kills the process AND its group, which takes the engine the
+    # guard has just brought back with it. `stale` reads the phase only, so liveness has to
+    # be read here, at the point where the kill happens.
+    # A pid recorded by a process that has since EXITED can only ever DEFER a prune, never
+    # cause a kill: these fields are never cleared, so if one is recycled to a live process
+    # the finished label waits out that process. A leftover registration is inert — the job
+    # is not running, and the next prune (or `pibar stop-jobs`) takes it when it can.
     holder=$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" lease.holder 2>/dev/null)
     who=""
     for pid in "${holder##*/}" \
         "$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" run.pid 2>/dev/null)" \
+        "$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" guard.pid 2>/dev/null)" \
         "$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" lease.released_by 2>/dev/null)"; do
       case "$pid" in '' | *[!0-9]*) continue ;; esac
       kill -0 "$pid" 2>/dev/null && { who="$pid"; break; }

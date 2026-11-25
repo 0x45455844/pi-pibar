@@ -845,6 +845,13 @@ test("the guard checks the port, not just the record, before standing down from 
   const ok = await pibar(["guard", id]);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /standing down \(EM verified on :\d+\)/);
+  // The stand-down path above takes NO lease — it only looks at the port — so the lease is
+  // not where a prune can find a running guard. It has to name itself in the record.
+  const guarded = readState(id);
+  assert.match(String(guarded.guard?.pid ?? ""), /^\d+$/,
+    "the guard stamps its own pid at startup; a leaseless guard is invisible to a lease read");
+  assert.notEqual(guarded.guard.pid, guarded.run?.pid,
+    "guard.pid is the guard's own process, not the run conductor's copied over");
   assert.deepEqual(verbs().slice(before).filter((v) => ["up", "stop", "restart"].includes(v)), [],
     "a verified stand-down issues no engine verb");
 
@@ -974,6 +981,8 @@ test("a prune keeps a label whose record names a process that has not exited", a
       "a terminal request whose conductor process has not exited is not a finished one"],
     ["lease.released_by", (state, pid) => ({ ...state, lease: { ...state.lease, released_by: pid } }),
       "the guard releases the lease and only then returns, and run.pid is the RUN's pid — long dead by the verify"],
+    ["guard.pid", (state, pid) => ({ ...state, guard: { pid } }),
+      "the guard's stand-down path verifies the port LEASELESS, so for its whole last stretch it is named nowhere but here"],
   ];
   for (const [field, patch, why] of rows) {
     const submit = { PIBAR_SUBMIT: "launchctl" };
@@ -1011,6 +1020,7 @@ test("a prune boots the label of a finished request whose every recorded pid is 
     ...state,
     lease: { ...state.lease, holder: "", expires_at: 0, released_by: gone },
     run: { ...state.run, pid: gone },
+    guard: { pid: gone },
   }));
   assert.deepEqual(sweep.kept.sort(), [sweep.label, `${sweep.label}.guard`],
     `a finished request whose run.pid (${gone}) is dead is still a finished request`);
