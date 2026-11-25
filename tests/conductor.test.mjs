@@ -686,19 +686,52 @@ test("state.py refuses to rewrite a terminal phase and to steal a live lease", (
   assert.equal(fields[4], "1", "`done` is terminal, and the reader does not keep the enum");
 });
 
-// ------------------------------------------------------- one writer per record
+// ---------------------------------------------------- who the record can point at
 //
-// `save` was tmp+rename, which makes a READ see one whole version of the record and
-// never made a WRITE atomic against another write: every state.py command loads the
-// record, edits its own field, and writes the whole thing back, so two overlapping
-// writers lose the loser's field outright — and both writers wrote the one fixed name
-// `<record>.tmp`, so the first rename moved it out from under the second.
+// PB3. A scalar answers "who is it NOW" and last-writer-wins is the right answer to
+// THAT question; the liveness question a prune asks is "is ANYONE under this label
+// still alive", and there last-writer-wins is a lie. Two guards can coexist (the poll
+// loop's `guard/*) # ours: mid-takeover` branch exists because they do), so the second
+// one's stamp erased the first one's name and left the SURVIVING observer unnamed — and
+// a prune in that gap kills the last process watching the engine.
+
+test("state.py names every process the record points at, and a stamp writes scalar + list once", () => {
+  const py = process.env.PY || "python3";
+  const statePy = join(REPO, "lib", "state.py");
+  const run = (args) => spawnSync(py, [statePy, ...args], { encoding: "utf8" });
+  const pidsOf = (f) => run(["pids", f]).stdout.split("\n").filter(Boolean).map(Number);
+
+  const f = join(home, "state", "pids-unit.json");
+  assert.equal(run(["new", f, "phase=requested"]).status, 0);
+  // ONE call for the scalar and the list. Two calls would leave a gap between them, and
+  // the gap is the whole defect: an observer that dies in it is named nowhere.
+  assert.equal(run(["set", f, "guard.pid=111", "--add", "pids=111"]).status, 0);
+  assert.equal(run(["set", f, "guard.pid=222", "--add", "pids=222"]).status, 0);
+  assert.deepEqual(pidsOf(f), [111, 222],
+    "the second guard's stamp must not unname the first — the list is not last-writer-wins");
+  assert.equal(JSON.parse(readFileSync(f, "utf8")).guard.pid, 222,
+    "and the scalar still answers who is running NOW");
+
+  // A record an older pibar wrote has no list; the scalars are the only answer there, and
+  // forgetting them is the PB1 harm this branch must not re-open.
+  const old = join(home, "state", "pids-legacy.json");
+  assert.equal(run(["new", old]).status, 0);
+  assert.equal(run(["new", old]).status, 2, "`new` still refuses to clobber a record");
+  assert.equal(run(["set", old, "run.pid=333", "lease.released_by=444", "lease.holder=run/555",
+    "guard.pid=abc", "--add", "pids=0"]).status, 0);
+  assert.deepEqual(pidsOf(old), [555, 444, 333],
+    "the legacy scalars are read, the `run/` prefix is stripped, and junk (`abc`, `0`) names no process");
+});
 
 test("two writers on one record: both writes land and neither dies", async () => {
-  // The two writes the conductor really does run at the same time: `run`'s lease take
-  // against a guard's startup stamp. Measured on the code before the lock, 150 rounds
-  // lost 12 lease takes and 3 guard stamps and left 11 of 300 writer processes dead on
-  // `os.replace`. A lost lease take is the harm, not the field: the guard then reads
+  // The root cause PB3 walked into. `save` was tmp+rename, which makes a READ see one
+  // whole version and never made a WRITE atomic against another write: every command
+  // loads the record, edits its own field, and writes the whole thing back, so two
+  // overlapping writers lose the loser's field outright — and both writers wrote the one
+  // fixed name `<record>.tmp`, so the first rename moved it out from under the second.
+  // Measured on the shipped code over 150 rounds of the two writes the conductor really
+  // does run at once: 12 lease takes lost, 3 guard stamps lost, 11 of 300 writer
+  // processes dead on `os.replace`. A lost lease take is the harm: the guard then reads
   // "conductor never took the lease", force-takes it, and puts a SECOND writer on the
   // engine, which is the one thing this machine forbids.
   const py = process.env.PY || "python3";
@@ -713,15 +746,17 @@ test("two writers on one record: both writes land and neither dies", async () =>
   });
 
   for (let i = 0; i < 40; i += 1) {
+    // `run`'s lease take against a guard's startup stamp, launched together.
     const [a, b] = await Promise.all([
       write(["lease", f, `run/${i}`, "60", "--force"]),
-      write(["set", f, "guard.pid=" + i]),
+      write(["set", f, "guard.pid=" + i, "--add", "pids=" + i]),
     ]);
     assert.equal(a.status, 0, `round ${i}, the lease take died: ${a.err}`);
     assert.equal(b.status, 0, `round ${i}, the guard stamp died: ${b.err}`);
     const state = JSON.parse(readFileSync(f, "utf8"));
     assert.equal(state.lease.holder, `run/${i}`, `round ${i}: the lease take was overwritten`);
     assert.equal(state.guard.pid, i, `round ${i}: the guard stamp was overwritten`);
+    assert.equal(state.pids.at(-1), i, `round ${i}: the pid list lost a stamp`);
   }
 });
 
@@ -919,6 +954,26 @@ test("the guard checks the port, not just the record, before standing down from 
     "even a failed verify leaves a finished request finished");
 });
 
+test("the record keeps naming the first process that ran under it, not only the last", async () => {
+  // The write side of PB3. Every stamper appends to `pids` in the same write as its own
+  // scalar, so a record after a swap and a post-run verify names BOTH of its processes
+  // even though each scalar answers "who is it NOW" and holds exactly one answer.
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  const conductor = readState(id).run.pid;
+  // The leaseless stand-down path: this guard takes no lease, so before PB3 the only
+  // place it was ever named was `guard.pid` — the field the next guard overwrites.
+  assert.equal((await pibar(["guard", id])).status, 0);
+
+  const state = readState(id);
+  const named = (state.pids ?? []).map(Number);
+  assert.ok(named.includes(Number(conductor)), `the run conductor is missing from ${JSON.stringify(state.pids)}`);
+  assert.ok(named.includes(Number(state.guard.pid)), `the guard is missing from ${JSON.stringify(state.pids)}`);
+  assert.notEqual(String(state.guard.pid), String(conductor),
+    "two processes, two scalars — and the scalar that held the first is the one that got overwritten");
+  assert.equal(new Set(named).size, named.length, "a pid is stamped once per process, not once per write");
+});
+
 // ------------------------------------------------------- the label teardown
 // `run` used to boot out its OWN label as its last act. Booting a label out kills a
 // RUNNING job and its process group, so the conductor killed itself on the live box and
@@ -1018,6 +1073,8 @@ test("a prune keeps a label whose record names a process that has not exited", a
   // group the engine sits in. The state shape is writable, so the case does not chase the
   // timing: it writes the shape and reads the prune. Each row names a process the record
   // has to be able to point at once the lease is gone.
+  // Since PB3 these rows are also the LEGACY-COMPAT read: a record with no `pids` list at
+  // all — one an older pibar wrote — has to be kept alive by its scalars alone.
   const rows = [
     ["run.pid", (state, pid) => ({ ...state, run: { ...state.run, pid } }),
       "a terminal request whose conductor process has not exited is not a finished one"],
@@ -1047,6 +1104,48 @@ test("a prune keeps a label whose record names a process that has not exited", a
     } finally {
       child.kill();
     }
+  }
+});
+
+test("a prune keeps the label of a live guard that every scalar names a dead process for", async () => {
+  // PB3, the gate: two guards on one request. The second one's `st_set guard.pid=$$`
+  // overwrites the first one's stamp — and the first is the one still watching the port,
+  // because the shorter `PIBAR_VERIFY_S` or another branch lets the second finish first.
+  // Now every scalar in the record names a process that has EXITED while a live process
+  // runs under the label, named only in `pids`. A single-field read finds nobody alive
+  // and boots the label out, which kills the surviving observer and the engine group it
+  // just brought back.
+  //
+  // It fails against the pre-PB3 read by construction: the precondition assert below is
+  // the old read's whole view, and every pid in it is dead.
+  const submit = { PIBAR_SUBMIT: "launchctl" };
+  const id = requestId((await pibar(["ask"], { env: submit })).stdout);
+  assert.equal((await pibar(["run", id], { env: submit })).status, 0);
+
+  const first = spawn("/bin/sleep", ["120"], { stdio: "ignore" }); // the guard still alive
+  first.unref();
+  try {
+    const gone = await deadPid(); // the second guard, which stamped over it and exited
+    const sweep = await pruneSweep(id, (state) => ({
+      ...state,
+      pids: [first.pid, gone],
+      lease: { holder: "", expires_at: 0, released_by: gone },
+      run: { ...state.run, pid: gone },
+      guard: { pid: gone },
+    }));
+    const written = readState(id);
+    const scalars = [written.lease.holder, written.lease.released_by, written.run.pid, written.guard.pid];
+    // The precondition IS the pre-PB3 read's whole view: four fields, every one of them a
+    // process that has exited.
+    assert.deepEqual(scalars.filter((one) => String(one).split("/").pop() === String(first.pid)), [],
+      `the case is only worth running if no scalar names the live guard: ${JSON.stringify(scalars)}`);
+    assert.deepEqual(sweep.kept, [],
+      `every scalar names a dead pid and only \`pids\` names ${first.pid}: both labels must survive`);
+    assert.match(sweep.second.stdout,
+      new RegExp(`keeping ${sweep.label.replace(/\./g, "\\.")}[^\n]*${first.pid}`),
+      "the prune says which process it found alive, wherever in the record it found it");
+  } finally {
+    first.kill();
   }
 });
 

@@ -9,10 +9,12 @@ previous file readable) and every field is answerable without memory.
 Usage:
   state.py new   FILE key=value [key=value ...]   create (dotted keys nest)
   state.py get   FILE key[.sub] [default]         print one value ('' if unset)
-  state.py set   FILE key=value [key=value ...]   merge values in
+  state.py set   FILE key=value [...] [--add key=value ...]
+                                                merge values in; --add appends to a list
   state.py phase FILE PHASE                       set the phase, append history
   state.py lease FILE HOLDER TTL_SECONDS [--force]  take the lease (refuses a live one)
   state.py snapshot FILE   phase, holder, expires, unattended_max_s in ONE read
+  state.py pids  FILE      every pid the record names, one per line (list + legacy scalars)
   state.py renew FILE HOLDER TTL_SECONDS          bump it, exit 3 if not yours
   state.py stale FILE                             exit 0 unless phase is terminal
 
@@ -63,11 +65,11 @@ def lock_write(path):
     thing back, so two processes that overlap lose the loser's field outright. On
     the shipped code, 150 rounds of the two writes the conductor really does run at
     the same time — `run`'s `lease` take against a guard's `set guard.pid` — lost 12
-    lease takes, 3 guard stamps, and killed 11 of 300 writer processes on
-    `os.replace` (the tmp name was the same for every writer; the first rename moved
-    it out from under the second). A lost lease take is not cosmetic: the guard then
-    reads "conductor never took the lease", force-takes it, and puts a SECOND writer
-    on the engine, which is the one thing this machine forbids.
+    lease takes, 3 guard stamps, and killed 11 of 300 writer processes on `os.replace`
+    (the tmp name was the same for every writer; the first rename moved it out from
+    under the second). A lost lease take is not cosmetic: the guard then reads
+    "conductor never took the lease", force-takes it, and puts a SECOND writer on
+    the engine, which is the one thing this machine forbids.
 
     The lock is a separate file because `os.replace` swaps the record's inode: an
     flock on the record itself would be held on an inode that no longer backs the
@@ -96,7 +98,7 @@ def save(path, state):
 
     The tmp file is UNIQUE per call and in the same directory, so a rename is all a
     reader can ever catch — and two writers cannot trample each other's half-written
-    file on the way (a fixed `<path>.tmp` did exactly that: 11 of 300 concurrent
+    file on the way (a fixed `<path>.tmp` did exactly that: 4 of 120 concurrent
     writes died on FileNotFoundError). mkstemp creates 0600; the record names pids,
     session ids and paths, and no other user on this box needs to read it.
     """
@@ -157,15 +159,41 @@ def parse_assignments(argv):
         yield key, value
 
 
+def add_to_list(state, dotted, value):
+    """Append to the list at a dotted key, once. A missing key becomes a list; a scalar
+    already there is kept as the list's first element, so an older record's value is
+    never dropped. Used by `set --add`, never as its own call: a stamp that needs both
+    a scalar and the list is ONE write, or the gap between them is the window again.
+
+    The observer pids are a LIST because a scalar answers "who is it NOW", and
+    last-writer-wins is the right answer to that question — but the liveness question is
+    "is ANY process under this label alive", and there last-writer-wins is a lie: a
+    second guard stamps over the first's pid, the surviving guard is named nowhere, and a
+    prune in that gap boots the label out and kills the last observer of the engine.
+    """
+    keys = dotted.split(".")
+    parent, _ = dig(state, keys[:-1], create=True)
+    if parent is None:
+        die(f"cannot add to {dotted}: a parent is not an object")
+    current = parent.get(keys[-1])
+    if current is None:
+        current = []
+    elif not isinstance(current, list):
+        current = [current]
+    if value not in current:
+        current.append(value)
+    parent[keys[-1]] = current
+
+
 def main(argv):
     if len(argv) < 3:
         die(__doc__.strip().splitlines()[0])
     cmd, path = argv[1], argv[2]
 
     # Writers serialize on the lock BEFORE they read, so the copy they edit is the
-    # copy on disk when their turn comes. Readers (`get`, `snapshot`, `stale`) never
-    # lock: they cannot lose a field, and making them wait behind a restore would put
-    # a python startup in the guard's poll for no safety.
+    # copy on disk when their turn comes. Readers (`get`, `snapshot`, `pids`,
+    # `stale`) never lock: they cannot lose a field, and making them wait behind a
+    # restore would put a python startup in the guard's poll for no safety.
     if cmd in ("new", "set", "phase", "lease", "renew"):
         lock_write(path)
 
@@ -195,9 +223,55 @@ def main(argv):
             print(value)
         return 0
 
+    if cmd == "pids":
+        # WHO MAY STILL BE ALIVE UNDER THIS LABEL — asked here, once, so a new stamp can
+        # never be forgotten at the one place where a kill decision is made. The lease is
+        # released BEFORE the process exits, so a record can read terminal with the holder
+        # empty over a live conductor; `stale` reads the phase only, so the caller has to
+        # ask for pids and `kill -0` them itself.
+        lease = state.get("lease") or {}
+        seen = set()
+
+        def emit(value):
+            """One pid per line. A lease holder is `run/123`, so take the last field; anything
+            that is not a positive int names no process."""
+            text = str(value if value is not None else "").strip().rsplit("/", 1)[-1]
+            try:
+                pid = int(text)
+            except ValueError:
+                return
+            if pid > 0 and pid not in seen:
+                seen.add(pid)
+                print(pid)
+
+        named = state.get("pids")
+        if isinstance(named, list):
+            for one in named:
+                emit(one)
+        elif named is not None:
+            emit(named)
+        # The scalars stay in the read on purpose: a request written by an older pibar names
+        # its processes only there, and a prune that forgot them would boot out the label of
+        # a guard mid-restore — the exact harm PB1 was closed for.
+        emit(lease.get("holder"))
+        emit(lease.get("released_by"))
+        for section in ("run", "guard"):
+            node = state.get(section)
+            if isinstance(node, dict):
+                emit(node.get("pid"))
+        return 0
+
     if cmd == "set":
-        for key, value in parse_assignments(argv[3:]):
+        # `--add` splits the arguments into the scalars that overwrite and the list
+        # entries that accumulate, applied in the SAME locked write.
+        rest, adds = argv[3:], []
+        if "--add" in rest:
+            at = rest.index("--add")
+            rest, adds = rest[:at], rest[at + 1:]
+        for key, value in parse_assignments(rest):
             assign(state, key, value)
+        for key, value in parse_assignments(adds):
+            add_to_list(state, key, coerce(value))
         save(path, state)
         return 0
 

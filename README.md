@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.4 KB → ok, AT the line cap: the Gates coverage list went to the case names
-     it described. Next eviction: the launchd facts move to notes/, proof to the commit.
-     Check: ~/.pi/scripts/doc-budget -->
+     At 118 / 7.3 KB → ok: PB3's pid-list and flock lines went in, the launchd measurements
+     and the incident-pin list out (proof in the pibar commit, names in `npm test`). Next
+     eviction: "Not here yet" — its T-numbers live in the pi-home roadmap. Check: ~/.pi/scripts/doc-budget -->
 
 # pibar — the same-box conductor
 
@@ -38,16 +38,17 @@ the deadline bounds that. The invariant is
 **no lease => terminal**: the exit rule commits its phase before releasing, and a lost
 lease stops a conductor mid-swap rather than letting it fight the guard for the engine.
 
-Four measured facts about launchd on this box (macOS 27.2) set the shape. A `submit` job
-that **exits 0 is relaunched** on the ~10 s throttle (4 runs in 35 s) — and both one-shots
-exit 0 on purpose, so `submit` respawned a finished `run`, whose first verb stops EM, and a
-standing-down guard, forever: the first live test needed a **box reboot**. Jobs are
-therefore bootstrapped plists, `RunAtLoad` with **no `KeepAlive`** (1 run in 35 s, then
-`not running` until `bootout`). A *killed* one-shot is **not** respawned, which is why the
-guard exists. `bootout` **kills** a running job, so no job removes its own label. And a job
-gets `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, so `ask` records the shell PATH into the plist:
-`splash-ctl` finds the engine with `command -v splash`, and the first swap stopped EM and
-then could not start anything.
+A **terminal phase is not an idle one**, and the phase is not the whole truth: every process
+under a label stamps its pid and the record keeps them as a `pids` **list** — a second guard
+overwrites the scalar, and a prune reading only scalars boots out the surviving observer with
+the engine it just restored. One writer per record: `state.py` flocks each read-modify-write.
+
+Four measured facts about launchd (macOS 27.2) set the shape, and Gates names the case for
+each: a `submit` job that **exits 0 is relaunched** — both one-shots exit 0 on purpose, so
+the first live test respawned a finished `run` until a **box reboot**; a *killed* one-shot
+is **not** respawned, which is why the guard exists; `bootout` **kills** a running job, so
+no job removes its own label; and a job gets a stub PATH, so `ask` records the shell PATH
+into the plist for `command -v splash`.
 
 Nothing here may outlast its welcome, so the human keeps the switches: **`pibar hold
 "why"`** makes every verb refuse (a dry run still works — it touches nothing), **`pibar
@@ -95,12 +96,9 @@ repeating here: the happy path walks every phase with both acceptance lines and 
 timings; and **`kill -9` mid-swap** — the moment the box has no engine — ends with EM on
 the main leg, `guard: takeover — conductor pid N is gone`, and the resume line.
 
-The incident pins, each one a defect from the first live test: `ask` refuses when the
-engine binary is not on the job's PATH, **before** anything stops; the job spec is
-`RunAtLoad` with no `KeepAlive` and carries that PATH; a duplicate `run` on a terminal
-request issues no verb; `hold` makes every verb refuse and touch nothing; past the bound
-pibar logs `GIVE UP` and issues no further verb; and a third model on the port is
-`NOT MINE TO STOP`.
+The incident pins are case names, one per defect from a live test: `ask` refuses on a
+missing engine binary **before** anything stops; a duplicate `run` issues no verb; `hold`
+refuses everything; past the bound, `GIVE UP`; a third model on the port is `NOT MINE TO STOP`.
 
 The two live gates stop the engine a session is sitting on, so **dykzei runs them between
 SM runs**, from a plain terminal, and the log path goes in the commit message:
