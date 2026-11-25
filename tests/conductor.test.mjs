@@ -97,6 +97,9 @@ function env(over = {}) {
     PIBAR_VERIFY_S: "0",
     PIBAR_GUARD_POLL_S: "1",
     PIBAR_SUBMIT: "none",
+    // The launchd client is a seam too: a case on the real submit path must not be able
+    // to reach the operator's own gui domain if PATH ever resolves `launchctl` elsewhere.
+    PIBAR_LAUNCHCTL: join(FAKE_BIN, "launchctl"),
     PI_SESSION_ID: "sess-parent-1",
     PI_SESSION_FILE: join(root, "parent.jsonl"),
     TMUX: "/tmp/fake-tmux,1,0",
@@ -868,10 +871,13 @@ test("a finished run boots out no label, and the next ask prunes the finished on
   const label = `com.dykzei.pibar.${id}`;
   const esc = label.replace(/\./g, "\\.");
 
-  // The seam is live before anything is asserted: with a submit that never happened,
-  // "no bootout happened" would be true of a run that never got here.
-  assert.match(callsText(), new RegExp(`cmd=launchctl-bootstrap arg=gui/\\d+ arg=.*${esc}\\.plist`),
-    "the case has to be on the real submit path");
+  // The seam is live before anything is asserted, and it names the SANDBOX plist: with a
+  // submit that never happened, "no bootout happened" would be true of a run that never
+  // got here — and PIBAR_LAUNCHCTL is what makes this case incapable of touching the
+  // operator's real gui domain even if PATH resolves `launchctl` to the real client.
+  const homeEsc = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(callsText(), new RegExp(`cmd=launchctl-bootstrap arg=gui/\\d+ arg=${homeEsc}/launchd/${esc}\\.plist`),
+    "the case has to be on the real submit path, against the sandbox's own job spec");
   assert.deepEqual(bootouts(callsText()).filter((l) => l === label || l === `${label}.guard`).sort(),
     [label, `${label}.guard`],
     "ask pre-boots the labels it is about to submit; that is a dead registration, not the bug");
@@ -891,6 +897,29 @@ test("a finished run boots out no label, and the next ask prunes the finished on
   const finished = bootouts(callsText().slice(mark)).filter((l) => !l.includes(requestId(second.stdout)));
   assert.deepEqual(finished.sort(), [label, `${label}.guard`],
     "a finished request's labels are pruned by the next ask");
+});
+
+test("a prune never boots a label whose lease is held by a live process", async () => {
+  // The shape the phase-only rule gets wrong: the guard's post-run verify holds a FORCED
+  // lease while it restores EM, and the phase never leaves `done`. Booting that label out
+  // kills the guard and its process group — the engine it just brought back goes with it.
+  const submit = { PIBAR_SUBMIT: "launchctl" };
+  const id = requestId((await pibar(["ask"], { env: submit })).stdout);
+  const label = `com.dykzei.pibar.${id}`;
+  assert.equal((await pibar(["run", id], { env: submit })).status, 0);
+
+  const state = readState(id);
+  state.lease = { ...state.lease, holder: `guard/${process.pid}`, expires_at: Math.floor(Date.now() / 1000) + 60 };
+  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify(state));
+
+  const list = `-\t0\t${label}\n-\t0\t${label}.guard\n`;
+  const mark = callsText().length;
+  const second = await pibar(["ask"], { env: { ...submit, FAKE_LAUNCHCTL_LIST: list } });
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  const after = callsText().slice(mark);
+  assert.match(after, /cmd=launchctl-list/, "the sweep really looked at the registrations");
+  assert.deepEqual(bootouts(after).filter((l) => l === label || l === `${label}.guard`), [],
+    "a terminal request with a LIVE lease holder is not a finished one");
 });
 
 test("a PATH with XML metacharacters still yields a plist launchd can parse", async () => {

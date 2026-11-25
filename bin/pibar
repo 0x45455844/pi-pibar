@@ -45,6 +45,7 @@
 #   PIBAR_WEDGE_S   grace a LIVE pid gets on an expired lease when the engine
 #                   shows no loading evidence; a DEAD pid is taken over at once 180
 #   PIBAR_SUBMIT      launchctl | none (none: print the job command, submit nothing)
+#   PIBAR_LAUNCHCTL   the launchd client          default launchctl
 #
 # State lives OUTSIDE the working tree on purpose: `git clean -fdx` deletes
 # ignored files, and a clean during a swap would erase the only record that the
@@ -102,6 +103,10 @@ STARTUP_S="${PIBAR_STARTUP_S:-120}"
 GRACE_S="${PIBAR_GRACE_S:-900}"
 LABEL_PREFIX="${PIBAR_LABEL_PREFIX:-com.dykzei.pibar}"
 SUBMIT="${PIBAR_SUBMIT:-launchctl}"
+# The launchd client, as a seam: the suite points it at tests/fake-bin/launchctl so a case
+# on the real submit path cannot reach the operator's own gui domain even if PATH resolves
+# differently. Bare `launchctl` is the production default.
+LAUNCHCTL="${PIBAR_LAUNCHCTL:-launchctl}"
 # The PATH the JOB gets. `splash-ctl` resolves the engine with `command -v splash`, and a
 # launchd job's default PATH is /usr/bin:/bin:/usr/sbin:/sbin — no /opt/homebrew/bin, so
 # the first live swap stopped EM and then could not start anything. `ask` records the
@@ -686,10 +691,7 @@ cmd_run() {
   st_phase em_starting
   EXIT_DONE=0
   # R1-F1: `exit_rule` now answers whether EM is standing, and a swap that ended with an
-  # empty port must not exit 0 while the state file reads `failed`. (On the live path the
-  # `job_remove` below boots this job out and the exit code is a kill, not this number —
-  # the hand-off in R1-N3 of the review ledger. The value is for a hand-run `pibar run`
-  # and for the suite, where PIBAR_SUBMIT removes nothing.)
+  # empty port must not exit 0 while the state file reads `failed`.
   local swap_rc=0
   exit_rule "swap complete" done || swap_rc=1
   # R1-N3: this line used to be `job_remove "$(label_for "$ID")"` — the run job booting
@@ -878,8 +880,8 @@ job_submit() { # label, program, args...
   plist=$(job_write "$label" "$@") || { log "could not write the job spec"; return 2; }
   # A leftover registration under this label would make bootstrap fail; booting it out is
   # safe because it is never THIS process's own label.
-  launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
-  if launchctl bootstrap "$DOMAIN" "$plist" 2>"$LOG_DIR/bootstrap.err"; then
+  "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null || true
+  if "$LAUNCHCTL" bootstrap "$DOMAIN" "$plist" 2>"$LOG_DIR/bootstrap.err"; then
     log "submitted: $label  (RunAtLoad, no KeepAlive — it will not come back)"
   else
     log "FAILED to submit $label: $(head -1 "$LOG_DIR/bootstrap.err" 2>/dev/null)"
@@ -893,26 +895,44 @@ job_submit() { # label, program, args...
 job_remove() {
   local label="$1"
   [ "$SUBMIT" = launchctl ] || return 0
-  launchctl bootout "$DOMAIN/$label" 2>/dev/null && log "removed job $label"
+  "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null && log "removed job $label"
   rm -f "$LAUNCHD_DIR/$label.plist"
   return 0
 }
 
 job_list() {
   [ "$SUBMIT" = launchctl ] || return 0
-  launchctl list 2>/dev/null | awk -v p="$LABEL_PREFIX" '$0 ~ p {print $3}'
+  "$LAUNCHCTL" list 2>/dev/null | awk -v p="$LABEL_PREFIX" '$0 ~ p {print $3}'
 }
 
 job_prune() {
-  local label id
+  local label id holder pid ph
   job_list | while IFS= read -r label; do
     id="${label#$LABEL_PREFIX.}"
     id="${id%.guard}"
-    if [ ! -f "$STATE_DIR/$id.json" ] ||
-      ! "$PY" "$LIB/state.py" stale "$STATE_DIR/$id.json" 2>/dev/null; then
-      launchctl bootout "$DOMAIN/$label" 2>/dev/null && echo "pruned job $label"
+    if [ ! -f "$STATE_DIR/$id.json" ]; then
+      "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null && echo "pruned job $label"
       rm -f "$LAUNCHD_DIR/$label.plist"
+      continue
     fi
+    # non-terminal => a swap in flight or stalled: never touched by a prune.
+    "$PY" "$LIB/state.py" stale "$STATE_DIR/$id.json" 2>/dev/null && continue
+    # A TERMINAL phase is not an idle one. The guard's post-run verify holds a forced
+    # lease while it restores EM and the phase never leaves `done`; `run` keeps its lease
+    # from `st_phase done` until the release. Either one is a LIVE process under a terminal
+    # request, and booting its label out kills the process AND its process group — which
+    # takes the engine the guard has just brought back with it. `stale` reads the phase
+    # only, so the lease has to be read here, at the point where the kill happens.
+    holder=$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" lease.holder 2>/dev/null)
+    pid="${holder##*/}"
+    case "$pid" in '' | *[!0-9]*) pid="" ;; esac
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      ph=$("$PY" "$LIB/state.py" get "$STATE_DIR/$id.json" phase 2>/dev/null)
+      echo "keeping $label: $holder is alive on a request that reads $ph"
+      continue
+    fi
+    "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null && echo "pruned job $label"
+    rm -f "$LAUNCHD_DIR/$label.plist"
   done
 }
 
@@ -920,7 +940,7 @@ cmd_stop_jobs() { # the escape hatch: every pibar job, off, now
   local n=0 label
   while IFS= read -r label; do
     [ -n "$label" ] || continue
-    launchctl bootout "$DOMAIN/$label" 2>/dev/null && { echo "removed $label"; n=$((n + 1)); }
+    "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null && { echo "removed $label"; n=$((n + 1)); }
     rm -f "$LAUNCHD_DIR/$label.plist"
   done < <(job_list)
   echo "$n job(s) removed; no engine was touched."
@@ -1027,11 +1047,10 @@ cmd_ask() {
   log "log:   $LOG"
 
   # R1-N3: sweep the labels of FINISHED requests before submitting. `job_prune` boots out
-  # only labels whose request is TERMINAL, so a swap in flight is never touched; the one
-  # live thing a terminal request can still own is its guard, mid-verify — and the
-  # pre-flight that just passed is the same proof that guard was going to produce, namely
-  # EM standing on the main leg. Without this, every swap leaves two registrations behind
-  # until someone runs `doctor --clean`.
+  # only labels whose request is TERMINAL *and* whose lease is not held by a live pid —
+  # a terminal request can still own a running conductor (the guard mid-restore, the run
+  # between `st_phase done` and its release), and booting one of those out is the incident
+  # this commit exists to end. A swap in flight is non-terminal and never touched.
   job_prune
   job_submit "$(label_for "$ID").guard" "$HERE/pibar" guard "$ID"
   job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID"
