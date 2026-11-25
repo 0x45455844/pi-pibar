@@ -312,11 +312,17 @@ def lease_cas(path, expect, new):
 
     The case that has to be handled instead of deleted is the taker that CRASHED between
     the link and the rename: its slot is named for the bytes the lease still holds, so
-    every later round collides with it forever. `slot_abandoned` answers that — the slot's
-    own content names its taker (`guard/123`), and a dead taker has no round left to
-    finish, so its slot is reaped and the link is retried once. A slot for a SUPERSEDED
-    lease can never be collided with again (nobody will observe those bytes twice), so if
-    one is left behind it is inert litter in a directory nothing globs.
+    every later round collides with it forever, and a force-take does not retry — a wedge
+    here is a box left unserved with no observer left to bring the engine back.
+    `slot_abandoned` names such a slot, and a corpse is CLAIMED by renaming it to a unique
+    name before the link is retried. Not unlinked: two takers that both `unlink` then
+    `link` can each delete the other's fresh slot, and a round with two winners is the
+    exact thing this function exists to make impossible. A rename of the same path is
+    won by exactly one of them, and the loser's retry then collides with a slot that is
+    real and refuses.
+
+    A slot for a SUPERSEDED lease can never be collided with again (nobody observes the
+    same bytes twice), so one left behind is inert litter in a directory nothing globs.
     """
     p = lease_file(path)
     directory = os.path.dirname(os.path.abspath(p)) or "."
@@ -324,6 +330,7 @@ def lease_cas(path, expect, new):
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(p)}.cand-",
                                suffix=".tmp")
     slot = None   # set only once THIS call owns one
+    dead = None   # a corpse this call claimed by renaming it out of the way
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(new, fh)
@@ -335,7 +342,7 @@ def lease_cas(path, expect, new):
                 return False
             return True
         slot_name = f"{p}.vote.{hashlib.sha1(expect).hexdigest()[:16]}"
-        for round_try in (1, 2):
+        for _ in (1, 2, 3):
             try:
                 os.link(tmp, slot_name)
                 slot = slot_name          # from here it is mine to clean up
@@ -343,12 +350,23 @@ def lease_cas(path, expect, new):
             except FileExistsError:
                 # Somebody else holds this round. Leave their slot standing (deleting it
                 # would delete their win) and take the round only if it is a corpse.
-                if round_try == 2 or not slot_abandoned(slot_name):
+                if not slot_abandoned(slot_name):
                     return False
+                corpse = f"{slot_name}.dead.{os.getpid()}"
                 try:
-                    os.unlink(slot_name)
+                    os.rename(slot_name, corpse)   # claim it: one renamer wins
+                except FileNotFoundError:
+                    continue                        # someone else claimed it; retry link
                 except OSError:
                     return False
+                if dead:                            # we own the last one too; do not pile up
+                    try:
+                        os.unlink(dead)
+                    except OSError:
+                        pass
+                dead = corpse                       # the name is free now: link again
+        else:
+            return False
         try:
             with open(p, "rb") as fh:
                 if fh.read() != expect:
@@ -363,7 +381,7 @@ def lease_cas(path, expect, new):
     finally:
         # `tmp` is always this call's; `slot` only when this call linked it and did not
         # rename it away. A slot this call merely collided with is never touched.
-        for leftover in (tmp, slot):
+        for leftover in (tmp, slot, dead):
             if leftover:
                 try:
                     os.unlink(leftover)
@@ -371,23 +389,39 @@ def lease_cas(path, expect, new):
                     pass
 
 
+# A takeover round is two syscalls: link, re-read, rename. Anything older than this is not
+# a round in flight, it is a corpse whose taker died — or was descheduled so hard that it
+# does not matter any more, because the other taker has already won.
+SLOT_MAX_AGE_S = 60
+
+
 def slot_abandoned(slot):
     """Is the round this slot holds one nobody will finish?
 
-    The slot's content is the candidate lease, and a candidate's holder is `guard/123` —
-    the taker's own pid, the same one `run.pid` and `guard.pid` carry. If that process is
-    gone, whoever linked this slot died between the link and the rename: the lease still
-    names its old holder, the slot is named for those same bytes, and without reaping it
-    every later takeover collides with a corpse forever.
+    Two tests, and the second one is the one that cannot be dropped.
 
-    A pid that cannot be read names no process, so an unreadable slot is abandoned too; a
-    slot whose holder is empty (a release candidate) names nothing and is left alone,
+    * The slot's content is the candidate lease, and a candidate's holder is `guard/123` —
+      the taker's own pid, the same one `run.pid` and `guard.pid` carry. If that process is
+      gone, whoever linked this slot died between the link and the rename.
+    * Its age. A pid is RECYCLED, and a recycled pid makes a corpse look like a live
+      round: the slot is never reaped, every later takeover collides with it, and a
+      force-take does not retry — so the guard, `doctor --fix` and an operator's
+      `pibar restore` are all refused on the same slot and the box stays unserved. Age
+      bounds that to `SLOT_MAX_AGE_S` instead of to forever, and the cost of being wrong
+      is one refused takeover round.
+
+    A slot that cannot be read names no process, so it is abandoned; a slot whose holder
+    is empty (a release candidate) names nothing and is left alone until it ages out,
     because the safe direction here is a refused takeover, not a double writer.
     """
     try:
+        if time.time() - os.stat(slot).st_mtime > SLOT_MAX_AGE_S:
+            return True
         with open(slot, "rb") as fh:
             holder = (json.loads(fh.read()) or {}).get("holder") or ""
-    except (OSError, ValueError):
+    except OSError:
+        return True
+    except ValueError:
         return True
     try:
         os.kill(int(str(holder).rsplit("/", 1)[-1]), 0)

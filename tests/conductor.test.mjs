@@ -17,7 +17,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -990,6 +990,13 @@ print(json.dumps([won, lost, state.lease_load(path, {})[0]["holder"]]))
 //
 // Both fixtures below plant a slot the way a taker leaves one (same slot name the product
 // computes, same candidate content), because the case is about a slot that already exists.
+const raceOf = (f, holder) => new Promise((done) => {
+  const c = spawn(PY, [STATE_PY, "lease", f, holder, "60", "--force"],
+    { stdio: ["ignore", "ignore", "pipe"] });
+  let err = "";
+  c.stderr.on("data", (chunk) => { err += chunk; });
+  c.on("close", (status) => done({ status, err }));
+});
 const plantSlot = (f, holder) => {
   const planted = spawnSync(PY, ["-c", `
 import hashlib, json, os, sys, tempfile
@@ -1038,6 +1045,70 @@ test("a takeover leaves a live round's slot standing, and reaps one whose taker 
   assert.ok(!existsSync(corpse), "the reaped slot is gone, not renamed into the record");
   assert.deepEqual(readdirSync(join(home, "state")).filter((n) => n.includes(".vote.")), [],
     "and the round leaves nothing behind to be mistaken for a live one");
+});
+
+test("a corpse whose pid has been recycled is reaped by age, and a contested corpse has one winner", async () => {
+  // Liveness alone cannot decide: a pid is RECYCLED, and a recycled pid makes a dead
+  // taker's slot look like a round in flight — forever. The takeover path does not retry,
+  // so "forever" there is the guard, `doctor --fix` and an operator's `pibar restore` all
+  // refused on the same file, over an engine that stays stopped. Age bounds it.
+  const f = join(home, "state", "recycled.json");
+  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
+  assert.equal(stateRun(["lease", f, "run/1", "60"]).status, 0);
+
+  // A slot naming THIS live process, but old: the pid it names is alive, the round is not.
+  const slot = plantSlot(f, `guard/${process.pid}`);
+  assert.equal(stateRun(["lease", f, "guard/777", "60", "--force"]).status, 3,
+    "a fresh slot naming a live process is somebody's round");
+  const old = (Date.now() - 120_000) / 1000;
+  utimesSync(slot, old, old);
+  assert.equal(stateRun(["lease", f, "guard/777", "60", "--force"]).status, 0,
+    "the same slot, aged past the round's lifetime, is a corpse and gets reaped");
+  assert.equal(stateField(f, "lease.holder"), "guard/777");
+
+  // Reaping must not be a free-for-all: two takers that `unlink` then `link` can each
+  // delete the other's fresh slot, which is the two-winners bug back in through the back
+  // door. So a corpse is CLAIMED by renaming it to a unique name, and the round is decided
+  // by the exclusive link plus the byte re-check — decided PER OBSERVED LEASE, which is
+  // what "one winner" means here: a taker that starts after the winner has already renamed
+  // its slot in is looking at different bytes and force-taking those is a legitimate
+  // takeover, not a lost round. So the claim is pinned on one observed lease, in one
+  // process, with no stopwatch in it.
+  const onCorpse = spawnSync(PY, ["-c", `
+import hashlib, json, os, sys, tempfile
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import state
+path, holder = sys.argv[2], sys.argv[3]
+_, raw = state.lease_load(path, {})
+p = state.lease_file(path)
+slot = p + ".vote." + hashlib.sha1(raw).hexdigest()[:16]
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix=".cand", suffix=".tmp")
+os.write(fd, (json.dumps({"holder": holder, "taken_at": 0, "expires_at": 99e9}) + chr(10)).encode())
+os.close(fd)
+os.link(tmp, slot)
+os.unlink(tmp)
+a = state.lease_cas(path, raw, {"holder": "guard/a", "taken_at": 1, "expires_at": 9e9})
+b = state.lease_cas(path, raw, {"holder": "guard/b", "taken_at": 1, "expires_at": 9e9})
+print(json.dumps([a, b, state.lease_load(path, {})[0]["holder"], sorted(
+    n for n in os.listdir(os.path.dirname(p)) if ".vote." in n)]))
+`, join(REPO, "lib"), f, `guard/${await deadPid()}`], { encoding: "utf8" });
+  assert.equal(onCorpse.status, 0, onCorpse.stderr);
+  const [wonA, wonB, holder, leftovers] = JSON.parse(onCorpse.stdout);
+  assert.deepEqual([wonA, wonB], [true, false],
+    `one observed lease, one winner, corpse or no corpse: ${onCorpse.stdout}`);
+  assert.equal(holder, "guard/a", "and the lease says who");
+  assert.deepEqual(leftovers, [], "no claim left behind to be read as a live round");
+
+  // Under real racing the record still answers one holder and leaves nothing standing.
+  assert.equal(stateRun(["lease", f, "run/2", "60", "--force"]).status, 0);
+  const corpse = plantSlot(f, `guard/${await deadPid()}`);
+  const takers = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => raceOf(f, `guard/${i}`)));
+  assert.ok(takers.some((t) => t.status === 0), "somebody won a round");
+  assert.match(stateField(f, "lease.holder"), /^guard\/\d+$/, "one holder, and it is a taker");
+  assert.ok(!existsSync(corpse), "the claimed corpse is unlinked by whoever claimed it");
+  assert.deepEqual(readdirSync(join(home, "state")).filter((n) => n.includes(".vote.")), [],
+    "and no claim is left to be read as a live round");
 });
 
 test("the first terminal phase is the record's, and a later one is history, not truth", () => {
