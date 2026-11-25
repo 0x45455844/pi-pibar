@@ -410,9 +410,15 @@ def slot_abandoned(slot):
       bounds that to `SLOT_MAX_AGE_S` instead of to forever, and the cost of being wrong
       is one refused takeover round.
 
-    A slot that cannot be read names no process, so it is abandoned; a slot whose holder
-    is empty (a release candidate) names nothing and is left alone until it ages out,
-    because the safe direction here is a refused takeover, not a double writer.
+    A slot that cannot be read or parsed names no process, so it is abandoned — and so is
+    a release candidate whose holder field is already empty, which is the one case where
+    this rule is a deliberate choice rather than a fallback: waiting the full age for a
+    slot nobody can attribute would wedge every takeover for `SLOT_MAX_AGE_S` after a
+    crashed RELEASE, and a release is exactly what a guard races when it takes a finished
+    request over. The cost lands the other way: a conductor between the link and the
+    rename of its own release can lose that release to a concurrent force-take, and its
+    rename then fails with the lease left as the taker wrote it. Both directions refuse
+    loudly; neither puts two processes on the engine.
     """
     try:
         if time.time() - os.stat(slot).st_mtime > SLOT_MAX_AGE_S:
@@ -551,13 +557,21 @@ def view(path):
     stamped = []
 
     # A terminal phase is FINAL at the read, and that is not decoration: the check in
-    # `phase` is a check-then-append, so two exit rules CAN both commit one (the run
-    # finishes a slow restore while the guard's deadline takes the lease over), and the
-    # old flock used to make the second one die. Last-writer-wins there is the wrong
-    # answer — it lets a late `failed` overwrite a `done` the box already earned, and the
-    # guard's terminal branch stands down on `failed` without re-verifying the port. So
-    # the FIRST terminal phase is the record's phase, and every later phase transition is
-    # kept in `history` as what that process tried, never as what the request became.
+    # `phase` is a check-then-append, so two exit rules CAN both commit one — the run
+    # finishes a slow EM restore while the guard's deadline (or a `doctor --fix`) takes the
+    # lease over and commits its own. The old flock made the second one die; there is no
+    # lock now, so the READ decides, and it decides by what a wrong answer costs:
+    #
+    #   * `done` is the only terminal phase a live observer re-checks — the guard verifies
+    #     the port on `done` and stands down on `failed`/`abandoned`.
+    #   * so when the two rules disagree, `done` is the claim that gets FALSIFIED rather
+    #     than trusted: keep `done` and a box that is actually down gets restored by the
+    #     guard's own verify; keep `failed` and the guard walks away from a port nobody
+    #     looked at, in whichever order the two facts happened to land.
+    #
+    # With no `done` among them, the FIRST terminal phase wins (that is what the operator
+    # was told first), and every transition is kept in `history` as what that process
+    # tried, never as what the request became.
     committed = None
     for name, lines in read_facts(path).items():
         for fact in lines:
@@ -566,11 +580,13 @@ def view(path):
                 stamped.append(pid)
             if "phase" in fact:
                 history = history + [{"phase": fact["phase"], "at": fact.get("at")}]
-                if committed is None:
-                    rec["phase"] = fact["phase"]
-                    rec["phase_at"] = fact.get("at")
-                    if fact["phase"] in TERMINAL:
-                        committed = fact["phase"]
+                phase = fact["phase"]
+                if phase == "done" and committed != "done":
+                    committed, rec["phase"], rec["phase_at"] = phase, phase, fact.get("at")
+                elif committed is None:
+                    rec["phase"], rec["phase_at"] = phase, fact.get("at")
+                    if phase in TERMINAL:
+                        committed = phase
             if "attempt" in fact:
                 attempts += 1
             # A `set` fact lands even after the terminal phase: the guard's post-run

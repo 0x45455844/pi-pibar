@@ -6,3 +6,8 @@ node_modules/
 state/
 log/
 timings.tsv
+
+# The suite imports state.py as a module to decide the lease CAS and the read order in
+# one process; anything that imports it writes bytecode beside it.
+__pycache__/
+*.pyc

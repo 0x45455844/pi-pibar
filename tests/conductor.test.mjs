@@ -1111,35 +1111,46 @@ print(json.dumps([a, b, state.lease_load(path, {})[0]["holder"], sorted(
     "and no claim is left to be read as a live round");
 });
 
-test("the first terminal phase is the record's, and a later one is history, not truth", () => {
-  // R1-F2: the terminal check is a check-then-append, so two exit rules CAN both commit a
-  // phase — the run finishes a slow EM restore while the guard's deadline takes the lease
-  // over and writes `failed`. Under the old flock the second died; last-writer-wins there
-  // would let a late `failed` overwrite a `done` the box had earned, and the guard's
-  // terminal branch stands down on `failed` without re-verifying the port. So the read
-  // takes the FIRST terminal phase and keeps the rest as what that process tried.
-  const f = join(home, "state", "terminal-race.json");
-  assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
-  const appended = spawnSync(PY, ["-c", `
+test("two exit rules that disagree leave `done`: the claim that gets checked, not trusted", () => {
+  // The terminal check is a check-then-append, so two exit rules CAN both commit a phase:
+  // the run finishes a slow EM restore while the guard's deadline — or a `doctor --fix` —
+  // takes the lease over and commits its own. The flock used to make the second one die.
+  // The read decides now, and it decides by what a wrong answer costs: `done` is the only
+  // terminal phase a live observer re-checks (the guard verifies the port on `done` and
+  // stands down on `failed`), so `done` must win in BOTH orders. Keep `failed` and the
+  // guard walks away from a port nobody looked at; keep `done` and a box that is actually
+  // down gets restored by that same verify.
+  const bothWays = (order) => {
+    const f = join(home, "state", `terminal-${order.join("-")}.json`);
+    assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
+    const appended = spawnSync(PY, ["-c", `
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import state
-# Both exit rules committing, in the order the worst case produces them: done first,
-# the late takeover second, and a machine phase after that which must un-terminal it.
-state.append_fact(sys.argv[2], "phase", {"phase": "done"}, pid=111)
-state.append_fact(sys.argv[2], "phase", {"phase": "failed"}, pid=222)
-state.append_fact(sys.argv[2], "phase", {"phase": "em_starting"}, pid=111)
-`, join(REPO, "lib"), f], { encoding: "utf8" });
-  assert.equal(appended.status, 0, appended.stderr);
+for phase in sys.argv[2].split(","):
+    state.append_fact(sys.argv[3], "phase", {"phase": phase}, pid=111)
+`, join(REPO, "lib"), order.join(","), f], { encoding: "utf8" });
+    assert.equal(appended.status, 0, appended.stderr);
+    return { phase: stateField(f, "phase"),
+      terminal: stateRun(["snapshot", f]).stdout.replace(/\n$/, "").split("\x1f")[4],
+      history: JSON.parse(stateField(f, "history")).map((h) => h.phase) };
+  };
 
-  assert.equal(stateField(f, "phase"), "done",
-    "the phase the box earned is the phase the record keeps");
-  const snap = stateRun(["snapshot", f]).stdout.replace(/\n$/, "").split("\x1f");
-  assert.equal(snap[4], "1", "and it is still terminal, so the guard stands down and verifies");
-  const history = JSON.parse(stateField(f, "history"));
-  assert.deepEqual(history.map((h) => h.phase), ["done", "failed", "em_starting"],
+  assert.equal(bothWays(["done", "failed"]).phase, "done",
+    "a late `failed` may not overwrite a `done` the box earned");
+  assert.equal(bothWays(["failed", "done"]).phase, "done",
+    "nor may an early one hide the restore that actually happened — same rule, other order");
+  const raced = bothWays(["failed", "done", "em_starting"]);
+  assert.equal(raced.terminal, "1", "and the record stays terminal, so the guard verifies");
+  assert.deepEqual(raced.history, ["failed", "done", "em_starting"],
     "every transition is kept: the log says what each process tried, the phase says what won");
+
+  // With no `done` in the argument, the first terminal is what the operator was told, and
+  // a machine phase arriving afterwards does not un-terminal the request.
+  assert.equal(bothWays(["failed", "abandoned"]).phase, "failed", "first wins when neither is `done`");
+  assert.equal(bothWays(["running", "failed", "em_starting"]).phase, "failed",
+    "a phase written after the terminal one is history, not truth");
 });
 
 test("a terminal phase of ANY name stands the guard down — the enum lives in state.py", async () => {
