@@ -7,7 +7,7 @@
 #   pibar status         latest request, its phase, and what is resident
 #   pibar doctor [--fix] [--clean]   reconcile stalled state; prune dead jobs
 #   pibar restore        the exit rule, by hand, now
-#   pibar main [--session ID]        the escape hatch: splash-up, by hand
+#   pibar main [--print] [PI FLAGS]  start a session on the engine pibar restored
 #
 # Schema B (spike P3, Decided 11/13): BOTH legs are provider `Splash` on :8100 —
 # one server, weights swapped. EM is the main leg (…Flash-Next…), ED the delegate
@@ -46,6 +46,7 @@
 #                   shows no loading evidence; a DEAD pid is taken over at once 180
 #   PIBAR_SUBMIT      launchctl | none (none: print the job command, submit nothing)
 #   PIBAR_LAUNCHCTL   the launchd client          default launchctl
+#   PIBAR_PI          the pi client `pibar main` execs   default pi
 #
 # State lives OUTSIDE the working tree on purpose: `git clean -fdx` deletes
 # ignored files, and a clean during a swap would erase the only record that the
@@ -107,6 +108,10 @@ SUBMIT="${PIBAR_SUBMIT:-launchctl}"
 # on the real submit path cannot reach the operator's own gui domain even if PATH resolves
 # differently. Bare `launchctl` is the production default.
 LAUNCHCTL="${PIBAR_LAUNCHCTL:-launchctl}"
+# The pi client, as a seam: the suite points it at tests/fake-bin/pi, which records the
+# argv it was handed and exits, so a case pins the START LINE without launching a session.
+# Bare `pi` is the production default.
+PI="${PIBAR_PI:-pi}"
 # The PATH the JOB gets. `splash-ctl` resolves the engine with `command -v splash`, and a
 # launchd job's default PATH is /usr/bin:/bin:/usr/sbin:/sbin — no /opt/homebrew/bin, so
 # the first live swap stopped EM and then could not start anything. `ask` records the
@@ -1185,9 +1190,94 @@ cmd_restore() {
   fi
 }
 
+# ---------------------------------------------------------------- the session start
+
+# `pibar main` is the command you would type yourself, so it names the box explicitly.
+# It used to exec the engine launcher with every argument — HISTORY, and no launcher is
+# called anywhere in this file now: provider, model id and thinking level came out of
+# that launcher's resolution rules, while every other engine question in pibar is asked
+# of the engine itself. SU4 changed that contract (a bare launch now stops at the engine)
+# and the old call walked past it only because it always passed arguments. The launchers
+# are named in tests/fake-bin/{splash-up,strata-up}, the stubs that refuse the call.
+#
+# A session start is pibar's own act, so pibar builds the line: provider and model from
+# the record and the port, the level left to pi and models.json. Naming nothing is not
+# neutral — a bare `pi` lands on whatever this box's settings point at, which can be the
+# REMOTE box, and "which box served this round" is the question Decided 13 exists for.
+MAIN_MODEL="" MAIN_FROM="" MAIN_PROVIDER="" MAIN_WARN=""
+
+pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, the box default
+  MAIN_MODEL="" MAIN_FROM="" MAIN_PROVIDER="" MAIN_WARN=""
+  local latest now_id
+  # 1. The record: the id the exit rule read back off /v1/models at the restore.
+  latest=$(ls -1t "$STATE_DIR"/*.json 2>/dev/null | head -1)
+  if [ -n "$latest" ]; then
+    ID=$(basename "$latest" .json)
+    STATE_FILE="$latest"
+    MAIN_MODEL=$(st engine.em.model)
+    MAIN_PROVIDER=$(st engine.em.provider)
+    [ -n "$MAIN_MODEL" ] && MAIN_FROM="the record $ID, read back off /v1/models"
+  fi
+  [ -n "$MAIN_PROVIDER" ] || MAIN_PROVIDER="$PROVIDER"
+  # 2. The port, asked in EVERY path: it is the only party that knows what it holds, and a
+  #    record naming a weight the engine no longer serves must not read as resident — the
+  #    SU2 rule pointed at this file. A disagreement is SAID, never silently followed: this
+  #    command starts the main session, and starting it on the delegate weights is the
+  #    silent wrong leg this schema exists to make impossible.
+  now_id=$(served_id "$(key_of)" 5) || now_id=""
+  if [ -z "$MAIN_MODEL" ]; then
+    if [ -n "$now_id" ]; then
+      MAIN_MODEL="$now_id"
+      MAIN_FROM="the engine on $HOST:$PORT (no resolved id in the record)"
+    else
+      MAIN_MODEL="$EM_MODEL"
+      MAIN_FROM="the box default PIBAR_EM_MODEL"
+    fi
+  fi
+  if [ -z "$now_id" ]; then
+    MAIN_WARN=":$PORT answers nothing — the session will not connect. Bring EM back: $(cmd_up "$EM_MODEL")"
+  elif ! same_weights "$now_id" "$MAIN_MODEL"; then
+    MAIN_WARN=":$PORT answers $now_id, not the $MAIN_MODEL this line names — the engine changed since the record was written"
+  fi
+}
+
 cmd_main() {
   held && return 7
-  exec "$CTL/splash-up" "$@"
+  WHO="main"
+  local print=0 left a line
+  # `--print` is pibar's; every other argument is pi's, IN ORDER. Rotating the
+  # positional list does that without an array: bash 3.2 expands an EMPTY array under
+  # `set -u` as an unbound variable, so the obvious `args=()` is a crash on `pibar main`.
+  left=$#
+  while [ "$left" -gt 0 ]; do
+    if [ "$1" = "--print" ]; then print=1; shift
+    else set -- "$@" "$1"; shift
+    fi
+    left=$((left - 1))
+  done
+
+  pi_resolve
+  local provider="$MAIN_PROVIDER"
+  # %q so the printed line is the line that runs, quotes and all.
+  line=$(printf 'pi --provider %q --model %q' "$provider" "$MAIN_MODEL")
+  for a in "$@"; do line="$line $(printf '%q' "$a")"; done
+
+  if [ "$print" = 1 ]; then
+    # stdout stays ONE line, so `pi $(pibar main --print)` works; the warning goes to stderr.
+    [ -z "$MAIN_WARN" ] || printf 'WARN  %s\n' "$MAIN_WARN" >&2
+    printf '%s\n' "$line"
+    return 0
+  fi
+  log "MAIN  provider=$provider model=$MAIN_MODEL port=$PORT base=$HOST:$PORT  # $MAIN_FROM"
+  [ -z "$MAIN_WARN" ] || log "WARN  $MAIN_WARN"
+  if ! command -v "$PI" >/dev/null 2>&1; then
+    log "no pi client as '$PI' on this PATH. The line, to run yourself:"
+    log "  $line"
+    return 127
+  fi
+  # `exec`, so the session owns this terminal instead of nesting under a pibar that
+  # has nothing left to do — the shape the launcher's escape hatch had.
+  exec "$PI" --provider "$provider" --model "$MAIN_MODEL" "$@"
 }
 
 usage() {
@@ -1205,6 +1295,7 @@ Seams and defaults:
   PIBAR_PROVIDER=$PROVIDER PIBAR_PORT=$PORT PIBAR_HOST=$HOST
   PIBAR_EM_MODEL=$EM_MODEL
   PIBAR_ED_MODEL=$ED_MODEL
+  PIBAR_PI=$PI   the client `pibar main` execs
   PIBAR_SETTLE_S=$SETTLE_S  re-probe the port before a restore is called `restored`
   PIBAR_VERIFY_S=$VERIFY_S  the guard's check on the port after a terminal `done`
 TXT

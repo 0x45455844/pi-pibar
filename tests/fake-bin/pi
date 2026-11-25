@@ -1,0 +1,14 @@
+#!/bin/sh
+# Fake pi client for the pibar suite: records the argv it was handed and exits 0.
+#
+# `pibar main` IS a process exec, so the argv is the artifact the PB2 cases pin —
+# provider, model id, and the operator's own flags in order. Nothing here launches a
+# session, so a case cannot open one on the box running the suite.
+#
+# Env:
+#   FAKE_CALLS   file the argv is appended to, one `pi arg=…` line per exec
+set -u
+line="pi"
+for a in "$@"; do line="$line arg=$a"; done
+printf '%s\n' "$line" >> "${FAKE_CALLS:-/dev/null}"
+exit 0

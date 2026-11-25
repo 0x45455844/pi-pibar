@@ -1,0 +1,13 @@
+#!/bin/sh
+# An engine-launcher stub that REFUSES, for both `splash-up` and `strata-up`.
+#
+# PB2 rules that pibar starts its session itself rather than execing a launcher and
+# inheriting its resolution rules, so a call reaching here is the defect a case names.
+# It therefore records the call, says so on stderr, and exits 99: a pibar that still
+# execs a launcher fails its own case loudly instead of passing quietly on a stub that
+# pretended to work.
+set -u
+name=$(basename "$0")
+printf 'cmd=%s args=%s\n' "$name" "$*" >> "${FAKE_CALLS:-/dev/null}"
+echo "fake $name: pibar must not start a session through an engine launcher (PB2)" >&2
+exit 99

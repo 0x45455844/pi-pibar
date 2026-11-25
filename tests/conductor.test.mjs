@@ -100,6 +100,9 @@ function env(over = {}) {
     // The launchd client is a seam too: a case on the real submit path must not be able
     // to reach the operator's own gui domain if PATH ever resolves `launchctl` elsewhere.
     PIBAR_LAUNCHCTL: join(FAKE_BIN, "launchctl"),
+    // The pi client is a seam too: `pibar main` EXECS it, and no case may be able to open
+    // a real session on the box running the suite. tests/fake-bin/pi records the argv.
+    PIBAR_PI: join(FAKE_BIN, "pi"),
     PI_SESSION_ID: "sess-parent-1",
     PI_SESSION_FILE: join(root, "parent.jsonl"),
     TMUX: "/tmp/fake-tmux,1,0",
@@ -1034,4 +1037,106 @@ test("a PATH with XML metacharacters still yields a plist launchd can parse", as
   const lint = spawnSync("/usr/bin/plutil", ["-lint", plist], { encoding: "utf8" });
   assert.equal(lint.status, 0, lint.stdout + lint.stderr);
   assert.match(readFileSync(plist, "utf8"), /\/opt\/&amp;&lt;x&gt;:\/bin/);
+});
+
+// ------------------------------------------------------------- the session start
+//
+// `pibar main` is the escape hatch: the command you would type yourself once the box is
+// back on the main leg. PB2 rules that pibar BUILDS that line — provider and model from
+// the record and the port — rather than execing an engine launcher and taking whatever
+// resolution rules it happens to have. Two stubs pin the halves of that:
+// tests/fake-bin/{splash-up,strata-up} exit 99 and record the call if pibar reaches them,
+// and tests/fake-bin/pi records the argv it was handed, so "the line" and "no launcher"
+// are pinned by the same run.
+
+const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const piArgs = () => {
+  const lines = callsText().split("\n").filter((l) => /^pi( arg=|$)/.test(l));
+  assert.ok(lines.length, `pibar execs no pi client. calls:\n${callsText()}`);
+  return lines[lines.length - 1].split(" arg=").slice(1);
+};
+const noLauncher = (text) =>
+  assert.doesNotMatch(text, /splash-up|strata-up/,
+    "PB2: the session start is pibar's own act — the launcher's resolution rules are not it");
+
+test("pibar main names the provider and the resolved model itself, and execs no launcher", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  serve(ED); // the port is NOT the source when the record resolved one — see the next case
+
+  const r = await pibar(["main", "--session", "sess-parent-1"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(piArgs(), ["--provider", "Splash", "--model", EM, "--session", "sess-parent-1"]);
+  assert.match(r.stdout, new RegExp(`MAIN  provider=Splash model=${re(EM)} port=${port} .*the record ${re(id)}`));
+  noLauncher(callsText());
+  assert.doesNotMatch(piArgs().join(" "), /--thinking/,
+    "SU4: the level is pi's and models.json's to pick, not a flag the conductor invents");
+});
+
+test("pibar main asks the port too: the record never silently outranks what is resident", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  serve(ED); // the engine changed hands after the restore wrote the record
+
+  const r = await pibar(["main"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  // The line still names the MAIN leg — this command starts the main session, and a
+  // session silently opened on the delegate weights is the wrong leg this schema forbids.
+  assert.deepEqual(piArgs(), ["--provider", "Splash", "--model", EM]);
+  assert.match(r.stdout, new RegExp(`WARN  :${port} answers ${re(ED)}, not the ${re(EM)} this line names`),
+    "a record naming a weight the engine no longer holds is said out loud, never trusted quietly");
+  noLauncher(callsText());
+});
+
+test("pibar main falls back to the port, then to the box default, and says which it used", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const state = readState(id);
+  state.engine.em.model = ""; // a request whose restore never resolved an id
+  writeFileSync(join(home, "state", `${id}.json`), JSON.stringify(state));
+
+  serve(ED);
+  const asked = await pibar(["main"]);
+  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+  assert.deepEqual(piArgs(), ["--provider", "Splash", "--model", ED]);
+  assert.match(asked.stdout, new RegExp(`the engine on 127\\.0\\.0\\.1:${port}`));
+
+  serve(""); // nothing home
+  const down = await pibar(["main"]);
+  assert.equal(down.status, 0, down.stdout + down.stderr);
+  assert.deepEqual(piArgs(), ["--provider", "Splash", "--model", EM]);
+  assert.match(down.stdout, /the box default PIBAR_EM_MODEL/);
+  assert.match(down.stdout, new RegExp(`WARN  :${port} answers nothing`),
+    "a line that cannot connect says so before the session fails, not after");
+  noLauncher(callsText());
+});
+
+test("pibar main --print prints one runnable line and starts nothing", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  const before = callsText().length;
+
+  const r = await pibar(["main", "--print", "--session", "sess-parent-1"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), `pi --provider Splash --model ${EM} --session sess-parent-1`);
+  assert.equal(callsText().split("\n").filter((l) => /^pi( arg=|$)/.test(l)).length, 0,
+    "--print shows the line; it does not exec it");
+  assert.equal(callsText().slice(before).match(/cmd=(up|stop|restart)\b/g), null,
+    "--print touches no engine verb");
+  noLauncher(callsText());
+});
+
+test("pibar main with no pi client on PATH prints the line and exits 127", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const r = await pibar(["main", "--session", "s-1"], { env: { PIBAR_PI: "no-such-pi-client" } });
+  assert.equal(r.status, 127, r.stdout + r.stderr);
+  assert.match(r.stdout, new RegExp(`pi --provider Splash --model ${re(EM)} --session s-1`));
+  noLauncher(callsText());
+});
+
+test("pibar main is refused while the box is held, like every other verb", async () => {
+  writeFileSync(join(home, "hold"), "held by hand — the box is mine now\n");
+  const r = await pibar(["main", "--print"]);
+  assert.equal(r.status, 7, r.stdout + r.stderr);
+  assert.match(r.stdout, /HELD/);
+  assert.doesNotMatch(r.stdout, /pi --provider/, "held prints no line and starts nothing");
 });

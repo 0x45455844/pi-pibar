@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.3 KB → ok, AT the line cap: the Gates coverage list went to the case names
+     At 120 / 7.4 KB → ok, AT the line cap: the Gates coverage list went to the case names
      it described. Next eviction: the launchd facts move to notes/, proof to the commit.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -63,7 +63,7 @@ logs `GIVE UP` and stops touching the engine for good. An engine on neither leg 
 | `pibar ask [--dry-run] [--role R] [--repo DIR] [--task FILE] [--deadline S]` | pre-flight, then write state and bootstrap both one-shots. `--dry-run` prints the plan and the acceptance lines and touches no engine |
 | `pibar run <id>` / `pibar guard <id>` | the one-shots launchd runs; also runnable by hand. Either refuses a request that already reads `done`/`failed`/`abandoned` |
 | `pibar status` / `pibar doctor [--fix] [--clean]` | the latest request and what is resident now; find stalled state, reconcile it, prune dead labels, list live jobs |
-| `pibar restore` / `pibar main [--session ID]` | the exit rule by hand; or `splash-up`, the command you would type yourself |
+| `pibar restore` / `pibar main [--print] [PI FLAGS]` | the exit rule by hand; or the session start, with provider and the resolved model named by pibar itself — never through an engine launcher |
 | `pibar hold "why"` / `unhold` / `stop-jobs` | the operator's switches, above |
 
 Pre-flight refuses **before** stopping anything: a swap already in flight or left stalled
@@ -80,7 +80,7 @@ finds nothing here, the title carries a trailing space.
 — how the suite shadows `ps`, `tmux`, `lsof`, `vm_stat`), `PIBAR_PROVIDER` `_PORT`
 `_HOST` `_EM_MODEL` `_ED_MODEL` `_OTHER_PORTS` `_DEADLINE_S` `_LEASE_S` `_POLL_S`
 `_SETTLE_MAX` `_READY_S` `_TURN_S` `_WEDGE_S` `_STARTUP_S` `_GRACE_S` `_ATTEMPTS`
-`_PATH` `_LABEL_PREFIX`, and `PIBAR_SUBMIT=launchctl|plist|none` (`plist` writes the job
+`_PATH` `_LABEL_PREFIX` `_PI` (the client `main` execs), and `PIBAR_SUBMIT=launchctl|plist|none` (`plist` writes the job
 spec and bootstraps nothing; `none` submits nothing — what `--dry-run` uses).
 
 State and log live in `$PIBAR_HOME`, default `~/Library/Application Support/pibar`,
