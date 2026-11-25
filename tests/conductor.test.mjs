@@ -1142,6 +1142,8 @@ for phase in sys.argv[2].split(","):
   assert.equal(bothWays(["failed", "done"]).phase, "done",
     "nor may an early one hide the restore that actually happened — same rule, other order");
   const raced = bothWays(["failed", "done", "em_starting"]);
+  assert.equal(raced.phase, "done",
+    "and a machine phase arriving after the `done` does not un-terminal the record");
   assert.equal(raced.terminal, "1", "and the record stays terminal, so the guard verifies");
   assert.deepEqual(raced.history, ["failed", "done", "em_starting"],
     "every transition is kept: the log says what each process tried, the phase says what won");
@@ -1149,6 +1151,8 @@ for phase in sys.argv[2].split(","):
   // With no `done` in the argument, the first terminal is what the operator was told, and
   // a machine phase arriving afterwards does not un-terminal the request.
   assert.equal(bothWays(["failed", "abandoned"]).phase, "failed", "first wins when neither is `done`");
+  assert.equal(bothWays(["abandoned", "done"]).phase, "done", "`done` beats `abandoned` too, both ways");
+  assert.equal(bothWays(["done", "abandoned"]).phase, "done");
   assert.equal(bothWays(["running", "failed", "em_starting"]).phase, "failed",
     "a phase written after the terminal one is history, not truth");
 });

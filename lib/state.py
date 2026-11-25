@@ -416,8 +416,9 @@ def slot_abandoned(slot):
     slot nobody can attribute would wedge every takeover for `SLOT_MAX_AGE_S` after a
     crashed RELEASE, and a release is exactly what a guard races when it takes a finished
     request over. The cost lands the other way: a conductor between the link and the
-    rename of its own release can lose that release to a concurrent force-take, and its
-    rename then fails with the lease left as the taker wrote it. Both directions refuse
+    rename of its own release can lose that release to a concurrent force-take — its
+    re-read of the lease bytes fails before the rename, and the lease is left as the taker
+    wrote it. Both directions refuse
     loudly; neither puts two processes on the engine.
     """
     try:
