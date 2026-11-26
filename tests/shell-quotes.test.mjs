@@ -42,7 +42,7 @@ const REPO = resolve(import.meta.dirname, "..");
  * version of this scanner blind from that line to EOF, and `sed -n "/<<'PYEOF'/…"` is a
  * STRING that mentions a heredoc, which did the same thing to a splash-tel test.
  */
-function scanLine(line, frames, lineNo, raw, hits) {
+function scanLine(line, frames, lineNo, raw, hits, boundaryAtZero) {
   let cur = frames[frames.length - 1]; // the innermost open $( ... ), or the file frame
   const opened = [];                   // every heredoc this line opens, in operator order
   let wasEscaped = false;              // the previous character was consumed by a `\` escape
@@ -58,7 +58,8 @@ function scanLine(line, frames, lineNo, raw, hits) {
     // group, never when it closed a `$( ` (bash: `x=$(echo a)# x` expands, `(echo a)# x`
     // does not; both run under bash to prove it).
     const atWordStart = i === 0
-      || (!prevEscaped && (/[\s;|&(`]/.test(line[i - 1])
+      ? boundaryAtZero // spliced in from the line above, which ended in a backslash
+      : (!prevEscaped && (/[\s;|&(`]/.test(line[i - 1])
         || (line[i - 1] === ")" && !substClose)));
     substClose = false;
     if (c === "#" && !cur.inD && atWordStart) break;
@@ -103,16 +104,17 @@ function scanLine(line, frames, lineNo, raw, hits) {
 /** Parse a heredoc operator starting just after its `<<`. */
 function parseHeredoc(line, j) {
   const word = (k) => (/[A-Za-z_]/.test(line[k] ?? "") ? /^[A-Za-z0-9_]+/.exec(line.slice(k))[0] : null);
-  if (line[j] === "-") j++; // `<<-` allows tab-indented bodies and terminators
+  const dash = line[j] === "-"; // `<<-` strips LEADING TABS, and only tabs
+  if (dash) j++;
   while (line[j] === " " || line[j] === "\t") j++;
   const q = line[j];
   if (q === "'" || q === '"') {
     const close = line.indexOf(q, j + 1);
-    return close < 0 ? null : { delim: line.slice(j + 1, close), quoted: true };
+    return close < 0 ? null : { delim: line.slice(j + 1, close), quoted: true, dash };
   }
   if (q === "\\") { const w = word(j + 1); return w ? { delim: w, quoted: true } : null; }
   const w = word(j);
-  return w ? { delim: w, quoted: false } : null;
+  return w ? { delim: w, quoted: false, dash } : null;
 }
 
 /**
@@ -128,11 +130,30 @@ export function expandableBackticks(text, name) {
   const frames = [{ inD: false, inS: false, paren: 0 }]; // one frame per open $( ... )
   const queue = []; // heredocs opened and not yet terminated, in the order bash reads them
   let heredoc = null;
+  // A \ at the end of a code line removes the newline, so the next line does NOT
+  // start at a word boundary: "echo a\" then "# `v1`" splices into
+  // `echo a#`v1``, where the `#` follows a letter and so does not open a comment —
+  // and the backtick runs (probed under bash). Inside a single-quoted string the backslash
+  // is literal and the newline survives, so nothing splices.
+  let prevCode = null;
+  let prevInS = false;
+  const trailingBackslashes = (line) => {
+    let n = 0;
+    while (line.length > n && line[line.length - 1 - n] === "\\") n++;
+    return n;
+  };
+  // an odd count means the last one escapes the newline
+  const splicesInto = (line) => trailingBackslashes(line) % 2 === 1;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const n = i + 1;
     if (heredoc) {
-      const terminator = raw.replace(/^\t+/, "").trim();
+      // The terminator is an EXACT line: bash compares it before any trimming, so "A   "
+      // does not close a heredoc opened with <<A (probed under bash: the body stays open,
+      // so a backtick inside it is literal text and reporting it would be a false
+      // positive). `<<-` strips leading TABS and nothing else — not spaces, not trailing
+      // whitespace.
+      const terminator = heredoc.dash ? raw.replace(/^\t+/, "") : raw;
       if (terminator === heredoc.delim) { heredoc = queue.shift() ?? null; continue; }
       // A quoted delimiter (`<<'TXT'`) expands nothing, which is the safe way to write one.
       // In an unquoted body a backslash still escapes, so `\`` is a literal backtick: strip
@@ -142,8 +163,13 @@ export function expandableBackticks(text, name) {
       }
       continue;
     }
-    for (const h of scanLine(raw, frames, n, raw, hits)) queue.push({ ...h, openedAt: n });
+    const boundaryAtZero = prevCode === null || prevInS || !splicesInto(prevCode)
+      ? true
+      : /[\s;|&(`]/.test(prevCode.slice(-2, -1));
+    for (const h of scanLine(raw, frames, n, raw, hits, boundaryAtZero)) queue.push({ ...h, openedAt: n });
     heredoc = heredoc ?? queue.shift() ?? null;
+    prevCode = raw;
+    prevInS = frames[frames.length - 1].inS;
   }
   for (const open of [heredoc, ...queue].filter(Boolean)) {
     hits.push({ n: open.openedAt, kind: "unterminated-heredoc", line: lines[open.openedAt - 1] });
@@ -229,6 +255,15 @@ test("the scanner catches the two shapes that shipped, and stays quiet about the
     { want: ["command-substitution"], src: 'echo a\\ # `boom`\n' },
     { want: ["command-substitution"], src: 'x=$(echo a)# `boom`\n' },
     { want: [], src: '(echo a)# `boom`\n' },
+    // A trailing `\` splices the next line in, so that line does not start at a word
+    // boundary: `echo a\` + "# …" becomes `echo a# …`, where `#` follows a letter, is not a
+    // comment, and the backtick runs (run under bash: it prints `a#` and executes boom).
+    { want: ["command-substitution"], src: 'echo a\\\n# `boom`\n' },
+    // A heredoc terminator is an EXACT line. `A   ` with trailing spaces does not close
+    // `<<'A'`, so the body is still open and its backtick is literal text — run under bash,
+    // which prints the body verbatim and never executes n4. Trimming the terminator here
+    // used to close early and report a body line as code.
+    { want: [], src: "cat <<'A'\nA   \n`n4`\nA\n" },
     // A heredoc that never terminates is the scanner losing its place, and it is reported
     // (here alongside the two real findings around it: the line before, and the body).
     { want: ["double-quoted-string", "heredoc-body", "unterminated-heredoc"],
