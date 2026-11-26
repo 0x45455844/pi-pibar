@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pibar-l1l2.sh — the L1/L2 LIVE gates for pibar, from ONE terminal over SSH.
+# pibar-l1l2.sh — the L1/L2 LIVE gates for pibar, from ONE terminal inside tmux.
 #
 #   L1  the swap for real: EM stops, ED loads, the SD window opens in this tmux
 #       session with the delegate's own surface, EM comes back, the resume line
@@ -13,7 +13,17 @@
 # window; when it ends, `tmux attach` and run the resume line it prints.
 #   (measured 25 Nov: the whole L1 swap, ED's cold load included, was 37s)
 #
-# Usage — from a terminal that is NOT SM's pane.
+# WHERE the shell sits — `ask` names the SD window's tmux target off $TMUX, so:
+#   * run it in a NEW WINDOW (Ctrl-b c) of the tmux SESSION SM is in — on this box SM's
+#     `pi` runs in session `pi` (its WINDOW is auto-named `node`; the session is what
+#     counts: tmux display-message -p '#{session_name}' in SM's pane answers `pi`);
+#   * a DETACHED shell is OUTSIDE tmux, $TMUX empty, and a window of another session
+#     (`tele`) opens the leg where the `SD window pi:pibar-` grep will not look. Both
+#     fail L1 for a reason that is not a bug — pre-flight now refuses the first;
+#   * detaching does NOT stop pi: the server keeps pi and every window, you only lose
+#     the view. So switch windows (Ctrl-b n / p / w), do not detach to get a shell.
+#
+# Usage — from a window in SM's tmux session, not SM's own pane.
 #   tests/live/pibar-l1l2.sh --check     read-only: what the box looks like now
 #   tests/live/pibar-l1l2.sh --dry       the whole plan, no engine verb, no job
 #   tests/live/pibar-l1l2.sh             L1 then L2 (asks for `yes` first)
@@ -83,7 +93,7 @@ while [ $# -gt 0 ]; do
     --session)   SESSION="${2:-}"; shift 2 ;;
     --timeout)   PHASE_TIMEOUT="${2:-}"; shift 2 ;;
     --leg-deadline) LEG_DEADLINE="${2:-}"; shift 2 ;;
-    -h|--help)   sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)   sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)           die "unknown argument '$1' (see --help)" ;;
   esac
 done
@@ -131,6 +141,8 @@ show_box() {
   say "hold file    $([ -f "$PIBAR_HOME_DIR/hold" ] && echo HELD || echo no)"
   say "state dir    $STATE_DIR"
   say "state reader $STATE_PY"
+  say "tmux pane    ${TMUX_PANE:-NONE — this shell is outside tmux, the leg has no target}"
+  [ -z "${TMUX:-}" ] || say "opens in     $(tmux display-message -p -t "${TMUX_PANE:-last}" '#{session_name}:#{window_name}' 2>/dev/null) -> <session>:pibar-<id>"
 }
 
 # ------------------------------------------------------------------- pre-flight
@@ -174,6 +186,22 @@ preflight() {
     return 1
   fi
   say "live pi        exactly one — SM will lose the engine mid-run"
+
+  # The SD window's target is named off $TMUX (`ask`'s tmux_target). A detached or
+  # untmuxed shell has none, and `ask` then logs "no tmux target in the record — there
+  # is no window to open": the leg never starts, yet `SD window` and `send-keys` are
+  # still in the log and L1 reads a leg that never existed as a pass. Refuse up front.
+  [ -n "${TMUX:-}" ] || die "no \$TMUX here: this shell is detached or outside tmux. Attach (tmux attach -t pi), open a window (Ctrl-b c), run it there — detaching does not stop pi."
+  local tmtarget
+  tmtarget=$(tmux display-message -p -t "${TMUX_PANE:-last}" '#{session_name}:#{window_name}' 2>/dev/null)
+  [ -n "$tmtarget" ] || die "tmux answered no target for TMUX_PANE=${TMUX_PANE:-unset}"
+  case "${tmtarget%%:*}" in
+    pi) say "tmux target    $tmtarget — the leg opens as pi:pibar-<id>, beside SM" ;;
+    *)  ylw "tmux target    $tmtarget — the leg opens in '${tmtarget%%:*}', and L1 greps for 'pi:pibar-'"
+        ylw "                 wrong session? run this in a window of the session SM is in"
+        FAIL="$FAIL
+  FAIL  pre-flight: the SD window would open in '${tmtarget%%:*}', not SM's session" ;;
+  esac
   return 0
 }
 
@@ -238,6 +266,12 @@ verdict_L1() { # id
   has "$id" 'SD window pi:pibar-';           check "the SD window opened in SM's session" $?
   has "$id" 'send-keys -t pi:pibar-';        check "the leg's launch line was typed into the pane" $?
   has "$id" 'RESULT  state=';                check "the leg's outcome is recorded (state, mode, findings)" $?
+  # A leg that never started also leaves a window, a typed line, a RESULT and a terminal
+  # phase: `never_started` (pane still a shell at SD_START_S) and `no_window` walk the
+  # same happy checks. The `end=` field is the only one that separates a leg that drew
+  # tokens from a leg that never woke up, and L1 is the gate that a LIVE leg is owed on.
+  has "$id" 'end=\(finished\|exited\|deadline\)'
+  check "the leg actually ran (end= is not never_started / no_window)" $?
   case "$(phase_of "$id")" in
     done | failed | abandoned) check "the machine walked to a terminal phase" 0 ;;
     *) check "the machine walked to a terminal phase (it reads $(phase_of "$id"))" 1 ;;
@@ -438,14 +472,19 @@ if [ "$DRY" = 1 ]; then
     say "to take the gates for real: $0 --only L1   then   $0 --only L2"
     rc=0
   fi
-elif grep -q FAIL <<<"$FAIL"; then
-  red "LIVE GATES: NOT CLEAN — read the FAIL lines above, then: pibar doctor"
-  rc=1
 else
-  grn "LIVE GATES: PASS"
-  say "paste-ready gate line for the commit message:"
-  say "  L1/L2 live: PASS on $(git -C "$HOME/.pi-pkgs/pibar" log --oneline -1 2>/dev/null | cut -d' ' -f1) — log: $OUT"
-  rc=0
+  # The line names what RAN: `--only L1` used to print "L1/L2 live: PASS", a paste-ready
+  # claim for a gate that never happened.
+  GATES=${ONLY:-L1/L2}
+  if grep -q FAIL <<<"$FAIL"; then
+    red "$GATES LIVE GATES: NOT CLEAN — read the FAIL lines above, then: pibar doctor"
+    rc=1
+  else
+    grn "$GATES LIVE GATES: PASS"
+    say "paste-ready gate line for the commit message:"
+    say "  $GATES live: PASS on $(git -C "$HOME/.pi-pkgs/pibar" log --oneline -1 2>/dev/null | cut -d' ' -f1) — log: $OUT"
+    rc=0
+  fi
 fi
 say "full log: $OUT"
 say "resume line for your SM: $(grep -h 'RESUME  pi ' "$LOG_DIR"/r-*.log 2>/dev/null | tail -1 | sed 's/.*RESUME  //; s/[[:space:]]*#.*//')"

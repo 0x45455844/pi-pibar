@@ -114,7 +114,7 @@ engine binary **before** anything stops; a duplicate `run` issues no verb; `hold
 everything; past the bound `GIVE UP`; a third model on the port is `NOT MINE TO STOP`.
 
 The two live gates stop the engine a session is sitting on, so **dykzei runs them between
-SM runs**, from a terminal that is not SM's pane, log path in the commit message:
+SM runs**, from a new window of SM's tmux session (`$TMUX` names the SD target), log path in the commit message:
 `tests/live/pibar-l1l2.sh` — `--check` read-only, `--dry` the plan, `--only L1|L2`, L2
 fires its own `kill -9`, `--leg-deadline S` bounds the leg (L1 is the machinery gate, not
 a review), `--selftest` rehearses the trigger with no engine.
