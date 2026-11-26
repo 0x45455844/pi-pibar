@@ -621,6 +621,11 @@ sd_watch() { # the pane target, the epoch the leg must end by
       log "  the leg's deadline (${SD_DEADLINE_S}s) passed with the pane on '${pane:-?}'"
       # The PANE, never the engine: pi is the pane's child, the server is nobody's
       # child here, and Decided 9 outranks any delegate still thinking.
+      # And targeting a window that is gone cannot kill somebody else's pane: measured on
+      # tmux 3.8, `kill-pane -t <session>:<gone-window>` says `can't find window` and exits
+      # 1, leaving every other window of that session standing — unlike `display-message`,
+      # which answers for the CURRENT pane. That asymmetry is the whole reason a READ needs
+      # `list-panes` in front of it; the WRITE asks only so it can say WHICH fact happened.
       if ! tmux kill-pane -t "$target" 2>/dev/null; then
         # Two different facts, and the old single line claimed the wrong one: a pane that
         # refuses to die is left running, a pane that is already gone is not (R2-F3).

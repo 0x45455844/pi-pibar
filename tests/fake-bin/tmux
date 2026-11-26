@@ -123,6 +123,12 @@ case "$cmd" in
     esac
     exit 0 ;;
   kill-pane)
+    # Measured on tmux 3.8 against a throwaway session: `kill-pane -t <session>:<gone-window>`
+    # says `can't find window` and exits 1, and the session's OTHER windows are left
+    # standing — so a gone target fails on its own, and there is no fallback that could kill
+    # the wrong pane. FAKE_KILL_PANE_FAIL is the other fact: a window that IS there and
+    # refuses to die.
+    if target_is_sd "$target" && sd_gone; then exit 1; fi
     [ -z "${FAKE_KILL_PANE_FAIL:-}" ] || exit 1
     exit 0 ;;
 esac
