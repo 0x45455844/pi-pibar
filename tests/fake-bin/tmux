@@ -19,6 +19,9 @@
 #                     a shell, then the delegate, then a shell again.
 #   FAKE_SD_PANE_CMD  what the SD pane answers with no sequence written (zsh)
 #   FAKE_SD_TARGET_GLOB which `-t` targets are the SD window (*pibar-*)
+#   A sequence line `gone` models a CLOSED WINDOW: `list-panes` then fails, and
+#   `pane_current_command` answers with SM's pane instead — the fallback tmux 3.8 really
+#   does, measured, so the conductor cannot be allowed to decide on an empty string.
 #   FAKE_TMUX_EXEC    when 1, `send-keys <target> Enter` RUNS the line the previous
 #                     `send-keys -l` typed, through /bin/sh. That is what a pane
 #                     does, and it is the only way the fake `pi` gets the SD argv
@@ -54,7 +57,17 @@ pane_cmd() {
   # not a leg that runs forever.
   if target_is_sd "$target"; then
     if [ -n "${FAKE_PANE_SEQ:-}" ] && [ -s "${FAKE_PANE_SEQ}" ]; then
-      head -1 "$FAKE_PANE_SEQ"
+      head=$(head -1 "$FAKE_PANE_SEQ")
+      # `gone` models what tmux 3.8 MEASURES as the answer for a window that is not
+      # there: `display-message -p -t <gone-window> '#{pane_current_command}'` exits 0 and
+      # prints what the CURRENT pane runs — SM's pane, `node` while pi is up. A fake that
+      # answered "" here would test a behavior tmux does not have and let the conductor
+      # pass by deciding on an empty string. The line sticks: a closed window does not
+      # reopen on the next poll.
+      case "$head" in
+        gone) printf '%s\n' "${FAKE_PANE_CMD:-zsh}"; return 0 ;;
+      esac
+      printf '%s\n' "$head"
       if [ "$(wc -l < "$FAKE_PANE_SEQ" | tr -d ' ')" -gt 1 ]; then
         tail -n +2 "$FAKE_PANE_SEQ" > "${FAKE_PANE_SEQ}.next" &&
           mv "${FAKE_PANE_SEQ}.next" "$FAKE_PANE_SEQ"
@@ -67,11 +80,23 @@ pane_cmd() {
   printf '%s\n' "${FAKE_PANE_CMD:-zsh}"
 }
 
+# Is the SD window still there? `list-panes` is the question the conductor asks, and it
+# is the one tmux answers honestly — unlike `display-message`, it fails on a gone target.
+sd_gone() {
+  [ -n "${FAKE_PANE_SEQ:-}" ] && [ -s "${FAKE_PANE_SEQ}" ] || return 1
+  [ "$(head -1 "$FAKE_PANE_SEQ")" = gone ]
+}
+
 # The line a `send-keys -l` typed, kept until the Enter that would run it.
 typed() { [ -n "${FAKE_PANE_LINE:-}" ] && cat "$FAKE_PANE_LINE" 2>/dev/null; }
 
 case "$cmd" in
   has-session)     exit "${FAKE_TMUX_HAS:-0}" ;;
+  list-panes)
+    # `list-panes -t <target>`: does the window exist? Only the SD window is ever scripted
+    # away, so only an SD target on a `gone` line answers no.
+    if target_is_sd "$target" && sd_gone; then exit 1; fi
+    exit 0 ;;
   send-keys)
     case "$*" in
       *-l\ *)

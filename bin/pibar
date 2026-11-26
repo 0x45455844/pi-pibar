@@ -573,7 +573,7 @@ sd_open() { # the resolved ED id -> 0 once the window is up and the line has bee
 }
 
 sd_watch() { # the pane target, the epoch the leg must end by
-  local target="$1" deadline="$2" pane seen=0 warned="" left
+  local target="$1" deadline="$2" pane seen=0 warned="" left gone=0
   while :; do
     # Before EVERY poll. A healthy leg can sit in this loop for the whole review, and
     # a lease that ages out behind a delegate that is reading files is the guard
@@ -582,7 +582,29 @@ sd_watch() { # the pane target, the epoch the leg must end by
     # The file first, and `-s` means the WHOLE file because `finish` writes a temp and
     # renames: a reader must never see half a RESULT and call it a finished run.
     [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
-    pane=$(pane_cmd "$target")
+    # THE TARGET FIRST, and only then the pane. Measured on tmux 3.8:
+    # `display-message -p -t <window-that-is-gone> '#{pane_current_command}'` exits 0 and
+    # prints whatever the CURRENT pane runs — SM's own pane, which is `node` while pi is
+    # up there. So a closed SD window does not answer "nothing", it answers "node", and
+    # a loop that trusts the answer reads a dead leg as a delegate that never stops: the
+    # lease stays fresh, ED stays resident, and the poll runs to the leg's whole budget
+    # (2.5 h on the reviewer profile) for a window that closed minutes ago. `list-panes`
+    # has no such fallback — it fails when the window is not there.
+    # CONFIRMED ON TWO POLLS: a socket busy for one call is not a closed window, and the
+    # wrong answer here throws away a live delegate's work.
+    if tmux list-panes -t "$target" >/dev/null 2>&1; then
+      gone=0
+      pane=$(pane_cmd "$target")
+    else
+      gone=$(( gone + 1 ))
+      if [ "$gone" -ge 2 ]; then
+        [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
+        SD_END=no_window
+        log "  the SD window is GONE (tmux has no '$target') — the leg ends here with nothing handed back"
+        return 0
+      fi
+      pane=""
+    fi
     case "$pane" in
       zsh | bash | sh | dash | ksh | login | fish | -zsh)
         # The pane walking back to a shell is the leg ending. It has to have been
@@ -591,7 +613,7 @@ sd_watch() { # the pane target, the epoch the leg must end by
         if [ "$(( $(now) - SD_T0 ))" -ge "$SD_START_S" ]; then
           SD_END=never_started; return 0
         fi ;;
-      "") ;;   # tmux answered nothing: the deadline is the backstop, not a verdict
+      "") ;;   # the target answered nothing on the first confirmation: poll again
       *) seen=1 ;;
     esac
     left=$(( deadline - $(now) ))
@@ -955,6 +977,7 @@ cmd_guard() {
   # structural: a fact cannot be appended without one).
   st_set "guard.pid=$$"
   local t0 deadline holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0 req_dl
+  local leg_start="" base base_name
   t0=$(now)
   # The bound is DECLARED on the request, like the attempt bound: the leg's own deadline
   # comes out of the same field, so a guard whose backstop came from a different
@@ -963,7 +986,7 @@ cmd_guard() {
   req_dl=$(st request.deadline_s)
   case "$req_dl" in "" | *[!0-9]*) req_dl="$DEADLINE_S" ;; esac
   deadline=$((req_dl + GRACE_S))
-  log "guard up (lease ttl ${LEASE_S}s, deadline ${deadline}s)"
+  log "guard up (lease ttl ${LEASE_S}s, backstop ${deadline}s after the leg starts)"
 
   while :; do
     # ONE snapshot per poll. Asking for the phase and then for the lease is two
@@ -1055,10 +1078,21 @@ cmd_guard() {
       return 1
     fi
     # The deadline takes over with no grace and no evidence check on purpose: the
-    # request has eaten its whole budget, so whether the conductor lives is no
-    # longer the question — the swap is over and EM has to come back.
-    [ "$(( $(now) - t0 ))" -ge "$deadline" ] && {
-      log "guard: deadline ($deadline s) reached with phase=$ph"
+    # request has eaten its whole budget, so whether the conductor lives is no longer
+    # the question — the swap is over and EM has to come back. But the stopwatch runs
+    # from the LEG, because `req_dl` is the budget the LEG was given and the swap in
+    # front of it (EM stop, RAM settle, ED load) is ~13 min of measured wall the leg
+    # never spent: off the guard's own start the backstop lands ~2 min BEFORE the
+    # deadline the leg is still working to, and the guard cuts a healthy review off the
+    # front. Before the leg has a start, the guard's t0 is the base, and a dead `run` is
+    # caught by the pid rule anyway — this stopwatch is a backstop, not the takeover.
+    [ -n "$leg_start" ] || leg_start=$(st sd.started_at)
+    case "$leg_start" in
+      "" | *[!0-9]*) base="$t0"; base_name="guard start" ;;
+      *) base="$leg_start"; base_name="leg start" ;;
+    esac
+    [ "$(( $(now) - base ))" -ge "$deadline" ] && {
+      log "guard: deadline ($deadline s from the $base_name) reached with phase=$ph"
       lease_force "$RUNNER"
       EXIT_DONE=0
       exit_rule "guard: deadline"

@@ -74,6 +74,17 @@ test("the RESULT shape: one verdict line, a `file:line` on every finding, never 
   assert.equal(twoVerdicts.status, 1);
   assert.match(twoVerdicts.stderr, /2 verdict lines/);
 
+  // The message said CLOSE WITH while the checker only asked for SOMEWHERE — a rule with
+  // two implementations inside one file, where the delegate is told one shape and accepted
+  // on another. The position is the rule: the reader is a session opening a file it did
+  // not write, and text under the verdict reads as a discussion past its own answer.
+  const midVerdict = check("blocker | a.py:1 | breaks | fix it\nVERDICT: safe to reintegrate\n"
+    + "minor | b.py:2 | also breaks | fix it");
+  assert.equal(midVerdict.status, 1, "a verdict in the middle of the file is not the answer");
+  assert.match(midVerdict.stderr, /not the last line/);
+  // Trailing blanks are not text: the rule is about the last LINE, not the last byte.
+  assert.equal(check("noted: fine\nVERDICT: safe to reintegrate\n\n").status, 0);
+
   const homeless = check("major | the fork is wrong | fix it\nVERDICT: no");
   assert.equal(homeless.status, 1);
   assert.match(homeless.stderr, /line 1: a finding names the `file:line`/);

@@ -544,6 +544,61 @@ test("a leg with no tmux window still ends with EM up and the parent resumed", a
   assert.match(log, /RESUME  pi --session sess-parent-1/);
 });
 
+test("a closed SD window ends the leg — it does not run the leg out to its deadline", async () => {
+  // Measured on tmux 3.8: a pane query against a window that is GONE answers with
+  // whatever the CURRENT pane runs — SM's own pane, `node` while pi is up there — and
+  // exits 0. Only `list-panes` says no. A conductor that trusts the answer reads a
+  // closed window as a delegate that never stops, and polls to the end of the leg's
+  // budget (2.5 h on the reviewer profile) with ED resident and the lease renewed, for a
+  // window the human already closed. The human closing it is the phase ending, so this
+  // ends the way a leg ending by hand ends: EM back, parent resumed, nothing handed back.
+  paneSeq("pi", "gone");
+  const id = requestId((await pibar(["ask", "--deadline", "300"])).stdout);
+  const started = Date.now();
+  const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", FAKE_PANE_CMD: "node" }) });
+  const elapsed = Date.now() - started;
+  const log = readLog(id);
+
+  assert.equal(ran.status, 0, "a window the human closed is the human ending the phase, not a failed swap");
+  assert.ok(elapsed < 30_000, `the leg ran ${elapsed} ms instead of deciding — the budget was 300 s`);
+  assert.match(log, /the SD window is GONE/);
+  assert.match(log, /RESULT  state=none mode=return findings=0 end=no_window/);
+  assert.equal(readState(id).sd.end, "no_window");
+  assert.equal(readState(id).phase, "done");
+  assert.equal(served(), EM, "EM is back on the main leg");
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.ok(!callsText().includes("kill-pane"), "nothing to kill — the window is already gone");
+});
+
+test("the guard's backstop runs from the LEG's start, not from the guard's", async () => {
+  // `request.deadline_s` is the budget the LEG was given, and the swap in front of it —
+  // EM stop, RAM settle, ED load — is ~13 min of measured wall the leg never spent. Off
+  // the guard's own t0 the backstop lands BEFORE the deadline the leg is still working to
+  // and cuts a healthy review off the front, which is the promise the record's deadline
+  // field exists to keep.
+  const id = requestId((await pibar(["ask", "--deadline", "4"])).stdout);
+  const record = readState(id);
+  record.phase = "running";
+  // NESTED, because the record is: `state.py get sd.started_at` digs `sd` then
+  // `started_at`, so a flat "sd.started_at" key here is a field the guard cannot see.
+  record.sd = { ...(record.sd || {}), started_at: String(Math.floor(Date.now() / 1000) + 4) };
+  writeState(id, record);
+
+  const guard = spawnPibar(["guard", id], { env: { PIBAR_GRACE_S: "2", PIBAR_GUARD_POLL_S: "1" } });
+  // Backstop = 4 (the leg's own) + 2 (the grace) = 6 s FROM THE LEG START, i.e. t0+10.
+  // From the guard's start it would fire at t0+6, and this wait is what that defect
+  // fails on: at 7.5 s a correct guard is still watching a leg with 0.5 s left.
+  await new Promise((resolve) => setTimeout(resolve, 7500));
+  assert.equal(readState(id).phase, "running",
+    `the guard took over a leg still inside its own deadline plus grace\n${readLog(id)}`);
+
+  await waitFor("the guard to take over once the LEG's budget is spent",
+    () => readState(id).phase !== "running", 15000);
+  await waitFor("the guard to exit", () => guard.exitCode !== null, 15000);
+  assert.match(readLog(id), /guard: deadline \(6 s from the leg start\) reached/);
+  assert.equal(served(), EM, "and the box still comes back with EM on the main leg");
+});
+
 test("the leg's deadline is the REQUEST's: the profile declares it, the call may override it", async () => {
   // The bound is declared on the request, like the attempt bound: `run`'s leg timer and
   // the guard's backstop read the SAME field, so a guard can never overtake a leg that
@@ -570,7 +625,7 @@ test("the leg's deadline is the REQUEST's: the profile declares it, the call may
   const guard = await pibar(["guard", askedAgain], {
     env: { PIBAR_DEADLINE_S: "5", PIBAR_GRACE_S: "900" }, timeout: 2500,
   });
-  assert.match(guard.stdout, /guard up \(lease ttl \d+s, deadline 9900s\)/);
+  assert.match(guard.stdout, /guard up \(lease ttl \d+s, backstop 9900s after the leg starts\)/);
 });
 
 test("only the reviewer may go forward, and an unconfigured role is refused before anything stops", async () => {

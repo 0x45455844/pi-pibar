@@ -68,6 +68,14 @@ def check(text):
     elif len(verdicts) > 1:
         reasons.append(f"{len(verdicts)} verdict lines: one verdict per RESULT — the SM "
                        "reads the file as the answer, not as a discussion")
+    elif not VERDICT.match(normalize(lines[-1])):
+        # The message said CLOSE WITH and the checker only asked for SOMEWHERE, which is
+        # the two-implementations-of-one-rule defect inside a single file: the delegate
+        # was told one shape and accepted on another. The position is the rule because
+        # the reader is a session opening a file it did not write, and an answer with
+        # more text under it reads as a discussion that continued past its own verdict.
+        reasons.append("the verdict is not the last line: `VERDICT:` closes the RESULT — "
+                       "anything after it is read as part of the answer, not before it")
 
     findings = 0
     for number, line in enumerate(text.splitlines(), 1):
