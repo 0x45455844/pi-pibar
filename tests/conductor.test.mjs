@@ -37,12 +37,46 @@ let root;
 let stateDir;
 let home;
 let calls;
+let taskFile;
 let tick = 0;
 
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "pibar-suite-"));
   stateDir = join(root, "engine");
   mkdirSync(stateDir);
+  // The role profile the leg's surface is read from. Its `model` names the REMOTE box
+  // on purpose: the leg's model comes off the port, and a case pins that a profile
+  // cannot put the trial on the other machine.
+  writeFileSync(join(root, "reviewer-prompt.md"), "You are the reviewer delegate.\n");
+  writeFileSync(join(root, "worker-prompt.md"), "You are the worker delegate.\n");
+  taskFile = join(root, "TASK.md");
+  writeFileSync(taskFile, "Review the change. The gate ran: npm test.\n");
+  writeFileSync(join(root, "profiles.json"), JSON.stringify({
+    background: true,
+    profiles: {
+      reviewer: {
+        description: "Fresh-context review",
+        model: "Splash2",
+        thinking: "medium",
+        deadlineMs: 9000000,
+        tools: ["read", "grep", "find", "ls", "bash"],
+        extensions: ["/fake/session-runaway-guard.ts"],
+        skills: [],
+        prompt: join(root, "reviewer-prompt.md"),
+      },
+      worker: {
+        description: "Implement one bounded task",
+        model: "Splash2",
+        thinking: "low",
+        deadlineMs: 60000,
+        tools: ["read", "grep", "bash", "edit", "write"],
+        extensions: ["/fake/session-runaway-guard.ts"],
+        skills: [],
+        prompt: join(root, "worker-prompt.md"),
+      },
+      oracle: null,
+    },
+  }));
   server = startFakeEngine(stateDir);
   // listen() is async: address() is null until the ephemeral port is bound, and
   // that port IS the engine's identity in this suite.
@@ -65,9 +99,36 @@ function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", "fail_turn", "slow_turn", `dies-${port}`]) rmSync(join(stateDir, junk), { force: true });
+  for (const junk of ["busy", `dies-${port}`, "pane-seq", "pane-line"])
+    rmSync(join(stateDir, junk), { force: true });
   serve(EM);
 });
+
+// The pane's process, as a walk: the SD case says `zsh pi zsh` and the fake tmux
+// consumes one line per query, the last sticking. Written per case and deleted in
+// `beforeEach`, because a cursor that outlives its case reads the NEXT case's idle
+// shell as a delegate still running.
+const paneSeq = (...cmds) => writeFileSync(join(stateDir, "pane-seq"), `${cmds.join("\n")}\n`);
+
+// The leg's environment. `FAKE_TMUX_EXEC` makes the pane RUN the line it is typed, which
+// is how the fake `pi` receives the SD argv the cases pin; `PIBAR_SD_START_S` is raised
+// off the suite's 0 so the walk `pi -> zsh` is read as a leg that ended, not as one that
+// never started.
+const sdEnv = (over = {}) => ({ FAKE_TMUX_EXEC: "1", PIBAR_SD_START_S: "30", ...over });
+
+// The argv the fake `pi` recorded on its last exec, as the values it was handed.
+const piArgv = () => {
+  const lines = callsText().split("\n").filter((line) => line === "pi" || line.startsWith("pi arg="));
+  assert.ok(lines.length, `no pi exec was recorded in:\n${callsText()}`);
+  return lines[lines.length - 1].split(" ").slice(1).map((token) => token.replace(/^arg=/, ""));
+};
+
+const expectArgv = (argv, pairs) => {
+  for (let i = 0; i + 1 < pairs.length; i += 2) {
+    assert.equal(argv[argv.indexOf(pairs[i]) + 1], pairs[i + 1],
+      `${pairs[i]} is not ${pairs[i + 1]} in: ${argv.join(" ")}`);
+  }
+};
 
 const engineFile = () => join(stateDir, String(port));
 const serve = (id) => writeFileSync(engineFile(), id);
@@ -107,11 +168,22 @@ function env(over = {}) {
     PI_SESSION_FILE: join(root, "parent.jsonl"),
     TMUX: "/tmp/fake-tmux,1,0",
     TMUX_PANE: "%1",
+    // The leg's policy source is a fixture, never the operator's own ~/.pi: a suite
+    // that read the real profiles would pass on one box and fail on the next.
+    PIBAR_DELEGATOR: join(root, "profiles.json"),
+    // The suite's default pane is a shell with nothing launched in it, so a leg that
+    // never woke up is the answer the non-SD cases want — immediately. The SD cases
+    // raise this and script the pane walking zsh -> pi -> zsh.
+    PIBAR_SD_START_S: "0",
     FAKE_STATE: stateDir,
     FAKE_CALLS: calls,
     FAKE_EM_MODEL: EM,
     FAKE_DEFAULT_MODEL: ED,
     FAKE_PI_PIDS: "4242",
+    // The pane walk and the line a `send-keys -l` typed, both FILES: the fake tmux is a
+    // separate process per call, so its state cannot live in an env var.
+    FAKE_PANE_SEQ: join(stateDir, "pane-seq"),
+    FAKE_PANE_LINE: join(stateDir, "pane-line"),
     ...over,
   };
 }
@@ -233,8 +305,14 @@ test("the swap walks every phase, prints both acceptance lines, and hands EM bac
   assert.match(log, /ACCEPT  leg=ED .*pid=777/);
   assert.match(log, /ACCEPT  leg=EM .*restored/);
   assert.match(log, /RESUME  pi --session sess-parent-1/);
-  assert.match(log, /dummy turn: .*tok\/s/);
-  for (const key of ["em_stop_s", "ram_settle_s", "ed_ready_s", "dummy_turn_s", "em_ready_s"]) {
+  // The leg, not a synthetic turn: a window opened in SM's session, the launch line
+  // typed into it, and the pane watched. Nothing launched in this case (no
+  // FAKE_TMUX_EXEC), so the honest answer is a leg that never started — and the swap
+  // still ends with EM on the main leg and the parent resumed.
+  assert.match(callsText(), /tmux new-window -d -t pi -n pibar-r-/);
+  assert.match(callsText(), /tmux send-keys -t pi:pibar-.* -l env PIBAR_RESULT=/);
+  assert.match(log, /RESULT  state=none mode=return findings=0 end=never_started/);
+  for (const key of ["em_stop_s", "ram_settle_s", "ed_ready_s", "delegate_wall_s", "em_ready_s"]) {
     assert.notEqual(state.timing[key], undefined, `timing.${key} was never recorded`);
   }
   assert.equal(state.lease.holder, "", "the lease is released on the way out");
@@ -331,16 +409,195 @@ test("ED comes up on the main leg weights: the swap aborts instead of reviewing 
   assert.equal(served(), EM);
 });
 
-test("the dummy turn failing still ends with EM up and a resume line", async () => {
+test("the leg's argv is the profile's surface on the leg's model — never the profile's", async () => {
+  const id = requestId((await pibar(["ask", "--task", taskFile])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  const argv = piArgv();
+
+  // The leg's model is the one the PORT reported, and the profile's `model` — which
+  // names the remote box — reaches nothing. A trial that silently ran on the other
+  // machine is the one experiment that measures nothing.
+  expectArgv(argv, ["--provider", "Splash", "--model", ED]);
+  assert.ok(!argv.includes("Splash2"), `the profile's model reached the leg: ${argv.join(" ")}`);
+
+  // notes/trial-machinery.md's surface: nothing discovered from the box, the role's
+  // tools and extensions, and `finish` added because --tools is an allowlist.
+  for (const flag of ["--no-extensions", "--no-skills", "--no-mcp", "--thinking", "medium"]) {
+    assert.ok(argv.includes(flag), `${flag} missing from the leg argv`);
+  }
+  assert.equal(argv[argv.indexOf("--tools") + 1], "read,grep,find,ls,bash,finish",
+    "a leg whose tool list omits finish has no way to hand a RESULT back");
+  assert.ok(argv.some((a) => a.endsWith("/fake/session-runaway-guard.ts")),
+    "the profile's own extensions must reach the leg");
+  assert.ok(argv.some((a) => /extensions\/pibar-finish\.js$/.test(a)),
+    "the finish extension must be loaded by --extension, not by settings.json (T5)");
+  assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], join(root, "reviewer-prompt.md"));
+
+  // The RESULT path travels on the command line: the pane's environment is whatever
+  // this line carries, and nothing else.
+  assert.match(callsText(), new RegExp(`send-keys -t pi:pibar-${id} -l env PIBAR_RESULT=`));
+  // The task is handed over as a path to READ, not pasted into a shell line: one argv
+  // value, and the recorded exec line is what carries it (it has spaces in it, so the
+  // split token is not where it shows up).
+  assert.match(callsText(), new RegExp(`arg=Read ${taskFile} and do the job it describes`));
+});
+
+test("a finished leg with a valid RESULT forwards a NEW session on the main leg", async () => {
+  const id = requestId((await pibar(["ask", "--mode", "forward"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  const log = readLog(id);
+  const state = readState(id);
+
+  assert.match(log, /RESULT  state=valid mode=forward findings=2 end=finished/);
+  assert.equal(state.result.state, "valid");
+  assert.equal(state.result.mode, "forward");
+  assert.equal(state.result.findings, 2, "the two finding lines the fake delegate wrote");
+  assert.match(state.result.verdict, /^VERDICT: safe to reintegrate/);
+  assert.equal(state.phase, "done", "a leg that produced nothing still ends with EM standing");
+
+  // The forward line is `pibar main`, not a frozen `pi --model`: the new session's
+  // provider and model are whatever the port is standing on when Enter is pressed.
+  assert.match(log, /RESUME  pibar main .*Read the delegate RESULT at/);
+  assert.match(callsText(), new RegExp(`send-keys -t pi:1 -l pibar main .*Read the delegate RESULT at ${state.result.path}`));
+  assert.equal(served(), EM, "the box is back on the main leg before a new session opens on it");
+});
+
+test("a finished leg returns the parent when the request did not ask to go forward", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
-  writeFileSync(join(stateDir, "fail_turn"), "on");
-  const ran = await pibar(["run", id]);
-  assert.equal(ran.status, 1);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  const state = readState(id);
+
+  assert.equal(state.result.state, "valid", "the RESULT is still good — the mode is the request's, not the file's");
+  assert.equal(state.result.mode, "return");
+  assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
+});
+
+test("a hand-typed RESULT with no verdict returns the parent, even in forward mode", async () => {
+  // The file a delegate wrote through `finish` was checked in turn, while ED was warm.
+  // This is the other file: one a hand typed, or a run that wrote around the tool. The
+  // conductor asks the SAME checker at the boundary, and a fresh SM is not opened on an
+  // answer that has none — the parent wrote the task, and the parent triages.
+  const id = requestId((await pibar(["ask", "--mode", "forward"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "verdictless" }) })).status, 0);
+  const log = readLog(id);
+  const state = readState(id);
+
+  assert.match(log, /RESULT  state=invalid mode=return/);
+  assert.match(log, /no verdict line/);
+  assert.equal(state.result.mode, "return");
+  assert.match(state.result.reason, /no verdict line/);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.equal(served(), EM);
+});
+
+test("a pane that goes back to a shell with no RESULT returns the parent", async () => {
+  // Closing the window IS a way to end the phase (watchable-sd, option A): the human
+  // stays the one who ends GPU time, so this is not a failure — but nothing was handed
+  // back, so the parent is the session that comes back.
+  const id = requestId((await pibar(["ask", "--mode", "forward"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none" }) })).status, 0);
+  const state = readState(id);
+
+  assert.match(readLog(id), /RESULT  state=none mode=return findings=0 end=exited/);
+  assert.equal(state.result.mode, "return");
+  assert.equal(state.phase, "done");
+  assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
+});
+
+test("a leg that never finishes: warn in-pane, kill the PANE, never the engine, then the exit rule", async () => {
+  paneSeq("pi"); // sticky: the delegate keeps thinking and the deadline is what ends it
+  const id = requestId((await pibar(["ask", "--deadline", "2"])).stdout);
+  const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_SD_WARN_S: "2" }) });
+  assert.equal(ran.status, 1, "a leg that ate its budget is not a completed swap");
   const log = readLog(id);
 
-  assert.match(log, /dummy turn FAILED/);
+  assert.match(log, /warned in-pane: \d+s left/);
+  assert.match(callsText(), new RegExp(`display-message -t pi:pibar-${id} pibar: \\d+s left on this leg`));
+  assert.match(callsText(), new RegExp(`kill-pane -t pi:pibar-${id}`));
+  assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
+
+  // stop EM, up ED, and then the exit rule's restart — nothing else touched the server.
+  // The pane is what pibar kills; the engine is never in the pane.
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)),
+    ["stop", "up", "restart"], "the deadline killed a pane, not the engine");
+  assert.equal(readState(id).phase, "failed");
+  assert.equal(served(), EM, "EM is back on the main leg");
   assert.match(log, /ACCEPT  leg=EM .*restored/);
-  assert.match(log, /RESUME  pi --session/);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+});
+
+test("a leg with no tmux window still ends with EM up and the parent resumed", async () => {
+  // No TMUX at `ask` means no parent window, so there is nowhere to open SD. That is a
+  // refused LEG, not a lost box: Decided 9 outranks the delegate leg.
+  const id = requestId((await pibar(["ask"], { env: { TMUX: "" } })).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  const log = readLog(id);
+  assert.match(log, /NO SD WINDOW/);
+  assert.match(log, /RESULT  state=none mode=return findings=0 end=no_window/);
+  assert.equal(readState(id).phase, "done");
+  assert.equal(served(), EM);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+});
+
+test("the leg's deadline is the REQUEST's: the profile declares it, the call may override it", async () => {
+  // The bound is declared on the request, like the attempt bound: `run`'s leg timer and
+  // the guard's backstop read the SAME field, so a guard can never overtake a leg that
+  // is still inside the deadline it was given.
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).request.deadline_s, 9000,
+    "the reviewer profile's deadlineMs is the leg's budget");
+
+  resetHome();
+  serve(EM);
+  const over = requestId((await pibar(["ask", "--deadline", "300"])).stdout);
+  assert.equal(readState(over).request.deadline_s, 300, "the call may override the profile");
+
+  resetHome();
+  serve(EM);
+  const worker = requestId((await pibar(["ask", "--role", "worker"])).stdout);
+  assert.equal(readState(worker).request.deadline_s, 60, "each role brings its own budget");
+
+  // The guard's backstop is that number plus its grace, off the record — not its own env.
+  resetHome();
+  serve(EM);
+  const askedAgain = requestId((await pibar(["ask"])).stdout);
+  const guard = await pibar(["guard", askedAgain], {
+    env: { PIBAR_DEADLINE_S: "5", PIBAR_GRACE_S: "900" }, timeout: 2500,
+  });
+  assert.match(guard.stdout, /guard up \(lease ttl \d+s, deadline 9900s\)/);
+});
+
+test("only the reviewer may go forward, and an unconfigured role is refused before anything stops", async () => {
+  const worker = await pibar(["ask", "--role", "worker", "--mode", "forward"]);
+  assert.equal(worker.status, 2, worker.stdout + worker.stderr);
+  assert.match(worker.stderr, /only the reviewer may go forward/);
+
+  const ghost = await pibar(["ask", "--role", "ghost"]);
+  assert.equal(ghost.status, 8, ghost.stdout + ghost.stderr);
+  assert.match(ghost.stdout, /PRECHECK FAIL  profile\.py: no profile for role 'ghost'/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "a refused ask issues no MUTATING engine verb — EM is still standing");
+  assert.equal(served(), EM);
+});
+
+test("the leg's record names the window, the launch line, and how the pane ended", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  const state = readState(id);
+
+  assert.equal(state.sd.window, `pibar-${id}`);
+  assert.equal(state.sd.target, `pi:pibar-${id}`);
+  assert.equal(state.sd.end, "finished");
+  assert.match(state.sd.launch, /^env PIBAR_RESULT=.* --no-extensions/);
+  assert.match(state.sd.log, new RegExp(`${id}\\.sd\.log$`), "the pane is logged to a file the operator can tail");
+  assert.equal(state.result.path, join(home, "result", `${id}.md`));
 });
 
 // ---------------------------------------------------------------- the exit rule
@@ -547,24 +804,6 @@ test("a load in progress is evidence, not a wedge: the guard holds off while the
   rmSync(gate, { force: true });
 });
 
-test("the dummy turn waits for a cold engine instead of aborting a healthy swap", async () => {
-  writeFileSync(join(stateDir, "slow_turn"), "2000");
-  const id = requestId((await pibar(["ask"])).stdout);
-  assert.equal((await pibar(["run", id], { env: { PIBAR_TURN_S: "1" } })).status, 1);
-  const log = readLog(id);
-  assert.match(log, /dummy turn FAILED/);
-  assert.match(log, /ACCEPT  leg=EM .*restored/);
-  assert.match(log, /RESUME  pi --session/);
-
-  resetHome();
-  serve(EM);
-  writeFileSync(join(stateDir, "slow_turn"), "2000");
-  const ok = requestId((await pibar(["ask"])).stdout);
-  assert.equal((await pibar(["run", ok], { env: { PIBAR_TURN_S: "10" } })).status, 0,
-    "a 2 s page-in is normal on a cold pack, not a failed swap");
-  assert.match(readLog(ok), /dummy turn: .*tok\/s/);
-});
-
 test("the resume line never comes out blank, and restore does not rewrite history", async () => {
   const id = requestId((await pibar(["ask"], { env: { PI_SESSION_ID: "" } })).stdout);
   assert.equal((await pibar(["run", id])).status, 0);
@@ -581,7 +820,7 @@ test("the resume line never comes out blank, and restore does not rewrite histor
     : []);
   assert.equal(readState(id).phase, "done");
   assert.equal(rows().length, 1, "the swap itself wrote exactly one row");
-  assert.match(rows()[0], /\tswap complete\t/,
+  assert.match(rows()[0], /\tswap complete/,
     "the row carries the exit reason — it was blank while the row was written before the field");
   assert.equal((await pibar(["restore"])).status, 0);
   assert.equal(readState(id).phase, "done");
@@ -589,7 +828,7 @@ test("the resume line never comes out blank, and restore does not rewrite histor
   assert.equal((callsText().match(/send-keys/g) ?? []).length, typedBefore,
     "a restore that restored nothing must not type into the shell again");
   assert.equal(rows().length, 1, "no timing row for an exit rule that changed nothing");
-  assert.equal(readState(id).result.exit, "swap complete", "the record is history");
+  assert.match(readState(id).result.exit, /^swap complete/, "the record is history");
   assert.match(readLog(id), /already typed at \d+ — showing it, not typing it twice/);
 });
 
@@ -766,9 +1005,20 @@ test("one field, one writer: a write names who is writing, and the record refuse
   assert.equal(JSON.parse(readFileSync(f, "utf8")).run, undefined,
     "the refused write appended nothing — the base is still the only copy on disk");
 
-  const unowned = stateRun(["set", f, "--as", "run", "result.verdict=ok"]);
+  // A field nobody owns is still refused. The base is `ask`'s, so a one-shot that could
+  // rewrite the parent it was launched from is a fork pointed at nothing.
+  const unowned = stateRun(["set", f, "--as", "run", "parent.session_id=forged"]);
   assert.equal(unowned.status, 2, unowned.stderr);
-  assert.match(unowned.stderr, /no writer owns result\.verdict/);
+  assert.match(unowned.stderr, /no writer owns parent\.session_id/);
+
+  // T3: `run` owns the RESULT columns because the DELEGATE WRITES THE FILE and `run`
+  // writes the RECORD — and the most specific owner still wins inside the subtree, or
+  // the fork could overwrite the reason the box exited.
+  assert.equal(stateRun(["set", f, "--as", "run", "result.verdict=VERDICT: safe",
+    "result.mode=forward", "sd.window=pibar-r-1"]).status, 0);
+  const crossed = stateRun(["set", f, "--as", "run", "result.exit=swap complete"]);
+  assert.equal(crossed.status, 2, crossed.stderr);
+  assert.match(crossed.stderr, /belongs to 'exit', not 'run'/);
 
   for (const derived of ["pids", "history", "phase", "lease.holder", "result.attempts"]) {
     const r = stateRun(["set", f, "--as", "run", `${derived}=1`]);
@@ -1306,7 +1556,7 @@ test("a swap whose main leg dies after ready is recorded failed and exits non-ze
   const log = readLog(id);
   assert.match(log, /ACCEPT  leg=ED .*resolved after ready/, "the swap itself has to have really run");
   assert.match(log, /the record reads failed, and the box agrees/);
-  assert.match(log, /swap complete \(EM not standing\)/);
+  assert.match(log, /swap complete \(SD .* RESULT .*\) \(EM not standing\)/);
   assert.doesNotMatch(log, /ACCEPT  leg=EM .*restored/);
 });
 

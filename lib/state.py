@@ -71,8 +71,9 @@ HISTORY_MAX = 50
 # this big belongs in the base record (written once) or in the log file, never here.
 FACT_MAX = 4096
 
-# WHO WRITES WHAT, enforced by `set`/`phase`. A trailing "." means the whole subtree.
-# `ask` owns the base and writes it once at `new`, so it owns nothing here.
+# WHO WRITES WHAT, enforced by `set`/`phase`. A trailing "." means the whole subtree, and
+# an EXACT name beats a subtree: `result.exit` stays the exit rule's inside `run`'s
+# `result.`. `ask` owns the base and writes it once at `new`, so it owns nothing here.
 #
 # This table is the whole of PB5: the layout makes a shared field impossible to write
 # by accident, and a field that genuinely needs a second owner is a design change you
@@ -80,9 +81,12 @@ FACT_MAX = 4096
 # 2 a.m. with a swap in flight. `pids`, `history`, `phase`, `result.attempts` and
 # `lease.*` are DERIVED (from the logs and the lease file) and no writer owns them.
 WRITERS = {
-    "run": ("run.", "log", "result.findings", "engine.ed.",
+    # `result.` is run's because the delegate writes the FILE and `run` writes the
+    # RECORD. `finish` holds no pen here: a fourth writer that stamps its own verdict
+    # column is PB5 reopened by whoever is easiest to trust at 2 a.m.
+    "run": ("run.", "sd.", "log", "engine.ed.", "result.",
             "timing.em_stop_s", "timing.ram_settle_s", "timing.ed_ready_s",
-            "timing.ed_stop_s", "timing.dummy_turn_s", "timing.delegate_wall_s"),
+            "timing.ed_stop_s", "timing.delegate_wall_s"),
     "guard": ("guard.",),
     "exit": ("result.exit", "engine.em.model", "timing.em_ready_s", "parent.resume_typed"),
 }
@@ -674,14 +678,21 @@ def owner_of(key):
     is ONE field and takes no children — `log` owned as a scalar must not make `log.x`
     writable, because `set_dotted` would replace the scalar with a dict and the reader of
     `log` would get a structure it never asked for.
+
+    The MOST SPECIFIC owner wins: an exact name is a more specific claim than a prefix,
+    so `result.exit` belongs to the exit rule inside `run`'s `result.`. A subtree that
+    swallowed the fields named beside it would re-partition the record silently, one new
+    field at a time.
     """
+    best, best_len = None, -1
     for writer, prefixes in WRITERS.items():
         for prefix in prefixes:
-            if prefix.endswith(".") and key.startswith(prefix):
+            if prefix.endswith("."):
+                if key.startswith(prefix) and len(prefix) > best_len:
+                    best, best_len = writer, len(prefix)
+            elif key == prefix:
                 return writer
-            if key == prefix:
-                return writer
-    return None
+    return best
 
 
 def check_write(writer, key):

@@ -11,14 +11,16 @@
  *
  * Knobs, all files in the state directory:
  *   busy        non-empty -> /status reports an active request (the pre-flight gate)
- *   fail_turn   present   -> /v1/chat/completions answers 500
- *   slow_turn   integer   -> the turn sleeps that many milliseconds
  *   dies-<port> integer   -> answer that many ready reads, then stop answering: the
  *                            process died AFTER it was ready. Armed by a MAIN-leg start
  *                            (tests/fake-bin/splash-ctl) and spent when it fires.
+ *
+ * There is no chat-completions route: the conductor stopped making a request of its own
+ * when the dummy turn became a delegate leg, and a route nobody calls is a route whose
+ * bugs nobody finds.
  */
 import http from "node:http";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const KEY = "fakekey";
@@ -76,30 +78,6 @@ export function startFakeEngine(stateDir) {
         admission: { waiting: busy ? 1 : 0 },
         scheduler: { queued: 0 },
       });
-    }
-
-    if (req.method === "POST" && req.url === "/v1/chat/completions") {
-      let body = "";
-      req.on("data", (chunk) => {
-        body += chunk;
-      });
-      req.on("end", async () => {
-        if (!served()) return send(503, { error: "no engine" });
-        if (existsSync(join(stateDir, "fail_turn"))) return send(500, { error: "boom" });
-        let prompt = "";
-        try {
-          prompt = JSON.parse(body).messages[0].content;
-        } catch {
-          return send(400, { error: "bad body" });
-        }
-        const slow = Number(read(join(stateDir, "slow_turn")) || 0);
-        if (slow) await new Promise((resolve) => setTimeout(resolve, slow));
-        send(200, {
-          choices: [{ message: { role: "assistant", content: "ok" } }],
-          usage: { prompt_tokens: Math.max(1, Math.round(prompt.length / 4)), completion_tokens: 1 },
-        });
-      });
-      return undefined;
     }
 
     return send(404, { error: "no route" });

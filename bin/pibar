@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--task FILE] [--role R] [--repo DIR] [--deadline S] [--session ID]
+#   pibar ask [--dry-run] [--task FILE] [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID]
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
@@ -40,7 +40,14 @@
 #   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
 #   PIBAR_DEADLINE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX  PIBAR_STARTUP_S
 #   PIBAR_READY_S   how long a leg may take to answer /v1/models    120
-#   PIBAR_TURN_S    how long the dummy turn may take (cold page-in)  300
+#   PIBAR_SD_START_S how long the SD pane may stay a SHELL before the leg is
+#                   called never-started (the line is typed; pi has to wake up)  60
+#   PIBAR_SD_WARN_S how long before the leg's deadline to warn in-pane           120
+#   PIBAR_SD_WINDOW the SD window's name prefix (the window is <prefix>-<id>)    pibar
+#   PIBAR_DELEGATOR the role profiles the leg's surface is read from
+#                   default ~/.pi/agent/pi-delegator.json
+#   PIBAR_FINISH_EXT the extension that gives SD its `finish` tool
+#                   default <repo>/extensions/pibar-finish.js
 #   PIBAR_LEASE_S   lease ttl; must exceed the longest step that cannot renew   90
 #   PIBAR_WEDGE_S   grace a LIVE pid gets on an expired lease when the engine
 #                   shows no loading evidence; a DEAD pid is taken over at once 180
@@ -90,10 +97,18 @@ SETTLE_S="${PIBAR_SETTLE_S:-3}"
 # How long the guard waits after a terminal `done` before it asks the port. The death it
 # is looking for happens when the RUN job exits, so a probe before that cannot see it.
 VERIFY_S="${PIBAR_VERIFY_S:-5}"
-# The dummy turn IS the cold-engine probe: /ready answers before an mmap'd pack is
-# resident, so the first request pays the SSD. A 10 s default would abort a healthy
-# swap for paging in.
-TURN_S="${PIBAR_TURN_S:-300}"
+# The delegate leg. SD_START_S is how long the pane may stay a SHELL before the leg is
+# called never-started — the launch line is typed, and pi still has to wake up, so a pane
+# that never left the prompt is a leg that did not run, not one that finished instantly.
+# SD_WARN_S is how long before the leg's deadline to tell the delegate in its own pane.
+# The leg's BUDGET is not here: it is `request.deadline_s`, declared on the request, which
+# is why no `PIBAR_TURN_S` survived the dummy turn — a per-process timeout would give one
+# request several different notions of how long its own delegate may run.
+SD_START_S="${PIBAR_SD_START_S:-60}"
+SD_WARN_S="${PIBAR_SD_WARN_S:-120}"
+SD_WINDOW="${PIBAR_SD_WINDOW:-pibar}"
+DELEGATOR="${PIBAR_DELEGATOR:-$HOME/.pi/agent/pi-delegator.json}"
+FINISH_EXT="${PIBAR_FINISH_EXT:-$HERE/../extensions/pibar-finish.js}"
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged.
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged,
 # when the engine gives no loading evidence. 180 s is ~7x the slowest measured load.
@@ -417,6 +432,9 @@ tmux_inject() { # the resume line, into SM's window if it is a shell again.
     zsh | bash | sh | login)
       # Typed, not executed: the human decides when to come back.
       if tmux send-keys -t "$target" -l "$line" 2>/dev/null; then
+        # Bring the window forward: a line typed into a window nobody is looking at is
+        # a line nobody reads, and the SD window is the one that has been on screen.
+        tmux select-window -t "$target" 2>/dev/null
         log "  typed into $target (no Enter — press it)"
         return 0
       fi
@@ -433,8 +451,19 @@ tmux_inject() { # the resume line, into SM's window if it is a shell again.
 # The resume line is the payoff of the whole exit rule, so it must never come out
 # blank: with no parent id captured (ask run from a plain terminal, not from SM)
 # the honest line is `pi --continue`, which opens the newest session for the cwd.
+#
+# THE FORK. A valid RESULT and a request that asked to go forward opens a NEW session
+# on the main leg, reading the RESULT; anything else resumes the PARENT, because the
+# parent wrote the task and the parent is the thing that triages a failed leg. The
+# line is `pibar main`, not a frozen `pi --model …`: the new session's provider and
+# model are whatever the port is standing on when the human presses Enter, which is
+# the SU2 rule applied to the one command a person actually types.
 resume_cmd() {
   local sid
+  if [ "$(st result.mode)" = forward ]; then
+    printf 'pibar main %s' "$(q "Read the delegate RESULT at $(st result.path) and continue from it — it answers the task that was sent.")"
+    return 0
+  fi
   sid=$(st parent.session_id)
   if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"; else printf 'pi --continue'; fi
 }
@@ -442,7 +471,7 @@ resume_cmd() {
 resume_line() {
   local cmd
   cmd=$(resume_cmd)
-  log "RESUME  $cmd   # cwd=$(st parent.cwd)  EM=$PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
+  log "RESUME  $cmd   # mode=$(st result.mode) cwd=$(st parent.cwd)  EM=$PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
   # Typed at most ONCE per request. The line is typed so a dead session's pane gets
   # the command; a second copy concatenates into one broken input line, and every
   # later exit rule — a manual `restore`, a guard that arrives after the fact — would
@@ -454,6 +483,177 @@ resume_line() {
   if tmux_inject "$cmd"; then
     st_set "parent.resume_typed=$(now)"
   fi
+}
+
+# ------------------------------------------------------------- the delegate leg
+
+# SD is a WINDOW in SM's tmux session, not a child of this process
+# (notes/watchable-sd.md). The conductor types the launch line and drives the pane
+# afterwards; the window survives pi exiting because the pane's process is the shell
+# and pi is its child, which is also why a killed SD costs nothing — the pane goes
+# back to a prompt and the exit rule runs exactly as it does for a finished leg.
+#
+# The launch line is built here, by no launcher (PB2): provider and model come from
+# the RECORD and the port, and the rest of the surface comes from the role's own
+# profile JSON (notes/trial-machinery.md). What the profile is NOT read for is its
+# `model`: a profile naming the remote box would put the leg there silently, and a leg
+# that ran on the remote box measures nothing. The resolved triple is printed instead.
+
+q() { printf '%q' "$1"; }
+
+SD_END=""      # finished | exited | deadline | never_started | no_window
+SD_STATE=""    # valid | invalid | none — what the RESULT file turned out to be
+SD_TARGET=""
+SD_LINE=""
+SD_LOG=""
+SD_T0=""
+SD_DEADLINE_S=""
+RESULT_FILE=""
+
+sd_target() { # the pane this request owns, in SM's tmux session
+  local session
+  session=$(st parent.tmux)
+  [ -n "$session" ] || return 1
+  printf '%s:%s' "${session%%:*}" "${SD_WINDOW}-${ID}"
+}
+
+pane_cmd() { # what is running IN the pane right now
+  tmux display-message -p -t "$1" '#{pane_current_command}' 2>/dev/null
+}
+
+sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
+  # Sets a global rather than printing: the failure path LOGS, and a function whose
+  # return value travels through stdout would swallow its own error message.
+  local id="$1" provider prof role task
+  SD_LINE=""
+  provider=$(st engine.ed.provider)
+  [ -n "$provider" ] || provider="$PROVIDER"
+  role=$(st request.role)
+  # `finish` is added to the profile's tool list because --tools is an ALLOWLIST: a
+  # profile that does not name it would launch a leg with no way to end itself.
+  prof=$("$PY" "$LIB/profile.py" argv --file "$DELEGATOR" --role "$role" \
+          --extra-tool finish --extra-extension "$FINISH_EXT" 2>"$HOME_DIR/profile.err") || {
+    log "  ! $(head -1 "$HOME_DIR/profile.err" 2>/dev/null)"
+    return 1
+  }
+  # env, not exported variables: the line is typed into a shell, and the only
+  # environment it has is the one this command line carries.
+  #
+  # --no-extensions / --no-skills / --no-mcp are the conductor's, not the profile's:
+  # without them SD inherits whatever this box's settings discover, and a reviewer
+  # holding a browser tool or an MCP server is a reviewer with a wider surface than the
+  # role was given (notes/trial-machinery.md). Sessions stay SAVED: SD's session file is
+  # the artifact a later session does archaeology on.
+  SD_LINE=$(printf 'env %s %s %s %s --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s' \
+    "$(q "PIBAR_RESULT=$RESULT_FILE")" "$(q "PIBAR_RESULT_CHECK=$LIB/result.py")" \
+    "$(q "PIBAR_PY=$PY")" "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
+    "$prof")
+  task=$(st request.task_file)
+  [ -n "$task" ] || return 0
+  SD_LINE="$SD_LINE $(q "Read $task and do the job it describes. Call finish with the RESULT when it is done.")"
+}
+
+sd_open() { # the resolved ED id -> 0 once the window is up and the line has been run
+  # Sets SD_TARGET and SD_LINE rather than printing them: `run_cmd` logs to stdout, and
+  # a function that both logs and returns its value through stdout hands its caller a
+  # log line where the value should be.
+  local id="$1" session
+  SD_TARGET=$(sd_target) || { log "  no tmux target in the record — there is no window to open"; return 1; }
+  session="${SD_TARGET%%:*}"
+  run_cmd "open the SD window" "tmux new-window -d -t $(q "$session") -n $(q "${SD_TARGET#*:}") \
+    -c $(q "$(st request.repo)")" || return 1
+  run_cmd "log the SD pane" "tmux pipe-pane -t $(q "$SD_TARGET") -O $(q "cat >> $SD_LOG")" || true
+  sd_launch "$id" || return 1
+  # Typed, then Enter: the `send-keys` form is what makes the window outlive pi, and
+  # it is the only way to drive a pane the conductor does not own.
+  run_cmd "type the SD launch" "tmux send-keys -t $(q "$SD_TARGET") -l $(q "$SD_LINE")" || return 1
+  run_cmd "run it" "tmux send-keys -t $(q "$SD_TARGET") Enter" || return 1
+  tmux select-window -t "$SD_TARGET" 2>/dev/null
+  return 0
+}
+
+sd_watch() { # the pane target, the epoch the leg must end by
+  local target="$1" deadline="$2" pane seen=0 warned="" left
+  while :; do
+    # Before EVERY poll. A healthy leg can sit in this loop for the whole review, and
+    # a lease that ages out behind a delegate that is reading files is the guard
+    # taking over a swap that was going fine.
+    lease_renew
+    # The file first, and `-s` means the WHOLE file because `finish` writes a temp and
+    # renames: a reader must never see half a RESULT and call it a finished run.
+    [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
+    pane=$(pane_cmd "$target")
+    case "$pane" in
+      zsh | bash | sh | dash | ksh | login | fish | -zsh)
+        # The pane walking back to a shell is the leg ending. It has to have been
+        # something else first, or a launch that never woke up reads as a finished one.
+        if [ "$seen" = 1 ]; then SD_END=exited; return 0; fi
+        if [ "$(( $(now) - SD_T0 ))" -ge "$SD_START_S" ]; then
+          SD_END=never_started; return 0
+        fi ;;
+      "") ;;   # tmux answered nothing: the deadline is the backstop, not a verdict
+      *) seen=1 ;;
+    esac
+    left=$(( deadline - $(now) ))
+    if [ "$left" -le 0 ]; then
+      log "  the leg's deadline (${SD_DEADLINE_S}s) passed with the pane on '${pane:-?}'"
+      # The PANE, never the engine: pi is the pane's child, the server is nobody's
+      # child here, and Decided 9 outranks any delegate still thinking.
+      tmux kill-pane -t "$target" 2>/dev/null ||
+        log "  ! the pane would not die — it is left running, and the engine is still untouched"
+      [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
+      SD_END=deadline
+      return 1
+    fi
+    if [ -z "$warned" ] && [ "$left" -le "$SD_WARN_S" ]; then
+      warned=1
+      tmux display-message -t "$target" "pibar: ${left}s left on this leg — call finish now, or the pane is closed and nothing is handed back" 2>/dev/null
+      log "  warned in-pane: ${left}s left"
+    fi
+    sleep "$POLL_S"
+  done
+}
+
+sd_fork() { # what the leg left behind, into the record, and the mode the exit rule prints
+  local out="" verdict="" n=0 state=none reason="" err="$HOME_DIR/result-shape.err" mode=return
+  if [ -s "$RESULT_FILE" ]; then
+    # The SAME program the tool asked in turn. A file a hand typed never passed through
+    # `finish`, and forwarding a fresh SM onto it unchecked is the failure the fork
+    # exists to catch.
+    if out=$("$PY" "$LIB/result.py" check "$RESULT_FILE" 2>"$err"); then
+      IFS=$'\x1f' read -r verdict n <<<"$out"
+      state=valid
+    else
+      state=invalid
+      reason=$(tr '\n' ' ' <"$err" | cut -c1-200)
+    fi
+  fi
+  SD_STATE="$state"
+  if [ "$state" = valid ] && [ "$(st request.mode)" = forward ]; then mode=forward; fi
+  st_set "result.state=$state" "result.mode=$mode" "result.verdict=$verdict" \
+    "result.findings=${n:-0}" "result.reason=$reason"
+  log "RESULT  state=$state mode=$mode findings=${n:-0} end=${SD_END:-?}  ${verdict:-$reason}"
+}
+
+sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the deadline
+  local id="$1" deadline rc=0
+  SD_T0=$(now)
+  SD_DEADLINE_S=$(st request.deadline_s)
+  case "$SD_DEADLINE_S" in "" | *[!0-9]*) SD_DEADLINE_S="$DEADLINE_S" ;; esac
+  deadline=$(( SD_T0 + SD_DEADLINE_S ))
+  SD_LOG="${RESULT_FILE%/*}/$ID.sd.log"
+  st_set "sd.window=${SD_WINDOW}-${ID}" "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
+  if sd_open "$id"; then
+    st_set "sd.target=$SD_TARGET" "sd.launch=$SD_LINE" "sd.started_at=$SD_T0"
+    log "SD window $SD_TARGET — $(st request.role) on $(st engine.ed.provider)/$id@$HOST:$PORT"
+    sd_watch "$SD_TARGET" "$deadline" || rc=1
+  else
+    SD_END=no_window
+    log "NO SD WINDOW — nothing to watch; the box comes back and the parent gets the reason"
+  fi
+  st_set "sd.end=${SD_END:-no_window}" "sd.ended_at=$(now)"
+  sd_fork
+  return "$rc"
 }
 
 # ------------------------------------------------------------------ the exit rule
@@ -644,7 +844,7 @@ cmd_run() {
   fi
   st_set "run.pid=$$" "run.started_at=$(now)" "log=$LOG"
 
-  local key id t0 rate
+  local id t0
 
   # The pre-flight ran in `ask`; the port may have changed hands since. `stop` is the
   # first verb, and stopping a hand-started engine is the harm the operator took — so the
@@ -699,19 +899,24 @@ cmd_run() {
     return 1
   fi
 
-  # --- the dummy turn: a task that cannot fail -----------------------------
+  # --- the delegate leg ----------------------------------------------------
+  # SD runs in a window, watched, and the leg ENDS on its RESULT or on the pane going
+  # back to a shell. What the dummy turn used to prove — that the engine answers a real
+  # request — is proved by the leg itself: a review is a request.
   st_phase running
   t0=$(now)
-  if rate=$("$PY" "$LIB/engine.py" turn --host "$HOST" --port "$PORT" --key "$key" \
-      --model "$id" --tokens "${PIBAR_DUMMY_TOKENS:-512}" --timeout "$TURN_S" 2>&1); then
-    log "dummy turn: $(printf '%s' "$rate" | tr '\t' ' ')  (s, prompt tok, tok/s)"
-    st_set "timing.dummy_turn_s=$(printf '%s' "$rate" | cut -f1)"
-  else
-    log "dummy turn FAILED: $rate"
-    exit_rule "dummy turn failed"
+  RESULT_FILE=$(st result.path)
+  [ -n "$RESULT_FILE" ] || RESULT_FILE="$HOME_DIR/result/$ID.md"
+  mkdir -p "${RESULT_FILE%/*}" 2>/dev/null || true
+  local leg_rc=0
+  sd_leg "$id" || leg_rc=1
+  st_set "timing.delegate_wall_s=$(dur "$t0")"
+  if [ "$leg_rc" != 0 ]; then
+    # The leg ate its whole budget with the pane still busy. The deadline is the
+    # conductor's, the pane is what gets killed, and the exit rule is what runs next.
+    exit_rule "delegate leg: SD deadline after $(dur "$t0")s" failed
     return 1
   fi
-  st_set "timing.delegate_wall_s=$(dur "$t0")" "result.findings=0"
 
   # --- back to EM ----------------------------------------------------------
   st_phase ed_stopped
@@ -723,7 +928,7 @@ cmd_run() {
   # R1-F1: `exit_rule` now answers whether EM is standing, and a swap that ended with an
   # empty port must not exit 0 while the state file reads `failed`.
   local swap_rc=0
-  exit_rule "swap complete" done || swap_rc=1
+  exit_rule "swap complete (SD ${SD_END:-?}, RESULT ${SD_STATE:-none})" done || swap_rc=1
   # R1-N3: this line used to be `job_remove "$(label_for "$ID")"` — the run job booting
   # out its OWN label. Booting a label out kills a running job AND its process group
   # (measured twice: the live swap's engine died here, and a self-bootout never reaches
@@ -749,9 +954,15 @@ cmd_guard() {
   # every pid that ever appended a fact, so the first observer stays named (PB3, now
   # structural: a fact cannot be appended without one).
   st_set "guard.pid=$$"
-  local t0 deadline holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0
+  local t0 deadline holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0 req_dl
   t0=$(now)
-  deadline=$((DEADLINE_S + GRACE_S))
+  # The bound is DECLARED on the request, like the attempt bound: the leg's own deadline
+  # comes out of the same field, so a guard whose backstop came from a different
+  # environment could take a swap over before the leg still working had reached the
+  # deadline it was given. The grace is the guard's, on top.
+  req_dl=$(st request.deadline_s)
+  case "$req_dl" in "" | *[!0-9]*) req_dl="$DEADLINE_S" ;; esac
+  deadline=$((req_dl + GRACE_S))
   log "guard up (lease ttl ${LEASE_S}s, deadline ${deadline}s)"
 
   while :; do
@@ -1022,7 +1233,7 @@ cmd_unhold() {
 
 cmd_ask() {
   WHO="ask"
-  local dry=0 role=reviewer task="" repo="$PWD" deadline="$DEADLINE_S" session="${PI_SESSION_ID:-}" arg
+  local dry=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}" mode=return arg
   while [ $# -gt 0 ]; do
     arg="$1"
     shift
@@ -1032,10 +1243,31 @@ cmd_ask() {
       --task) task="$1"; shift ;;
       --repo) repo="$1"; shift ;;
       --deadline) deadline="$1"; shift ;;
+      --mode) mode="$1"; shift ;;
       --session) session="$1"; shift ;;
       *) echo "pibar ask: unknown argument $arg" >&2; return 2 ;;
     esac
   done
+  case "$mode" in
+    return | forward) ;;
+    *) echo "pibar ask: --mode is return or forward" >&2; return 2 ;;
+  esac
+  if [ -n "$deadline" ]; then
+    case "$deadline" in *[!0-9]*) echo "pibar ask: --deadline wants seconds" >&2; return 2 ;; esac
+  fi
+  # Decided 3: the mode is chosen per call, and only the reviewer may go forward. A
+  # worker's RESULT is a report the parent has to triage; a forward SM would open as a
+  # session that never heard what the parent asked for.
+  if [ "$mode" = forward ] && [ "$role" != reviewer ]; then
+    echo "pibar ask: only the reviewer may go forward — role $role returns to the parent" >&2
+    return 2
+  fi
+  # The deadline is the REQUEST's, and the profile declares it: a reviewer profile that
+  # says 2.5 h means the leg gets 2.5 h unless the call says otherwise.
+  local prof_dl
+  prof_dl=$("$PY" "$LIB/profile.py" deadline --file "$DELEGATOR" --role "$role" 2>/dev/null)
+  case "$prof_dl" in "" | *[!0-9]*) prof_dl="" ;; esac
+  [ -n "$deadline" ] || deadline="${prof_dl:-$DEADLINE_S}"
 
   # Held means a human decided pibar is the problem. A dry run touches nothing, so it
   # stays available: it is how you find out WHY it is held.
@@ -1063,10 +1295,12 @@ cmd_ask() {
   else
     LOG="$LOG_DIR/$ID.log"
   fi
-  mkdir -p "$STATE_DIR" "$LOG_DIR"
+  mkdir -p "$STATE_DIR" "$LOG_DIR" "$HOME_DIR/result"
+  local result_file="$HOME_DIR/result/$ID.md"
   log "pibar $ID — schema B, one provider $PROVIDER on :$PORT"
 
   preflight || return $?
+  leg_preflight "$role" "$task" || return $?
 
   local key id
   key=$(key_of)
@@ -1077,13 +1311,22 @@ cmd_ask() {
   log "  $(cmd_stop)                                  # EM down"
   log "  wait for RAM to stop climbing"
   log "  $(cmd_up "$ED_MODEL")     # ED up"
-  log "  dummy turn on the resolved id, then the acceptance line"
+  log "  the leg's surface from the $role profile: the profile's tools, extensions,"
+  log "  thinking and prompt, plus the finish tool; the model from the PORT, never the profile"
+  log "  open $(sd_target_preview) in the repo, type the launch line, watch the pane"
+  log "  until the RESULT lands, the pane is a shell again, or ${deadline}s is up"
   log "  $(cmd_stop)                                  # ED down"
   log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg"
   log "  resume line, printed on every exit path"
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
   local resume_preview
-  if [ -n "$session" ]; then resume_preview="pi --session $session"; else resume_preview="pi --continue"; fi
+  if [ "$mode" = forward ]; then
+    resume_preview="pibar main 'Read the delegate RESULT …'   # a NEW session on the main leg"
+  elif [ -n "$session" ]; then
+    resume_preview="pi --session $session"
+  else
+    resume_preview="pi --continue"
+  fi
   # cwd=$PWD, not cwd=$repo: `pi --continue` opens the most recent session FOR THE
   # CURRENT DIRECTORY, and the session that dies is the one running this ask, not one
   # sitting in the repo under review. `$PWD` is the same value the state records as
@@ -1097,12 +1340,13 @@ cmd_ask() {
 
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
-    "request.deadline_s=$deadline" "request.attempts_max=$ATTEMPTS_MAX" \
+    "request.deadline_s=$deadline" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
     "engine.em.provider=$PROVIDER" "engine.em.port=$PORT" "engine.em.model=$id" \
     "engine.ed.provider=$PROVIDER" "engine.ed.port=$PORT" "engine.ed.model=" \
     "engine.bin=$(engine_binary)" "env.path=$JOB_PATH" \
+    "result.path=$result_file" \
     "log=$LOG" phase=requested "request.created_at=$(now)" || {
     log "could not write the state file"
     return 2
@@ -1130,6 +1374,37 @@ tmux_target() {
   return 0
 }
 
+# The window the leg will own, before there is a record to read it from.
+sd_target_preview() {
+  local session
+  session=$(tmux_target)
+  [ -n "$session" ] || session="<no tmux>"
+  printf '%s:%s-%s' "${session%%:*}" "$SD_WINDOW" "$ID"
+}
+
+# The leg's own surface, checked while stopping EM is still a decision and not a fact.
+leg_preflight() { # role, task file
+  local role="$1" task="$2" err="$HOME_DIR/profile.err"
+  if [ ! -f "$FINISH_EXT" ]; then
+    log "PRECHECK FAIL  no finish extension at $FINISH_EXT"
+    log "  a leg with no finish tool has no way to hand a RESULT back, so the fork has nothing to read"
+    return 8
+  fi
+  if ! "$PY" "$LIB/profile.py" argv --file "$DELEGATOR" --role "$role" \
+      --extra-tool finish --extra-extension "$FINISH_EXT" >"$HOME_DIR/profile.argv" 2>"$err"; then
+    log "PRECHECK FAIL  $(head -1 "$err" 2>/dev/null)"
+    log "  the leg's tools, extensions, thinking and prompt come from the role profile: a leg"
+    log "  nobody configured is a leg on defaults nobody chose. PIBAR_DELEGATOR=$DELEGATOR"
+    return 8
+  fi
+  if [ -n "$task" ] && [ ! -r "$task" ]; then
+    log "PRECHECK FAIL  the task file is not readable: $task"
+    return 8
+  fi
+  log "PRECHECK  leg ok — profile for $role, finish extension, task ${task:-none: the brief goes into the pane by hand}"
+  return 0
+}
+
 # ----------------------------------------------------------------- status, doctor
 
 cmd_status() {
@@ -1147,6 +1422,10 @@ cmd_status() {
     echo "  lease    $(st lease.holder)  expires $(st lease.expires_at)"
     echo "  role     $(st request.role)  repo $(st request.repo)"
     echo "  parent   $(st parent.session_id)  tmux $(st parent.tmux)"
+    echo "  leg      $(st request.mode) role $(st request.role) deadline $(st request.deadline_s)s  end $(st sd.end)"
+    echo "  window   $(st sd.window)  log $(st sd.log)"
+    echo "  RESULT   $(st result.state) findings=$(st result.findings)  $(st result.verdict)$(st result.reason)"
+    echo "  file     $(st result.path)"
     echo "  EM       $(st engine.em.provider)/$(st engine.em.model):$(st engine.em.port)"
     echo "  ED       $(st engine.ed.provider)/$(st engine.ed.model):$(st engine.ed.port)"
     echo "  exit     $(st result.exit)"
@@ -1336,6 +1615,11 @@ Seams and defaults:
   PIBAR_PI=$PI   the client \`pibar main\` execs
   PIBAR_SETTLE_S=$SETTLE_S  re-probe the port before a restore is called \`restored\`
   PIBAR_VERIFY_S=$VERIFY_S  the guard's check on the port after a terminal \`done\`
+  PIBAR_DELEGATOR=$DELEGATOR  the role profiles the leg's surface is read from
+  PIBAR_FINISH_EXT=$FINISH_EXT  the extension that gives the leg its finish tool
+  PIBAR_SD_WINDOW=$SD_WINDOW  the SD window's name prefix (the window is <prefix>-<id>)
+  PIBAR_SD_START_S=$SD_START_S  how long the pane may stay a shell before the leg is called never-started
+  PIBAR_SD_WARN_S=$SD_WARN_S  how long before the leg's deadline to warn in-pane
 TXT
 }
 

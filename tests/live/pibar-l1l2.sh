@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # pibar-l1l2.sh — the L1/L2 LIVE gates for pibar, from ONE terminal over SSH.
 #
-#   L1  the swap for real: EM stops, ED loads, a dummy turn runs, EM comes back,
-#       the resume line prints.
+#   L1  the swap for real: EM stops, ED loads, the SD window opens in this tmux
+#       session with the delegate's own surface, EM comes back, the resume line
+#       prints. The LEG is bounded by --leg-deadline (default 300 s): L1 is the
+#       machinery gate, not a review — a real review round is the trial's row 3.
 #   L2  the same, then `kill -9` on the conductor while the box has no engine —
 #       the guard must finish the job; this script fires the pkill itself.
 #
@@ -18,6 +20,7 @@
 #   tests/live/pibar-l1l2.sh --only L1   one gate
 #   options: --repo DIR (default ~/.tools/webuicat)  --session ID (the resume line)
 #            --yes (skip the prompt)  --timeout S (per phase, default 1500)
+#            --leg-deadline S (the delegate leg's budget, default 300)
 #            --selftest  rehearse the L2 trigger against a synthetic request: no
 #                        pibar, no engine, no job — run this before the real thing
 #            --try-main  LAST: hand this terminal to `pibar main` for real, so the
@@ -51,6 +54,9 @@ SELFTEST=0
 TRY_MAIN=0
 ASSUME_YES=0
 PHASE_TIMEOUT=1500
+# The leg's own budget for the GATE. A real review is not what L1 is for, and the
+# reviewer profile's deadlineMs (2.5 h) is what the leg gets if nothing bounds it.
+LEG_DEADLINE=300
 POLL=2
 
 RUN_DIR="$HOME/Tmp/logs"
@@ -76,12 +82,14 @@ while [ $# -gt 0 ]; do
     --repo)      REPO="${2:-}"; shift 2 ;;
     --session)   SESSION="${2:-}"; shift 2 ;;
     --timeout)   PHASE_TIMEOUT="${2:-}"; shift 2 ;;
+    --leg-deadline) LEG_DEADLINE="${2:-}"; shift 2 ;;
     -h|--help)   sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)           die "unknown argument '$1' (see --help)" ;;
   esac
 done
 case "$ONLY" in "" | L1 | L2) ;; *) die "--only takes L1 or L2" ;; esac
 case "$PHASE_TIMEOUT" in '' | *[!0-9]*) die "--timeout wants seconds" ;; esac
+case "$LEG_DEADLINE" in '' | *[!0-9]*) die "--leg-deadline wants seconds" ;; esac
 
 mkdir -p "$RUN_DIR" || die "cannot write $RUN_DIR"
 # Keep the real terminal on 3/4: `--try-main` hands them back to pi, because a TUI
@@ -227,10 +235,15 @@ verdict_L1() { # id
   hdr "L1 verdict — $id"
   has "$id" 'phase -> em_stopped';           check "EM stopped (the swap really started)" $?
   has "$id" 'ACCEPT  leg=ED';                check "ED resolved off /v1/models" $?
-  has "$id" 'dummy turn:';                   check "a turn ran on the delegate leg" $?
-  has "$id" 'phase -> done';                 check "the machine walked to done" $?
+  has "$id" 'SD window pi:pibar-';           check "the SD window opened in SM's session" $?
+  has "$id" 'send-keys -t pi:pibar-';        check "the leg's launch line was typed into the pane" $?
+  has "$id" 'RESULT  state=';                check "the leg's outcome is recorded (state, mode, findings)" $?
+  case "$(phase_of "$id")" in
+    done | failed | abandoned) check "the machine walked to a terminal phase" 0 ;;
+    *) check "the machine walked to a terminal phase (it reads $(phase_of "$id"))" 1 ;;
+  esac
   has "$id" 'ACCEPT  leg=EM .*restored';     check "EM restored on the main leg" $?
-  has "$id" 'RESUME  pi ';                   check "the resume line printed" $?
+  has "$id" 'RESUME  ';                      check "the resume or forward line printed" $?
   has "$id" 'TIMING';                        check "the timing row written" $?
   port_ready;                                check ":$PORT answers READY again" $?
   [ "$(port_model)" = "$EM_MODEL" ];         check ":$PORT serves the main-leg weights" $?
@@ -257,7 +270,7 @@ run_phase() { # L1|L2
   local name="$1" out id rc fire=0
   [ "$name" = L2 ] && fire=1
   hdr "$name — pibar ask (repo $REPO)"
-  set -- ask --repo "$REPO"
+  set -- ask --repo "$REPO" --deadline "$LEG_DEADLINE"
   [ -n "$SESSION" ] && set -- "$@" --session "$SESSION"
   [ "$DRY" = 1 ] && set -- "$@" --dry-run
 

@@ -14,13 +14,15 @@ and reports a live engine as unreachable.
 Usage:
   engine.py served-id --host H --port P --key K [--timeout S]
   engine.py busy      --host H --port P --key K      -> idle | busy <detail>
-  engine.py turn      --host H --port P --key K --model M --tokens N
+
+There is no `turn` any more: the dummy turn that used to sit in the `running` phase is
+gone, and the leg that replaced it generates through its own session, not through a
+request the conductor makes on its behalf (spike P3, T3).
 """
 
 import argparse
 import json
 import sys
-import time
 import urllib.error
 import urllib.request
 
@@ -73,45 +75,16 @@ def cmd_busy(args):
     return 0
 
 
-def cmd_turn(args):
-    """The dummy turn: a task that cannot fail, whose only job is to prove the
-    delegate leg actually generates — /ready on an mmap'd engine answers before
-    the weights are resident, so readiness alone is not proof of service."""
-    unit = f"pibar-dummy-{int(time.time())}-{args.tokens}-word "
-    prompt = (unit * (args.tokens // 4 + 2))[: args.tokens * 4]
-    body = {
-        "model": args.model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 1,
-        "stream": False,
-    }
-    start = time.time()
-    try:
-        data = request(args.host, args.port, args.key, "/v1/chat/completions",
-                       body=body, timeout=args.timeout)
-    except Exception as exc:  # noqa: BLE001 - reported, not raised: the caller's exit rule
-        print(f"turn failed: {exc}", file=sys.stderr)
-        return 1
-    wall = time.time() - start
-    prompt_tokens = (data.get("usage") or {}).get("prompt_tokens") or args.tokens
-    rate = prompt_tokens / wall if wall > 0 else 0
-    print(f"{wall:.1f}\t{prompt_tokens}\t{rate:.0f}")
-    return 0
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="engine.py", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     common = dict(type=str)
-    for name, handler in (("served-id", cmd_served_id), ("busy", cmd_busy), ("turn", cmd_turn)):
+    for name, handler in (("served-id", cmd_served_id), ("busy", cmd_busy)):
         row = sub.add_parser(name)
         row.add_argument("--host", **common)
         row.add_argument("--port", **common)
         row.add_argument("--key", **common)
         row.add_argument("--timeout", type=float, default=10.0)
-        if name == "turn":
-            row.add_argument("--model", default="")
-            row.add_argument("--tokens", type=int, default=512)
         row.set_defaults(handler=handler)
     args = parser.parse_args(argv)
     return args.handler(args)

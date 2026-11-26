@@ -2,18 +2,103 @@
 # Fake tmux: records every call and answers what the suite says the pane is
 # running, so the "type into a shell, never into a live session" rule is tested
 # rather than assumed.
+#
+# Env the suite sets:
+#   FAKE_CALLS        every invocation is appended here
+#   FAKE_TMUX_HAS     exit code for `has-session`
+#   FAKE_TMUX_TARGET  the answer to `#{session_name}` (default pi:1)
+#   FAKE_PANE_CMD     the constant answer to `#{pane_current_command}` (zsh)
+#   FAKE_PANE_SEQ     PATH to a file whose LINES are the sequence the SD pane walks:
+#                     each query consumes the first line and drops it, and the
+#                     LAST line sticks. A file, not an env var, because the
+#                     cursor has to survive between one-shot processes, and
+#                     because writing the file is how a case RESETS the walk —
+#                     a suite that carried its cursor in a counter would leak
+#                     `pi` from one case into the next and read a finished SD
+#                     as a running one. `zsh pi zsh` is the SD lifecycle:
+#                     a shell, then the delegate, then a shell again.
+#   FAKE_SD_PANE_CMD  what the SD pane answers with no sequence written (zsh)
+#   FAKE_SD_TARGET_GLOB which `-t` targets are the SD window (*pibar-*)
+#   FAKE_TMUX_EXEC    when 1, `send-keys <target> Enter` RUNS the line the previous
+#                     `send-keys -l` typed, through /bin/sh. That is what a pane
+#                     does, and it is the only way the fake `pi` gets the SD argv
+#                     the cases pin. Only for Enter: the resume line is typed
+#                     WITHOUT Enter on purpose (the human presses it), so the fake
+#                     must not run it either.
+#   FAKE_PANE_LINE    where the typed line waits between the two send-keys calls
+#   FAKE_KILL_PANE_FAIL  when set, `kill-pane` fails: the deadline path must still
+#                     reach the exit rule with a pane that would not die
 [ -n "${FAKE_CALLS:-}" ] && echo "tmux $*" >> "$FAKE_CALLS"
 cmd=""
 for arg in "$@"; do case "$arg" in -*) ;; *) cmd="$arg"; break ;; esac; done
+
+# The `-t` target, because the conductor watches TWO panes at once: SM's window (where
+# the resume line goes) and the SD window (whether the leg is still running). One answer
+# for both would make a case about a busy SM window hang on a leg that never ends.
+target=""
+prev=""
+for arg in "$@"; do
+  [ "$prev" = "-t" ] && target="$arg"
+  prev="$arg"
+done
+
+# UNQUOTED on purpose: a quoted expansion in a `case` pattern is a LITERAL string, so
+# "*pibar-*" would match nothing and every SD pane would answer as SM's pane does —
+# which for a case that pins SM's pane as `node` is a leg that never ends.
+SD_GLOB="${FAKE_SD_TARGET_GLOB:-*pibar-*}"
+target_is_sd() { case "$1" in $SD_GLOB) return 0 ;; esac; return 1; }
+
+pane_cmd() {
+  # The SD pane walks a SEQUENCE; SM's pane is one constant. With no sequence written,
+  # the SD pane is an idle shell — a leg nobody scripted is a leg that never started,
+  # not a leg that runs forever.
+  if target_is_sd "$target"; then
+    if [ -n "${FAKE_PANE_SEQ:-}" ] && [ -s "${FAKE_PANE_SEQ}" ]; then
+      head -1 "$FAKE_PANE_SEQ"
+      if [ "$(wc -l < "$FAKE_PANE_SEQ" | tr -d ' ')" -gt 1 ]; then
+        tail -n +2 "$FAKE_PANE_SEQ" > "${FAKE_PANE_SEQ}.next" &&
+          mv "${FAKE_PANE_SEQ}.next" "$FAKE_PANE_SEQ"
+      fi
+      return 0
+    fi
+    printf '%s\n' "${FAKE_SD_PANE_CMD:-zsh}"
+    return 0
+  fi
+  printf '%s\n' "${FAKE_PANE_CMD:-zsh}"
+}
+
+# The line a `send-keys -l` typed, kept until the Enter that would run it.
+typed() { [ -n "${FAKE_PANE_LINE:-}" ] && cat "$FAKE_PANE_LINE" 2>/dev/null; }
+
 case "$cmd" in
   has-session)     exit "${FAKE_TMUX_HAS:-0}" ;;
-  send-keys)       exit 0 ;;
+  send-keys)
+    case "$*" in
+      *-l\ *)
+        # the literal payload is the LAST argument of the -l call
+        for a in "$@"; do line="$a"; done
+        [ -n "${FAKE_PANE_LINE:-}" ] && printf '%s' "$line" > "$FAKE_PANE_LINE"
+        exit 0 ;;
+    esac
+    case "$*" in
+      *Enter*)
+        line=$(typed)
+        [ -n "${FAKE_PANE_LINE:-}" ] && : > "$FAKE_PANE_LINE"
+        if [ "${FAKE_TMUX_EXEC:-0}" = 1 ] && [ -n "$line" ]; then
+          /bin/sh -c "$line" >/dev/null 2>&1
+        fi
+        exit 0 ;;
+    esac
+    exit 0 ;;
   display-message)
     case "$*" in
-      *pane_current_command*) echo "${FAKE_PANE_CMD:-zsh}" ;;
-      *session_name*)         echo "${FAKE_TMUX_TARGET:-pi:1}" ;;
-      *)                      echo "" ;;
+      *pane_current_command*) pane_cmd ;;
+      *session_name*)         printf '%s\n' "${FAKE_TMUX_TARGET:-pi:1}" ;;
+      *)                      printf '\n' ;;
     esac
+    exit 0 ;;
+  kill-pane)
+    [ -z "${FAKE_KILL_PANE_FAIL:-}" ] || exit 1
     exit 0 ;;
 esac
 exit 0

@@ -5,10 +5,46 @@
 # provider, model id, and the operator's own flags in order. Nothing here launches a
 # session, so a case cannot open one on the box running the suite.
 #
+# It is ALSO the fake SD (T3): when the conductor launches the delegate leg it types
+# `env PIBAR_RESULT=… pi …` into the pane, the fake tmux runs that line (FAKE_TMUX_EXEC),
+# and this script is what answers. So the same argv recording pins the SD surface, and
+# `PIBAR_RESULT` names the file the delegate is supposed to finish into:
+#
+#   FAKE_SD_RESULT  good          a RESULT the conductor's checker accepts
+#                   verdictless   findings with no verdict line — what a hand-typed
+#                                 file looks like, and what `finish` would have refused
+#                   none          writes nothing: an SD that never finishes
+#                   <path>        copies that file in (a case's own fixture)
+#
+# The write is a rename, because the conductor's `finish` extension writes it that way
+# and a reader that sees half a file is a different bug from one that sees none.
+#
 # Env:
 #   FAKE_CALLS   file the argv is appended to, one `pi arg=…` line per exec
 set -u
 line="pi"
 for a in "$@"; do line="$line arg=$a"; done
 printf '%s\n' "$line" >> "${FAKE_CALLS:-/dev/null}"
+
+[ -n "${PIBAR_RESULT:-}" ] || exit 0
+case "${FAKE_SD_RESULT:-good}" in
+  none) exit 0 ;;
+  good)
+    cat > "${PIBAR_RESULT}.tmp" <<'RESULT'
+blocker | lib/state.py:84 | a fact appended after the terminal phase is read as history | refuse the append
+minor | bin/pibar:612 | the log says "typed" when nothing was typed | return the exit code of send-keys
+VERDICT: safe to reintegrate once the blocker is fixed
+RESULT
+    ;;
+  verdictless)
+    cat > "${PIBAR_RESULT}.tmp" <<'RESULT'
+major | bin/pibar:640 | the fork forwards a RESULT nobody validated | check the shape before the mode
+noted: the pane name is long
+RESULT
+    ;;
+  *)
+    [ -f "${FAKE_SD_RESULT}" ] || exit 0
+    cat "${FAKE_SD_RESULT}" > "${PIBAR_RESULT}.tmp" ;;
+esac
+mv "${PIBAR_RESULT}.tmp" "$PIBAR_RESULT"
 exit 0

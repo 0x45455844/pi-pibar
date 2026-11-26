@@ -1,0 +1,184 @@
+/**
+ * The RESULT boundary (T3): one shape rule, and the two hands that ask it.
+ *
+ * `lib/result.py` owns the shape; `extensions/pibar-finish.js` asks it IN TURN, while
+ * the delegate engine is warm and a refused RESULT costs one turn to fix; `pibar run`
+ * asks it again at the boundary, because a file a hand typed never passed through the
+ * tool. The machine and its fork are pinned in conductor.test.mjs — this file is about
+ * the rule itself, and about the tool refusing in front of the model.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+
+import pibarFinish, { EXAMPLE, checkShape } from "../extensions/pibar-finish.js";
+
+const REPO = resolve(import.meta.dirname, "..");
+const CHECKER = join(REPO, "lib", "result.py");
+const PY = process.env.PY || "python3";
+
+let root;
+let env;
+
+before(() => {
+  root = mkdtempSync(join(tmpdir(), "pibar-result-"));
+  env = { ...process.env, PIBAR_RESULT_CHECK: CHECKER, PIBAR_PY: PY };
+});
+
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const check = (text) => spawnSync(PY, [CHECKER, "check", "-"], { input: text, encoding: "utf8" });
+
+/** Register the tool against a stub `pi` and hand back its definition. */
+const load = () => {
+  let tool;
+  pibarFinish({ registerTool: (definition) => { tool = definition; } });
+  assert.ok(tool, "the extension registered no tool");
+  return tool;
+};
+
+const withEnv = async (values, fn) => {
+  const saved = {};
+  for (const [key, value] of Object.entries(values)) {
+    saved[key] = process.env[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+};
+
+// ------------------------------------------------------------------ the shape
+
+test("the RESULT shape: one verdict line, a `file:line` on every finding, never a count", () => {
+  const clean = "noted: nothing is wrong here\nVERDICT: safe to reintegrate";
+  const ok = check(clean);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(ok.stdout.trim().split("\x1f"), ["VERDICT: safe to reintegrate", "0"],
+    "a review with no findings is a CLEAN review, not a refused one — a minimum count is a cap");
+
+  const noVerdict = check("blocker | bin/pibar:1 | it does not run | make it run");
+  assert.equal(noVerdict.status, 1);
+  assert.match(noVerdict.stderr, /no verdict line/);
+
+  const twoVerdicts = check("VERDICT: safe\nVERDICT: not safe");
+  assert.equal(twoVerdicts.status, 1);
+  assert.match(twoVerdicts.stderr, /2 verdict lines/);
+
+  const homeless = check("major | the fork is wrong | fix it\nVERDICT: no");
+  assert.equal(homeless.status, 1);
+  assert.match(homeless.stderr, /line 1: a finding names the `file:line`/);
+
+  assert.equal(check("").status, 1, "an empty RESULT is not a result");
+  assert.equal(check("   \n\n").status, 1);
+});
+
+test("the shape is read on the tier tag, not on the decoration around it", () => {
+  for (const line of [
+    "blocker | lib/state.py:84 | breaks | fix it",
+    "**blocker**: lib/state.py:84 — breaks, fix it",
+    "- `major` bin/pibar:12 | breaks | fix it",
+    "| minor | README.md:3 | it lies | fix it |",
+    "1. trivial lib/state.py:9 | a word | change the word",
+  ]) {
+    const r = check(`${line}\nVERDICT: safe`);
+    assert.equal(r.status, 0, `${line} -> ${r.stderr}`);
+    assert.equal(r.stdout.trim().split("\x1f")[1], "1", `one finding in: ${line}`);
+  }
+  // A tier word in the middle of a sentence is prose, not a finding.
+  const prose = check("the blocker in the notes paragraph is stale\nVERDICT: safe");
+  assert.equal(prose.status, 0);
+  assert.equal(prose.stdout.trim().split("\x1f")[1], "0");
+});
+
+// ------------------------------------------------- one rule, two hands asking it
+
+test("the example the tool shows the delegate is a RESULT the conductor accepts", () => {
+  // The tool's own documented sample, run through the CONDUCTOR'S checker. A sample the
+  // checker would reject is a tool that refuses the shape it tells the model to write,
+  // and the delegate spends its warm turns discovering that.
+  const r = check(EXAMPLE);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim().split("\x1f")[1], "3", "three finding lines in the sample");
+});
+
+// -------------------------------------------------------------- the finish tool
+
+test("finish is a tool the delegate can call, and it is on the launch surface", () => {
+  const tool = load();
+  assert.equal(tool.name, "finish");
+  assert.match(tool.description, /VERDICT:/, "the shape is in the text the model reads");
+  assert.deepEqual(Object.keys(tool.parameters.properties), ["result"]);
+  assert.deepEqual(tool.parameters.required, ["result"]);
+});
+
+test("finish refuses a verdict-less RESULT and writes nothing — while ED is warm", async () => {
+  const target = join(root, "result-verdictless.md");
+  const tool = load();
+  let shutdowns = 0;
+  await withEnv({ ...env, PIBAR_RESULT: target }, async () => {
+    const result = await tool.execute("t1", {
+      result: "major | bin/pibar:640 | the fork forwards what nobody validated | check it\n",
+    }, undefined, undefined, { shutdown: () => { shutdowns += 1; } });
+
+    assert.equal(result.isError, true, "a RESULT with no verdict is refused, not written");
+    assert.match(result.content[0].text, /no verdict line/);
+    assert.equal(existsSync(target), false, "nothing landed on disk — the leg is still open");
+    assert.equal(shutdowns, 0, "a refused finish does not close the session");
+  });
+});
+
+test("finish writes the RESULT the shape holds, then closes the session", async () => {
+  const target = join(root, "result-good", "r-1.md");
+  const tool = load();
+  let shutdowns = 0;
+  await withEnv({ ...env, PIBAR_RESULT: target }, async () => {
+    const result = await tool.execute("t1", { result: EXAMPLE }, undefined, undefined,
+      { shutdown: () => { shutdowns += 1; } });
+    assert.ok(!result.isError, result.content[0].text);
+    assert.equal(result.details.findings, 3);
+    assert.match(result.details.verdict, /^VERDICT:/);
+    assert.equal(readFileSync(target, "utf8").trim(), EXAMPLE);
+    assert.equal(shutdowns, 1, "the leg ends when the RESULT lands — the pane goes back to a shell");
+    assert.equal(existsSync(`${target}.writing-${process.pid}`), false, "the temp file was renamed, not left");
+  });
+});
+
+test("finish refuses a second RESULT, and refuses to guess where to write", async () => {
+  const target = join(root, "result-once.md");
+  const tool = load();
+  await withEnv({ ...env, PIBAR_RESULT: target }, async () => {
+    const first = await tool.execute("t1", { result: EXAMPLE }, undefined, undefined, { shutdown() {} });
+    assert.ok(!first.isError);
+    const second = await tool.execute("t2", { result: EXAMPLE }, undefined, undefined, { shutdown() {} });
+    assert.equal(second.isError, true, "one RESULT per leg — a re-run is a new request, not an overwrite");
+    assert.match(second.content[0].text, /already exists/);
+  });
+
+  await withEnv({ ...env, PIBAR_RESULT: undefined }, async () => {
+    const stray = await tool.execute("t3", { result: EXAMPLE }, undefined, undefined, { shutdown() {} });
+    assert.equal(stray.isError, true, "a session not launched as a leg has nowhere to finish into");
+    assert.match(stray.content[0].text, /PIBAR_RESULT is unset/);
+  });
+});
+
+test("finish fails CLOSED: no checker path means no RESULT", async () => {
+  const target = join(root, "result-nochecker.md");
+  const tool = load();
+  await withEnv({ PIBAR_RESULT: target, PIBAR_RESULT_CHECK: undefined, PIBAR_PY: env.PIBAR_PY }, async () => {
+    const result = await tool.execute("t1", { result: EXAMPLE }, undefined, undefined, { shutdown() {} });
+    assert.equal(result.isError, true);
+    assert.equal(existsSync(target), false,
+      "a shape nobody checked is never forwarded to a fresh SM, whatever the text looks like");
+  });
+  assert.equal(checkShape("VERDICT: x", {}).ok, false, "checkShape names the missing checker");
+});
