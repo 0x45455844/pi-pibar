@@ -11,7 +11,12 @@
 # WHAT IT COSTS YOU: it stops the engine SM (your main session) sits on; its next
 # request fails, and the box is unserved for minutes. Do NOT close the SSH
 # window; when it ends, `tmux attach` and run the resume line it prints.
-#   (measured 25 Nov: the whole L1 swap, ED's cold load included, was 37s)
+#   (measured 26 Nov, r-2026-11-26-195017: the swap is 1.9 + 7.5 + 11.2 + 17.1 = 37.7 s
+#    of stop / RAM settle / ED ready / EM ready, and SM's first request after the restore
+#    cost TTFT 0.6 s — it re-read 113,504 of its 114,040 input tokens off the SSD. A swap
+#    is NOT a cold prefill when the states reached the index before the stop; when they
+#    had not, the same request paid 42.0 s with `cached 0`. The SC1 block is how you tell
+#    which one you just did, and it prints the answer on every real L1 run.)
 #
 # THE SC1 BLOCK (on by default for a real L1; `--no-sc1` skips it): the swap is also the
 # only place the SSD prefix cache can be seen across a process change, so the runner
@@ -120,7 +125,7 @@ while [ $# -gt 0 ]; do
     --sc1-tokens) SC1_TOKENS="${2:-}"; shift 2 ;;
     --sc1-report) SC1_REPORT=1; shift ;;
     --sc1-probe) SC1_PROBE=1; shift ;;
-    -h|--help)   sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)   sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)           die "unknown argument '$1' (see --help)" ;;
   esac
 done
