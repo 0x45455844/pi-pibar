@@ -625,7 +625,7 @@ test("the leg's deadline is the REQUEST's: the profile declares it, the call may
   const guard = await pibar(["guard", askedAgain], {
     env: { PIBAR_DEADLINE_S: "5", PIBAR_GRACE_S: "900" }, timeout: 2500,
   });
-  assert.match(guard.stdout, /guard up \(lease ttl \d+s, backstop 9900s after the leg starts\)/);
+  assert.match(guard.stdout, /guard up \(lease ttl \d+s, backstop 9900s from the leg start; from here until it has one\)/);
 });
 
 test("only the reviewer may go forward, and an unconfigured role is refused before anything stops", async () => {

@@ -621,13 +621,24 @@ sd_watch() { # the pane target, the epoch the leg must end by
       log "  the leg's deadline (${SD_DEADLINE_S}s) passed with the pane on '${pane:-?}'"
       # The PANE, never the engine: pi is the pane's child, the server is nobody's
       # child here, and Decided 9 outranks any delegate still thinking.
-      tmux kill-pane -t "$target" 2>/dev/null ||
-        log "  ! the pane would not die — it is left running, and the engine is still untouched"
+      if ! tmux kill-pane -t "$target" 2>/dev/null; then
+        # Two different facts, and the old single line claimed the wrong one: a pane that
+        # refuses to die is left running, a pane that is already gone is not (R2-F3).
+        if tmux list-panes -t "$target" >/dev/null 2>&1; then
+          log "  ! the pane would not die — it is left running, and the engine is still untouched"
+        else
+          log "  the pane is already gone — nothing to kill, and the engine is untouched"
+        fi
+      fi
       [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
       SD_END=deadline
       return 1
     fi
-    if [ -z "$warned" ] && [ "$left" -le "$SD_WARN_S" ]; then
+    if [ -z "$warned" ] && [ "$gone" = 0 ] && [ "$left" -le "$SD_WARN_S" ]; then
+      # `[ "$gone" = 0 ]` because `display-message` has the same target fallback the pane
+      # query has: on a confirmation poll the warning would surface in SM's OWN pane —
+      # "call finish now" in front of a human who closed that window minutes ago — and the
+      # log would say it was warned in-pane when it was not (R2-F2).
       warned=1
       tmux display-message -t "$target" "pibar: ${left}s left on this leg — call finish now, or the pane is closed and nothing is handed back" 2>/dev/null
       log "  warned in-pane: ${left}s left"
@@ -986,7 +997,7 @@ cmd_guard() {
   req_dl=$(st request.deadline_s)
   case "$req_dl" in "" | *[!0-9]*) req_dl="$DEADLINE_S" ;; esac
   deadline=$((req_dl + GRACE_S))
-  log "guard up (lease ttl ${LEASE_S}s, backstop ${deadline}s after the leg starts)"
+  log "guard up (lease ttl ${LEASE_S}s, backstop ${deadline}s from the leg start; from here until it has one)"
 
   while :; do
     # ONE snapshot per poll. Asking for the phase and then for the lease is two
