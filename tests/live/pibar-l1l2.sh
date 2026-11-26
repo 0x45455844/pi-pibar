@@ -13,10 +13,13 @@
 # window; when it ends, `tmux attach` and run the resume line it prints.
 #   (measured 26 Nov, r-2026-11-26-195017: the swap is 1.9 + 7.5 + 11.2 + 17.1 = 37.7 s
 #    of stop / RAM settle / ED ready / EM ready, and SM's first request after the restore
-#    cost TTFT 0.6 s — it re-read 113,504 of its 114,040 input tokens off the SSD. A swap
-#    is NOT a cold prefill when the states reached the index before the stop; when they
-#    had not, the same request paid 42.0 s with `cached 0`. The SC1 block is how you tell
-#    which one you just did, and it prints the answer on every real L1 run.)
+#    cost TTFT 0.6 s with 113,504 of its 114,040 input tokens cached. The serve log prints
+#    no `state_source`, so calling that read a DISK read is an inference — a sound one: the
+#    same process had just answered the runner's own prompt with `state_source disk`, and a
+#    new process cannot be holding the dead one's KV in RAM. A swap is NOT a cold prefill
+#    when the states reached the index before the stop; when they had not, the same request
+#    paid 42.0 s with `cached 0`. The SC1 block is how you tell which one you just did, and
+#    it prints the answer on every real L1 run.)
 #
 # THE SC1 BLOCK (on by default for a real L1; `--no-sc1` skips it): the swap is also the
 # only place the SSD prefix cache can be seen across a process change, so the runner
@@ -125,7 +128,10 @@ while [ $# -gt 0 ]; do
     --sc1-tokens) SC1_TOKENS="${2:-}"; shift 2 ;;
     --sc1-report) SC1_REPORT=1; shift ;;
     --sc1-probe) SC1_PROBE=1; shift ;;
-    -h|--help)   sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # The usage block is the header comment block: print it to its own end rather than to
+    # a line number, which has now twice been left behind by a header that grew (37, 51,
+    # 60) and silently cut the tail of --help.
+    -h|--help)   awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *)           die "unknown argument '$1' (see --help)" ;;
   esac
 done
@@ -262,9 +268,24 @@ sc1_val() { awk -F'\t' -v k="$2" '$1==k{print $2; exit}' "$1"; }
 # empty string is a syntax error in the middle of a verdict: name it 0 and say so above.
 sc1_num() { local v; v=$(sc1_val "$1" "$2"); case "$v" in '' | *[!0-9]*) printf '0' ;; *) printf '%s' "$v" ;; esac; }
 
-sc1_took_back() { # the startup line the CURRENT process printed about the disk it adopted
+sc1_took_back() { # the CURRENT process's own adoption line, not the last one logged
   [ -n "$SERVE_LOG" ] && [ -f "$SERVE_LOG" ] || { printf '(no serve log)'; return 0; }
-  grep 'took back' "$SERVE_LOG" | tail -1 | sed 's/.*Persistent cache/Persistent cache/'
+  # The two legs write to different cache dirs (this box: af91… EM, 333a… ED) and the serve
+  # log interleaves them, so a bare `tail -1` answers with whichever engine STARTED LAST —
+  # the EM in the L1 flow, but not a --sc1-report taken while ED is the resident weight.
+  # The line that belongs to the engine answering /status is the last adoption after the
+  # LAST `Loading ·` of ANY model; when that start was a different model, say so rather
+  # than print another process's numbers under this one's label.
+  awk -v m="$SC1_MODEL" '
+    index($0, "Loading · ") { seen = NR; line = ""; mine = (index($0, m) > 0) }
+    index($0, "took back") && seen { line = $0 }
+    END {
+      if (line == "") { print "(no adoption line since the last engine start)"; exit }
+      sub(/.*Persistent cache /, "Persistent cache ", line)
+      if (mine) print line
+      else print "(logged by the engine that started last, not this model) " line
+    }
+  ' "$SERVE_LOG"
 }
 
 sc1_snap() { # label — the counters, to the log and to the file the delta reads
@@ -424,8 +445,8 @@ sc1_post() { # after EM is back: the same bytes, a process that never saw them
   hdr "SC1 — after the restore (the same bytes, a process that never saw them)"
   [ "$SC1" = 1 ] || { say "  sc1: skipped above, nothing to read back"; return 0; }
   if ! port_ready; then red "  :$PORT is not READY — nothing to ask"; return 1; fi
-  case "$(port_model)" in
-    *Flash-Next*) ;;
+  case "$(printf '%s' "$(port_model)" | tr '[:upper:]' '[:lower:]')" in
+    *flash-next*) ;;
     *) ylw "  :$PORT serves $(port_model), not EM — the SC1 read is skipped"; return 1 ;;
   esac
   sc1_mark
