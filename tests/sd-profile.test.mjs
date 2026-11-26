@@ -14,7 +14,8 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
@@ -96,4 +97,20 @@ test("the reviewer leg's surface is the review allowlist, not whatever the box d
     `${SD}: the leg's prompt is not the reviewer delegate prompt`);
   // The deadline is enforced on a run nobody is watching; 0 or absent means no budget.
   assert.ok(Number(reviewer.deadlineMs) > 0, `${SD}: reviewer has no positive deadlineMs`);
+});
+
+test("profile.py run through a symlink still finds the shipped profile", () => {
+  // The default is derived from the file's own location, so the one way it can rot
+  // silently is a launcher that took the link's directory instead of the checkout —
+  // the reason `bin/pibar` resolves `$0` through its links before deriving `$LIB`.
+  const dir = mkdtempSync(join(tmpdir(), "pibar-sdlink-"));
+  try {
+    const link = join(dir, "profile.py");
+    symlinkSync(PROFILE_PY, link);
+    const r = spawnSync(PY, [link, "roles"], { encoding: "utf8", env: noSeam });
+    assert.equal(r.status, 0, `through a symlink: exit ${r.status} ${r.stderr}`);
+    assert.match(r.stdout, /^reviewer$/m, `through a symlink, roles read: ${r.stdout}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

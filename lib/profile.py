@@ -42,8 +42,10 @@ import shlex
 import sys
 
 # Repo-relative, not a home path: the profile is shipped with the conductor, so the
-# default follows the checkout instead of naming a box.
-DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+# default follows the checkout instead of naming a box. `realpath`, not `abspath`: run
+# through a symlink, `abspath` would aim the default at the LINK's directory — the same
+# reason `bin/pibar` resolves `$0` through its links before it derives `$LIB`.
+DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
                        "profiles", "sd.json")
 
 
