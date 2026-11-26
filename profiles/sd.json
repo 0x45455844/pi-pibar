@@ -1,0 +1,17 @@
+{
+  "profiles": {
+    "reviewer": {
+      "description": "Fresh-context correctness and maintainability review",
+      "thinking": "medium",
+      "deadlineMs": 9000000,
+      "tools": ["read", "grep", "find", "ls", "bash"],
+      "extensions": [
+        "/Users/dykzei/.pi-pkgs/ext-delegation/extensions/session-runaway-guard.ts",
+        "/Users/dykzei/.pi-pkgs/ext-delegation/extensions/role-temperature-reviewer.ts",
+        "/Users/dykzei/.pi-pkgs/ext-delegation/extensions/delegate-repeat-guard-reviewer.ts"
+      ],
+      "skills": [],
+      "prompt": "/Users/dykzei/.pi/agent/delegates/reviewer.md"
+    }
+  }
+}

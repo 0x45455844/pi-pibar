@@ -45,7 +45,8 @@
 #   PIBAR_SD_WARN_S how long before the leg's deadline to warn in-pane           120
 #   PIBAR_SD_WINDOW the SD window's name prefix (the window is <prefix>-<id>)    pibar
 #   PIBAR_DELEGATOR the role profiles the leg's surface is read from
-#                   default ~/.pi/agent/pi-delegator.json
+#                   default <repo>/profiles/sd.json — the conductor's own policy,
+#                   never the box's pi-delegator.json
 #   PIBAR_FINISH_EXT the extension that gives SD its `finish` tool
 #                   default <repo>/extensions/pibar-finish.js
 #   PIBAR_LEASE_S   lease ttl; must exceed the longest step that cannot renew   90
@@ -107,7 +108,7 @@ VERIFY_S="${PIBAR_VERIFY_S:-5}"
 SD_START_S="${PIBAR_SD_START_S:-60}"
 SD_WARN_S="${PIBAR_SD_WARN_S:-120}"
 SD_WINDOW="${PIBAR_SD_WINDOW:-pibar}"
-DELEGATOR="${PIBAR_DELEGATOR:-$HOME/.pi/agent/pi-delegator.json}"
+DELEGATOR="${PIBAR_DELEGATOR:-$HERE/../profiles/sd.json}"
 FINISH_EXT="${PIBAR_FINISH_EXT:-$HERE/../extensions/pibar-finish.js}"
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged.
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged,

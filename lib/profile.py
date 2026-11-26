@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
-"""Read a pi-delegator profile and answer what the SD leg's command line is.
+"""Read the conductor's SD role profile and answer what the leg's command line is.
 
 The conductor interprets the profile JSON ITSELF (spike P3, notes/trial-machinery.md):
-one policy source for the delegate surface, so a role's tools, extensions, thinking
-level and prompt are not written down twice — once for the `delegate` tool and once
-for the pane. What the trial changes is the SHAPE of the launch, not the policy: the
+the leg's tools, extensions, thinking level and prompt are declared once, in a profile,
+and the launch line is derived from that declaration rather than typed into `bin/pibar`.
+The profile's HOME is this repo's `profiles/sd.json`, not the box's
+`pi-delegator.json`: conductor policy that rides per-box config is shipped to every box
+that pulls the home repo, including the box that runs no conductor, and it makes a
+conductor change a per-box commit. `PIBAR_DELEGATOR` overrides the path, `--file` the
+path for one call. The paths INSIDE the file are absolute because `pi --extension` and
+`--append-system-prompt` take paths, so another box edits this file, not `bin/pibar`.
+A prompt file that is gone fails here (exit 2, so `ask` refuses before anything stops);
+an extension path that is gone is pi's to complain about at launch.
+What the trial changes is the SHAPE of the launch, not the policy: the
 `delegate` tool runs its child with `--print --mode json --no-session`, and the trial
 runs SD interactively in a tmux window (Decided 7), so the headless flags are dropped
 and everything else is the same surface, plus `finish`.
 
-WHAT IS NOT READ FROM THE PROFILE: the model and the provider. `model` there names a
+WHAT IS NOT READ FROM THE PROFILE: the model and the provider. A `model` key names a
 provider this box may not be allowed to reach — the trial's one silent failure is a
 leg that ran on the remote box and measured nothing — so the leg's provider and model
 come from the record and from `/v1/models` after the engine is ready, and the
@@ -17,9 +25,9 @@ conductor prints the resolved triple. A profile that starts naming a model into 
 argv is the bug, not the feature.
 
 Usage:
-  profile.py argv     --role R [--extra-tool T] [--extra-extension P]   pi args, shell-quoted
-  profile.py deadline --role R                                         seconds, or empty
-  profile.py roles                                                     one per line
+  profile.py argv     --role R [--file P] [--extra-tool T] [--extra-extension P]  pi args, shell-quoted
+  profile.py deadline --role R [--file P]                                        seconds, or empty
+  profile.py roles    [--file P]                                                 one per line
 
 `argv` prints ONE line of shell-quoted tokens, because its caller is a shell script
 that types them into a pane: quoting them here, where the tokens are still a list, is
@@ -33,7 +41,10 @@ import os
 import shlex
 import sys
 
-DEFAULT = os.path.expanduser("~/.pi/agent/pi-delegator.json")
+# Repo-relative, not a home path: the profile is shipped with the conductor, so the
+# default follows the checkout instead of naming a box.
+DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "profiles", "sd.json")
 
 
 def die(msg):

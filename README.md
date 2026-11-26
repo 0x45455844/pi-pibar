@@ -54,7 +54,7 @@ SD is a **window in SM's own tmux session**, opened with `new-window` and driven
 `send-keys` — not a child of `run`, and not `pi -p`. The pane's process is the shell with
 pi as its child, so the window survives pi exiting and the conductor can still drive it;
 `pipe-pane` logs it, `select-window` shows it. Its argv is built from the role's
-`pi-delegator.json` profile — tools, extensions, thinking, prompt — plus
+`profiles/sd.json`, in this repo — tools, extensions, thinking, prompt — plus
 `--no-extensions --no-skills --no-mcp` and the `finish` tool, which `--tools` needs named
 because it is an allowlist. `extensions/pibar-finish.js` loads by `--extension`, never by
 `settings.json`.
