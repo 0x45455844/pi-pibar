@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--task FILE] [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID]
+#   pibar ask [--dry-run] [--task FILE] [--handoff FILE] [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID]
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
 #   pibar doctor [--fix] [--clean]   reconcile stalled state; prune dead jobs
 #   pibar restore        the exit rule, by hand, now
 #   pibar main [--print] [PI FLAGS]  start a session on the engine pibar restored
+#   pibar handoff [--repo DIR] FILE|-|example   lint a handoff: shape only, no engine
 #
 # Schema B (spike P3, Decided 11/13): BOTH legs are provider `Splash` on :8100 —
 # one server, weights swapped. EM is the main leg (…Flash-Next…), ED the delegate
@@ -885,6 +886,35 @@ cmd_run() {
 
   local id t0
 
+  # --- the handoff boundary -------------------------------------------------
+  # The SECOND caller of `lib/handoff.py`, and the one that matters: a handoff a hand
+  # typed never passed through the writer's ask, and this file IS the brief the leg
+  # reads. Asked here, before the first engine verb, because the box is still standing on
+  # EM and a re-write costs a minute; after `stop EM` the same refusal costs a whole swap.
+  local handoff handoff_ok handoff_err="$HOME_DIR/handoff.err" hline sep=$'\x1f'
+  handoff=$(st request.handoff_file)
+  if [ -n "$handoff" ]; then
+    mkdir -p "$HOME_DIR" 2>/dev/null || true
+    if handoff_ok=$("$PY" "$LIB/handoff.py" check "$handoff" \
+        --repo "$(st request.repo)" 2>"$handoff_err"); then
+      # The separator is a variable, not `$'\x1f'` inside the substitution: inside double
+      # quotes bash does not treat `$'…'` as an ANSI-C quote, so the literal would match
+      # nothing and the log line would carry the raw 0x1f the checker prints.
+      log "HANDOFF  ${handoff_ok//$sep/ } — $handoff"
+    else
+      log "REFUSED  the handoff fails the shape check: $handoff"
+      while IFS= read -r hline; do
+        [ -n "$hline" ] && log "  ! $hline"
+      done <"$handoff_err"
+      # No engine verb has run, so the exit rule only has to prove it: EM is still
+      # standing, and Decided 9 asks that the resume line print on EVERY exit path.
+      exit_rule "handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)" failed
+      return 1
+    fi
+  else
+    log "no handoff in the record — the leg runs on the task file alone (the old path)"
+  fi
+
   # The pre-flight ran in `ask`; the port may have changed hands since. `stop` is the
   # first verb, and stopping a hand-started engine is the harm the operator took — so the
   # same rule `restore_em` applies is applied here, before the verb rather than after.
@@ -1284,7 +1314,8 @@ cmd_unhold() {
 
 cmd_ask() {
   WHO="ask"
-  local dry=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}" mode=return arg
+  local dry=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}"
+  local mode=return handoff="" arg
   while [ $# -gt 0 ]; do
     arg="$1"
     shift
@@ -1292,6 +1323,7 @@ cmd_ask() {
       --dry-run) dry=1 ;;
       --role) role="$1"; shift ;;
       --task) task="$1"; shift ;;
+      --handoff) handoff="$1"; shift ;;
       --repo) repo="$1"; shift ;;
       --deadline) deadline="$1"; shift ;;
       --mode) mode="$1"; shift ;;
@@ -1351,7 +1383,7 @@ cmd_ask() {
   log "pibar $ID — schema B, one provider $PROVIDER on :$PORT"
 
   preflight || return $?
-  leg_preflight "$role" "$task" || return $?
+  leg_preflight "$role" "$task" "$handoff" || return $?
 
   local key id
   key=$(key_of)
@@ -1391,6 +1423,7 @@ cmd_ask() {
 
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
+    "request.handoff_file=$handoff" \
     "request.deadline_s=$deadline" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
@@ -1434,8 +1467,8 @@ sd_target_preview() {
 }
 
 # The leg's own surface, checked while stopping EM is still a decision and not a fact.
-leg_preflight() { # role, task file
-  local role="$1" task="$2" err="$HOME_DIR/profile.err"
+leg_preflight() { # role, task file, handoff file
+  local role="$1" task="$2" handoff="${3:-}" err="$HOME_DIR/profile.err"
   if [ ! -f "$FINISH_EXT" ]; then
     log "PRECHECK FAIL  no finish extension at $FINISH_EXT"
     log "  a leg with no finish tool has no way to hand a RESULT back, so the fork has nothing to read"
@@ -1452,7 +1485,15 @@ leg_preflight() { # role, task file
     log "PRECHECK FAIL  the task file is not readable: $task"
     return 8
   fi
-  log "PRECHECK  leg ok — profile for $role, finish extension, task ${task:-none: the brief goes into the pane by hand}"
+  # The handoff is RECORDED here and CHECKED in `run`, at the boundary: the writer asked
+  # the linter before it wrote the file, and the leg asks again because a hand may have
+  # typed it since. `ask` holding no copy of the rule is the point — see `cmd_handoff`.
+  if [ -n "$handoff" ] && [ ! -r "$handoff" ]; then
+    log "PRECHECK FAIL  the handoff is not readable: $handoff"
+    log "  write it first, or ask without it: pibar handoff - writes nothing, it only checks"
+    return 8
+  fi
+  log "PRECHECK  leg ok — profile for $role, finish extension, task ${task:-none: the brief goes into the pane by hand}, handoff ${handoff:-none}"
   return 0
 }
 
@@ -1472,6 +1513,7 @@ cmd_status() {
     echo "  phase    $(st phase)  ($(st phase_at))"
     echo "  lease    $(st lease.holder)  expires $(st lease.expires_at)"
     echo "  role     $(st request.role)  repo $(st request.repo)"
+    echo "  handoff  $(st request.handoff_file)  task $(st request.task_file)"
     echo "  parent   $(st parent.session_id)  tmux $(st parent.tmux)"
     echo "  leg      $(st request.mode) role $(st request.role) deadline $(st request.deadline_s)s  end $(st sd.end)"
     echo "  window   $(st sd.window)  log $(st sd.log)"
@@ -1648,8 +1690,41 @@ cmd_main() {
   exec "$PI" --provider "$provider" --model "$MAIN_MODEL" "$@"
 }
 
+# ------------------------------------------------------------------- the handoff
+
+# The handoff linter is `lib/handoff.py`, and this is the FIRST of its two callers: the
+# writer (T4b) and the human ask the SAME program, before the file is written, that `run`
+# asks again at the boundary. This function holds no rule of its own — it resolves the
+# repo the pointers live in and execs the checker, so the exit code and the reasons are
+# the checker's, unchanged. A second implementation of the shape is the defect
+# `lib/result.py` documents, and here the two sides of the drift would be a draft and a
+# swap: the brief passes the writer and fails the leg, with an engine stopped in between.
+cmd_handoff() {
+  local repo="$PWD" file="" arg
+  while [ $# -gt 0 ]; do
+    arg="$1"
+    shift
+    case "$arg" in
+      --repo) [ $# -gt 0 ] || { echo "pibar handoff: --repo wants a directory" >&2; return 2; }
+              repo="$1"; shift ;;
+      -) file="-" ;;
+      example) file="example" ;;
+      -*) echo "pibar handoff: unknown argument $arg" >&2; return 2 ;;
+      *) file="$arg" ;;
+    esac
+  done
+  if [ "$file" = example ]; then
+    exec "$PY" "$LIB/handoff.py" example
+  fi
+  [ -n "$file" ] || {
+    echo "pibar handoff: wants FILE, - (stdin), or example" >&2
+    return 2
+  }
+  exec "$PY" "$LIB/handoff.py" check "$file" --repo "$repo"
+}
+
 usage() {
-  sed -n '4,11p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,12p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:
@@ -1688,6 +1763,7 @@ main() {
     stop-jobs) cmd_stop_jobs ;;
     restore) cmd_restore "$@" ;;
     main) cmd_main "$@" ;;
+    handoff) cmd_handoff "$@" ;;
     help | -h | --help) usage ;;
     *) echo "pibar: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
   esac
