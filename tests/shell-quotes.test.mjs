@@ -118,11 +118,19 @@ function scanLine(line, frames, lineNo, raw, hits, boundaryAtZero) {
   // is not. A known limit sits beside this: a heredoc OPENED on a line that ends in `\`
   // splices the next line into the COMMAND, so this model treats that line as body.
   const trailing = trailingBackslashes(line);
-  const lastChar = trailing % 2 === 1 ? line.slice(0, line.length - trailing).slice(-1) : "";
-  const spliceBoundary = lastChar === "" ? true
+  const splices = trailing % 2 === 1;
+  // A run of backslashes is PAIRED, not read whole: `\\\` is two literal backslashes plus a
+  // continuation, so the spliced-in line inherits a literal `\`, which is never a word
+  // boundary — `#` after it is not a comment and the backtick runs (run under bash: it
+  // prints `a \#` and executes boom). Only a run of exactly ONE backslash inherits the
+  // character before it, and that character carries the `)`-rule above.
+  const lastChar = trailing === 1 ? line.slice(0, line.length - 1).slice(-1) : "";
+  const spliceBoundary = !splices ? true
+    : trailing > 1 ? false // a literal `\` is inherited, and it is never a word boundary
+    : lastChar === "" ? true
     : lastChar === ")" ? !closedSubst
     : /[\s;|&(`]/.test(lastChar);
-  return { opened, splices: trailing % 2 === 1, spliceBoundary };
+  return { opened, splices, spliceBoundary };
 }
 
 /** Parse a heredoc operator starting just after its `<<`. */
@@ -286,6 +294,11 @@ test("the scanner catches the two shapes that shipped, and stays quiet about the
     // `)`-rule: `(echo a)\` + "# …" is a comment (bash prints `a`, runs nothing), while
     // `x=$(echo a)\` + "# …" is not (bash runs boom). Both spliced forms executed under bash;
     // the in-line twins above pin the same rule without the continuation.
+    // Backslashes at EOL are PAIRED, not read whole: `\\\` is two literal backslashes plus a
+    // continuation, so the spliced line inherits a literal `\` — never a word boundary, so
+    // the `#` is not a comment and the backtick runs (run under bash: prints `a \#`, executes
+    // boom). Reading the whole run as one escape was a false negative.
+    { want: ["command-substitution"], src: 'echo a \\\\\\\n# `boom`\n' },
     { want: [], src: '(echo a)\\\n# `boom`\n' },
     { want: ["command-substitution"], src: 'x=$(echo a)\\\n# `boom`\n' },
     // A heredoc that never terminates is the scanner losing its place, and it is reported
