@@ -13,6 +13,16 @@
 # window; when it ends, `tmux attach` and run the resume line it prints.
 #   (measured 25 Nov: the whole L1 swap, ED's cold load included, was 37s)
 #
+# THE SC1 BLOCK (on by default for a real L1; `--no-sc1` skips it): the swap is also the
+# only place the SSD prefix cache can be seen across a process change, so the runner
+# measures it — a prompt THIS script owns, byte-identical on both sides of the swap, is
+# warmed on EM before the stop and asked again of the process that comes back, with the
+# engine's own counters snapshotted at both ends and the first post-restore request's
+# `input / cached / TTFT` printed off the serve log. It is what tells a cache that lost
+# the states from a client that stopped asking for them; see the block for the verdict
+# table. `--sc1-report` re-reads the marks of the last run, read-only, for SM's own first
+# request after the resume line.
+#
 # WHERE the shell sits — `ask` names the SD window's tmux target off $TMUX, so:
 #   * run it in a NEW WINDOW (Ctrl-b c) of the tmux SESSION SM is in — on this box SM's
 #     `pi` runs in session `pi` (its WINDOW is auto-named `node`; the session is what
@@ -31,10 +41,18 @@
 #   options: --repo DIR (default ~/.tools/webuicat)  --session ID (the resume line)
 #            --yes (skip the prompt)  --timeout S (per phase, default 1500)
 #            --leg-deadline S (the delegate leg's budget, default 300)
+#            --no-sc1 (skip the prefix-cache block)  --sc1-tokens S (its prompt size,
+#                        default 24000 tokens ~= 18 s of prefill on EM; raise it to
+#                        80000 to sit in the same regime as a real SM session)
 #            --selftest  rehearse the L2 trigger against a synthetic request: no
 #                        pibar, no engine, no job — run this before the real thing
 #            --try-main  LAST: hand this terminal to `pibar main` for real, so the
 #                        PB2 line is proven by an actual session opening on EM
+#   tests/live/pibar-l1l2.sh --sc1-report  read-only: the last run's marks, the requests
+#                        it has served since, and the counters now
+#   tests/live/pibar-l1l2.sh --sc1-probe   the SC1 block with NO swap: warm the prompt and
+#                        read it back. Stops nothing, so it proves the plumbing (key,
+#                        model, prefix, counters, verdict printer) and nothing else.
 #
 # NOT part of `npm test` (its glob is tests/*.test.mjs): a live gate needs the real
 # engine, a real launchd job, and a human; on PASS it prints the gate line + log path.
@@ -68,6 +86,11 @@ PHASE_TIMEOUT=1500
 # reviewer profile's deadlineMs (2.5 h) is what the leg gets if nothing bounds it.
 LEG_DEADLINE=300
 POLL=2
+# The prefix-cache block (SC1): on for a real L1, off for dry runs and for --no-sc1.
+SC1=1
+SC1_TOKENS=24000
+SC1_REPORT=0
+SC1_PROBE=0
 
 RUN_DIR="$HOME/Tmp/logs"
 TS=$(date +%Y-%m-%d-%H%M%S)
@@ -93,7 +116,11 @@ while [ $# -gt 0 ]; do
     --session)   SESSION="${2:-}"; shift 2 ;;
     --timeout)   PHASE_TIMEOUT="${2:-}"; shift 2 ;;
     --leg-deadline) LEG_DEADLINE="${2:-}"; shift 2 ;;
-    -h|--help)   sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --no-sc1)    SC1=0; shift ;;
+    --sc1-tokens) SC1_TOKENS="${2:-}"; shift 2 ;;
+    --sc1-report) SC1_REPORT=1; shift ;;
+    --sc1-probe) SC1_PROBE=1; shift ;;
+    -h|--help)   sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)           die "unknown argument '$1' (see --help)" ;;
   esac
 done
@@ -130,6 +157,298 @@ phase_of() {
   # fact logs and a lease, and the phase is a fact. The merge in state.py is the only
   # place that knows where it is, and a grep here would read the wrong file.
   python3 "$STATE_PY" get "$f" phase 2>/dev/null
+}
+
+# ------------------------------------------------------------- the SC1 block
+#
+# A swap is the one moment this box can be asked: did the SSD prefix cache survive the
+# process change, and if the answer is no, WHO lost it? Two candidates survive the 26 Nov
+# probe and they are told apart by which side of the request the state went missing on:
+#
+#   (a) the engine had nothing to give — the KV is written behind the request, and the new
+#       process started before the index held the states this session had earned;
+#   (b) the engine had them and the request did not ask for them — the client re-rendered
+#       the front of the prompt, and the cache is a strict prefix chain, so one changed
+#       token at the front costs every token behind it.
+#
+# The control is a prompt THIS script owns: random bytes, written once, sent twice before
+# the stop and once after, with nothing in between touching it. No client renders it, so
+# its front cannot have drifted, and it is fresh per run so the disk cannot already be
+# holding it from an earlier run:
+#
+#   it comes back from disk while SM's session misses  ->  (b): the engine carried a
+#       byte-identical prefix across the same swap, so the miss is in what the client sent;
+#   it misses and `taken_back.states` is 0              ->  (a): nothing was in the index
+#       when the request arrived;
+#   it misses and `taken_back.states` is not 0          ->  the states stood in the index
+#       and the request found none of them: the key, not the write and not the client;
+#   it hits PARTLY (0 < cached < prompt)                ->  the chain broke at token
+#       `cached`: that number names where the two renders diverged.
+#
+# The counters say the same story from the engine's side: `written_bytes` and the state
+# publications moving across the warm is the write happening while the process is still
+# alive to do it; `taken_back` at the new process's first snapshot is the states standing
+# in the index when it arrived; `kv_restores` and `read_bytes` moving on the first request
+# are the read path firing at all. `capture_cuts` and `disk_state_publications` are NOT
+# among them: they stay 0 on a run that demonstrably writes and reads states.
+#
+# Cost: one prefill of ~$SC1_TOKENS tokens before the swap (~12 s at 24 k) and one read
+# after it. Everything here is read-only against the engine except that one request.
+
+# The counters SC1 reads, one per line, in the order the snapshot files hold them: the
+# two files of a pair are pasted side by side, so the order is the contract.
+SC1_COUNTERS="cache.hits
+cache.cold_misses
+cache.kv_hit_tokens
+cache.kv_disk_hit_tokens
+cache.lost_state_misses
+cache.replay_state_publications
+cache.checkpoint_publications
+disk.kv_restores
+disk.kv_restore_failures
+disk.read_bytes
+disk.written_bytes
+disk.kv_copies
+disk.used_bytes
+disk.writes_gated
+disk.write_behind.waiting
+disk.write_behind.durable
+disk.taken_back.states
+disk.taken_back.kv_blocks
+disk.taken_back.left_behind"
+SC1_DIR="$RUN_DIR/sc1"
+SC1_KEY="" SC1_BASE="" SC1_MODEL="" SC1_PREFIX="" SC1_MARK="" SERVE_LOG=""
+SC1_LAST_SNAP="" SC1_S0="" SC1_S1="" SC1_S2="" SC1_S3=""
+SC1_ASK_PROMPT="" SC1_ASK_CACHED="" SC1_ASK_SRC="" SC1_ASK_LABEL=""
+
+sc1_init() { # the HTTP side of the box: key, base, model, serve log
+  SC1_KEY=$("$CTL/splash-ctl" key --show "$PORT" 2>/dev/null | head -1)
+  [ -n "$SC1_KEY" ] || { ylw "  sc1: no API key for :$PORT (splash-ctl key --show)"; return 1; }
+  SC1_BASE="http://127.0.0.1:$PORT"
+  SERVE_LOG=$(ctl_status | awk '/^log/{print $2}')
+  SC1_MODEL=$(curl -s -m 5 -H "Authorization: Bearer $SC1_KEY" "$SC1_BASE/v1/models" \
+    | python3 -c "import json,sys;print(json.load(sys.stdin)['data'][0]['id'])" 2>/dev/null)
+  [ -n "$SC1_MODEL" ] || { ylw "  sc1: :$PORT answers no /v1/models"; return 1; }
+  mkdir -p "$SC1_DIR" || { ylw "  sc1: cannot write $SC1_DIR"; return 1; }
+  SC1_MARK="$SC1_DIR/last.mark"
+  say "engine   :$PORT $SC1_MODEL  (log $SERVE_LOG)"
+  return 0
+}
+
+sc1_status() { # -> "name<TAB>value" lines in SC1_COUNTERS order; non-zero, no answer
+  curl -s -m 10 -H "Authorization: Bearer $SC1_KEY" "$SC1_BASE/status" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(1)
+for path in sys.argv[1].splitlines():
+    cur = d
+    for part in path.split("."):
+        cur = cur.get(part) if isinstance(cur, dict) else None
+        if cur is None:
+            break
+    print("%s\t%s" % (path, "?" if cur is None else cur))
+' "$SC1_COUNTERS"
+}
+
+sc1_val() { awk -F'\t' -v k="$2" '$1==k{print $2; exit}' "$1"; }
+# A counter that answered `?` (or nothing) is not a number, and bash arithmetic on an
+# empty string is a syntax error in the middle of a verdict: name it 0 and say so above.
+sc1_num() { local v; v=$(sc1_val "$1" "$2"); case "$v" in '' | *[!0-9]*) printf '0' ;; *) printf '%s' "$v" ;; esac; }
+
+sc1_took_back() { # the startup line the CURRENT process printed about the disk it adopted
+  [ -n "$SERVE_LOG" ] && [ -f "$SERVE_LOG" ] || { printf '(no serve log)'; return 0; }
+  grep 'took back' "$SERVE_LOG" | tail -1 | sed 's/.*Persistent cache/Persistent cache/'
+}
+
+sc1_snap() { # label — the counters, to the log and to the file the delta reads
+  local f="$SC1_DIR/$1.tsv"
+  if ! sc1_status >"$f"; then
+    red "  sc1: /status did not answer — no snapshot for '$1'"
+    SC1_LAST_SNAP=""
+    return 1
+  fi
+  SC1_LAST_SNAP="$f"
+  hdr "SC1 counters — $1"
+  awk -F'\t' '{printf "  %-34s %s\n", $1, $2}' "$f"
+  say "  adopted at start: $(sc1_took_back)"
+  return 0
+}
+
+sc1_delta() { # before.tsv, after.tsv, label — what moved between two snapshots
+  local a="$1" b="$2"
+  [ -s "$a" ] && [ -s "$b" ] || { ylw "  sc1: a snapshot is missing, no delta for '$3'"; return 1; }
+  hdr "SC1 delta — $3"
+  paste -d'\t' "$a" "$b" | awk -F'\t' '{
+    d = ($2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/) ? ($4 - $2) : "";
+    printf "  %-34s %s -> %s%s\n", $1, $2, $4, (d == "" ? "" : sprintf("  (%+d)", d)) }'
+}
+
+sc1_prefix() { # a prompt this run owns alone: random per run, unique lines per file
+  SC1_PREFIX="$SC1_DIR/prefix-$TS.txt"
+  # The engine's tokenizer decides the token count; this filler measures ~2.45 characters
+  # a token on this box (a 96 kB file came back as 39,197 tokens), so the file is sized
+  # from that and the number printed by `sc1_ask` is the one that is true.
+  python3 - "$SC1_PREFIX" "$SC1_TOKENS" "$TS" <<'PY'
+import random, sys
+path, want, seed = sys.argv[1], int(sys.argv[2]) * 245 // 100, sys.argv[3]
+random.seed(seed)
+words = ("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike "
+         "november oscar papa quebec romeo sierra tango uniform victor whiskey xray "
+         "yankee zulu").split()
+out, n = [], 0
+while n < want:
+    line = "sc1 %s line %05d: %s" % (seed, len(out),
+                                     " ".join(random.choice(words) for _ in range(14)))
+    out.append(line)
+    n += len(line)
+open(path, "w").write("\n".join(out) + "\n")
+PY
+  [ -s "$SC1_PREFIX" ] || { red "  sc1: the prefix file came out empty"; return 1; }
+  say "prefix   $SC1_PREFIX ($(wc -l <"$SC1_PREFIX" | tr -d ' ') lines, fresh bytes for this run)"
+}
+
+sc1_ask() { # label — the same bytes, and the engine's own answer about where they came from
+  local label="$1" body resp t0 t1 rc
+  body=$(python3 - "$SC1_MODEL" "$SC1_PREFIX" <<'PY'
+import json, sys
+print(json.dumps({"model": sys.argv[1], "temperature": 0, "max_tokens": 1, "stream": False,
+                  "messages": [{"role": "user", "content": open(sys.argv[2]).read()}]}))
+PY
+)
+  t0=$(date +%s)
+  resp=$(curl -s -m 300 -H "Authorization: Bearer $SC1_KEY" -H 'content-type: application/json' \
+         "$SC1_BASE/v1/chat/completions" -d "$body")
+  rc=$?; t1=$(date +%s)
+  if [ "$rc" != 0 ] || ! printf '%s\n' "$resp" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+u = d.get("usage", {}) or {}
+p = u.get("prompt_tokens_details", {}) or {}
+print("  %-26s prompt %-8s cached %-8s prefix %-8s state_source %-8s wall %ss"
+      % (sys.argv[1], u.get("prompt_tokens", "?"), p.get("cached_tokens", "?"),
+         p.get("prefix_tokens", "?"), p.get("state_source") or "null", sys.argv[2]))
+' "$label" "$((t1 - t0))"; then
+    red "  sc1: '$label' got no usable answer: $(printf '%s' "$resp" | head -c 160)"
+    return 1
+  fi
+  if [ "$label" = "$SC1_ASK_LABEL" ]; then
+    SC1_ASK_PROMPT=$(printf '%s\n' "$resp" | python3 -c \
+      'import json,sys;d=json.load(sys.stdin);u=d.get("usage",{})or{};print(u.get("prompt_tokens","0"))' 2>/dev/null)
+    SC1_ASK_CACHED=$(printf '%s\n' "$resp" | python3 -c \
+      'import json,sys;d=json.load(sys.stdin);u=d.get("usage",{})or{};p=u.get("prompt_tokens_details",{})or{};print(p.get("cached_tokens","0"))' 2>/dev/null)
+    SC1_ASK_SRC=$(printf '%s\n' "$resp" | python3 -c \
+      'import json,sys;d=json.load(sys.stdin);u=d.get("usage",{})or{};p=u.get("prompt_tokens_details",{})or{};print(p.get("state_source") or "null")' 2>/dev/null)
+  fi
+  return 0
+}
+
+# The serve log is where a request's own cost lives, per request: `Done · request N ·
+# input · cached · TTFT`. The mark is where the log stood the moment EM came back, so
+# everything after it is a post-restore request — the probe's and SM's, in that order.
+sc1_mark() {
+  [ -n "$SERVE_LOG" ] && [ -f "$SERVE_LOG" ] || { ylw "  sc1: no serve log to mark"; return 1; }
+  printf '%s\t%s\t%s\n' "$SERVE_LOG" "$(wc -c <"$SERVE_LOG" | tr -d ' ')" "$(date +%s)" >"$SC1_MARK"
+  say "mark     $SC1_MARK (byte $(awk -F'\t' '{print $2}' "$SC1_MARK") of $SERVE_LOG)"
+}
+
+sc1_since() { # the request lines the restored engine has served since the mark
+  local log off
+  [ -s "$SC1_MARK" ] || { ylw "  sc1: no mark from a past run ($SC1_MARK)"; return 1; }
+  IFS=$'\t' read -r log off _ <"$SC1_MARK"
+  [ -f "$log" ] || { red "  sc1: the marked log is gone ($log)"; return 1; }
+  # The mark can land mid-line, so the first line it cuts may be lost: the probe's own
+  # request is asked for by name above, and this is here for the requests nobody owns.
+  tail -c "+$((off + 1))" "$log" | grep -E 'Done · request|Started · request' | head -10
+}
+
+sc1_verdict() {
+  hdr "SC1 — what the block above says"
+  local wrote pubs took cached prompt
+  wrote=0; pubs=0; took='?'
+  if [ -n "$SC1_S0" ] && [ -n "$SC1_S1" ]; then
+    wrote=$(( $(sc1_num "$SC1_S1" disk.written_bytes) - $(sc1_num "$SC1_S0" disk.written_bytes) ))
+    pubs=$(( $(sc1_num "$SC1_S1" cache.checkpoint_publications) + $(sc1_num "$SC1_S1" cache.replay_state_publications) \
+            - $(sc1_num "$SC1_S0" cache.checkpoint_publications) - $(sc1_num "$SC1_S0" cache.replay_state_publications) ))
+  fi
+  [ -n "$SC1_S2" ] && took=$(sc1_val "$SC1_S2" disk.taken_back.states)
+  prompt="${SC1_ASK_PROMPT:-0}"; cached="${SC1_ASK_CACHED:-0}"
+  say "  the warm wrote   $wrote bytes, $pubs state publication(s)"
+  say "  the new process  adopted ${took:-?} states at its start"
+  say "  the same prefix  read back $cached of $prompt tokens, state_source ${SC1_ASK_SRC:-?}"
+  case "$SC1_ASK_SRC" in
+    disk)
+      grn "  VERDICT: the byte-identical prefix came back off the DISK across the swap."
+      say "  The engine's write and read path carried a prefix no client rendered, so a miss"
+      say "  on SM's own first request is not the cache losing the states — it is the front of"
+      say "  that prompt not being the front that was written down: candidate (b)."
+      say "  Read SM's line below (--sc1-report after the resume) for the cost it paid."
+      ;;
+    *)
+      if [ "$cached" = "0" ]; then
+        if [ "$took" = "0" ]; then
+          grn "  VERDICT: nothing was in the index when the request arrived — candidate (a)."
+          say "  written_bytes moved $wrote across the warm; the new process adopted 0 states."
+        else
+          grn "  VERDICT: $took states stood in the index and the request found none of them."
+          say "  Neither the write (it happened) nor the client (these bytes never changed) —"
+          say "  the miss is in the KEY: what the new process indexed them under."
+        fi
+      else
+        grn "  VERDICT: a partial hit — the chain broke at token $cached of $prompt."
+        say "  That number is where the two renders diverge; compare it with the size of"
+        say "  system+tools (this box has answered 8,288 there more than once)."
+      fi
+      ;;
+  esac
+}
+
+sc1_pre() { # before the swap: warm the prompt, and write down what the engine says now
+  hdr "SC1 — before the swap (warm a prompt the engine has never seen)"
+  if ! sc1_init; then SC1=0; return 0; fi
+  sc1_prefix || { SC1=0; return 0; }
+  sc1_snap "before the warm"; SC1_S0="$SC1_LAST_SNAP"
+  SC1_ASK_LABEL="warm 1 (builds the prefix)"; sc1_ask "$SC1_ASK_LABEL"
+  SC1_ASK_LABEL="warm 2 (should be a RAM hit)"; sc1_ask "$SC1_ASK_LABEL"
+  sc1_snap "before the stop"; SC1_S1="$SC1_LAST_SNAP"
+  sc1_delta "$SC1_S0" "$SC1_S1" "what the warm wrote down"
+}
+
+sc1_post() { # after EM is back: the same bytes, a process that never saw them
+  hdr "SC1 — after the restore (the same bytes, a process that never saw them)"
+  [ "$SC1" = 1 ] || { say "  sc1: skipped above, nothing to read back"; return 0; }
+  if ! port_ready; then red "  :$PORT is not READY — nothing to ask"; return 1; fi
+  case "$(port_model)" in
+    *Flash-Next*) ;;
+    *) ylw "  :$PORT serves $(port_model), not EM — the SC1 read is skipped"; return 1 ;;
+  esac
+  sc1_mark
+  sc1_snap "just after the restore, before any request"; SC1_S2="$SC1_LAST_SNAP"
+  SC1_ASK_LABEL="same prefix, new process"; sc1_ask "$SC1_ASK_LABEL"
+  sc1_snap "after that request"; SC1_S3="$SC1_LAST_SNAP"
+  sc1_delta "$SC1_S2" "$SC1_S3" "what the first post-restore request read"
+  sc1_verdict
+  hdr "SC1 — the first requests the restored engine served"
+  sc1_since || true
+  say "SM's own first request lands here after you press Enter on the resume line:"
+  say "  $0 --sc1-report   (read-only, any time)"
+}
+
+# Read-only: the marks of the last real run, and everything the restored engine has
+# served since. This is how SM's OWN first post-restore request gets read — the one
+# number the header costs, and it cannot be read before the human resumes SM.
+sc1_report() {
+  hdr "SC1 report — the last run's marks (read-only)"
+  sc1_init || die "no engine to ask"
+  if [ -s "$SC1_MARK" ]; then
+    say "mark     $SC1_MARK ($(awk -F'\t' '{print $2}' "$SC1_MARK") bytes in, at $(awk -F'\t' '{print $3}' "$SC1_MARK"))"
+    hdr "requests since the mark"
+    sc1_since || true
+  else
+    ylw "  no mark file at $SC1_MARK — run the gate first (--only L1)"
+  fi
+  sc1_snap "right now"
 }
 
 show_box() {
@@ -247,6 +566,24 @@ watch_phase() { # id, fire-kill(0/1), timeout
   done
 }
 
+# The block rehearsed without the swap: every code path it has, and no engine verb. A
+# hit here proves nothing about a restart (the process never changed) — it proves the
+# numbers a real run will print are read from the right places.
+sc1_probe() {
+  hdr "SC1 --sc1-probe — warm and read back, NOTHING is stopped"
+  sc1_pre
+  [ "$SC1" = 1 ] || die "the SC1 block could not reach the engine (above)"
+  sc1_mark
+  sc1_snap "before the read-back"; SC1_S2="$SC1_LAST_SNAP"
+  SC1_ASK_LABEL="same prefix, same process"; sc1_ask "$SC1_ASK_LABEL"
+  sc1_snap "after that request"; SC1_S3="$SC1_LAST_SNAP"
+  sc1_delta "$SC1_S2" "$SC1_S3" "what the read-back read"
+  hdr "SC1 --sc1-probe: nothing was stopped, so the answer above is NOT evidence about a swap"
+  say "what it did prove: the key, the model, the prefix file, the counter block, the"
+  say "serve-log mark, and that the verdict printer has numbers to print."
+  say "the real thing: $0 --only L1   then   $0 --sc1-report"
+}
+
 # -------------------------------------------------------------------- verdicts
 
 PASS="" FAIL=""
@@ -304,6 +641,10 @@ run_phase() { # L1|L2
   local name="$1" out id rc fire=0
   [ "$name" = L2 ] && fire=1
   hdr "$name — pibar ask (repo $REPO)"
+  # SC1's pre-swap half has to land while EM is still the process holding the warm
+  # prefix, which means before `ask` submits: the run stops the engine the moment it
+  # starts. It is read-only against the engine apart from the two warm requests.
+  if [ "$name" = L1 ] && [ "$SC1" = 1 ] && [ "$DRY" = 0 ]; then sc1_pre; fi
   set -- ask --repo "$REPO" --deadline "$LEG_DEADLINE"
   [ -n "$SESSION" ] && set -- "$@" --session "$SESSION"
   [ "$DRY" = 1 ] && set -- "$@" --dry-run
@@ -326,6 +667,12 @@ run_phase() { # L1|L2
     FAIL="$FAIL
   FAIL  $name: no terminal phase within ${PHASE_TIMEOUT}s"
     return 1
+  fi
+  # The read-back runs first, before the verdict greps the log: EM is up NOW, and every
+  # second before the probe request is a second the restored cache sits untouched.
+  if [ "$name" = L1 ] && [ "$DRY" = 0 ]; then
+    sc1_post || FAIL="$FAIL
+  FAIL  SC1: the post-restore read-back did not run"
   fi
   if [ "$name" = L1 ]; then verdict_L1 "$id"; else verdict_L2 "$id"; fi
 }
@@ -421,6 +768,16 @@ if [ "$SELFTEST" = 1 ]; then
 fi
 
 show_box
+
+if [ "$SC1_REPORT" = 1 ]; then
+  sc1_report
+  exit 0
+fi
+
+if [ "$SC1_PROBE" = 1 ]; then
+  sc1_probe
+  exit 0
+fi
 
 if [ "$CHECK" = 1 ]; then
   hdr "--check: nothing was started, no engine was touched"
