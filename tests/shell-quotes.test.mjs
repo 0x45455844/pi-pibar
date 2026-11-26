@@ -26,6 +26,14 @@ import { test } from "node:test";
 
 const REPO = resolve(import.meta.dirname, "..");
 
+/** How many backslashes the line ends with; an ODD run means the last one escapes the
+ *  newline, so bash splices the next line into this one. */
+function trailingBackslashes(line) {
+  let n = 0;
+  while (line.length > n && line[line.length - 1 - n] === "\\") n++;
+  return n;
+}
+
 /**
  * One pass over one line, with the string state CARRIED IN from the line before.
  *
@@ -47,6 +55,7 @@ function scanLine(line, frames, lineNo, raw, hits, boundaryAtZero) {
   const opened = [];                   // every heredoc this line opens, in operator order
   let wasEscaped = false;              // the previous character was consumed by a `\` escape
   let substClose = false;              // the previous `)` closed a `$(`, not a `(` group
+  let closedSubst = false;             // ... and nothing structural has happened since
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     const prevEscaped = wasEscaped;
@@ -62,6 +71,7 @@ function scanLine(line, frames, lineNo, raw, hits, boundaryAtZero) {
       : (!prevEscaped && (/[\s;|&(`]/.test(line[i - 1])
         || (line[i - 1] === ")" && !substClose)));
     substClose = false;
+    closedSubst = false;
     if (c === "#" && !cur.inD && atWordStart) break;
     if (c === '"') { cur.inD = !cur.inD; continue; }
     if (c === "'" && !cur.inD) { cur.inS = true; continue; } // inside "..." an apostrophe is literal
@@ -74,7 +84,9 @@ function scanLine(line, frames, lineNo, raw, hits, boundaryAtZero) {
     if (c === "(" && !cur.inD) { cur.paren++; continue; }
     if (c === ")") {
       if (cur.paren > 0) { cur.paren--; substClose = false; }
-      else if (frames.length > 1 && !cur.inD) { frames.pop(); cur = frames[frames.length - 1]; substClose = true; }
+      else if (frames.length > 1 && !cur.inD) {
+        frames.pop(); cur = frames[frames.length - 1]; substClose = true; closedSubst = true;
+      }
       else if (frames.length > 1) { cur.paren = 0; substClose = false; }
       else { substClose = false; } // a stray `)` in outer code — a `case` pattern's `*)`
       continue;
@@ -98,7 +110,19 @@ function scanLine(line, frames, lineNo, raw, hits, boundaryAtZero) {
       continue;
     }
   }
-  return opened;
+  // What a `#` at column 0 of a SPLICED-IN line would see. A trailing odd run of
+  // backslashes removes the newline, so the next line does not start a new word — and the
+  // character it inherits is the one before the backslashes, with the same rule as inside a
+  // line: `)` is a boundary only when it closed a `(` group, never when it closed a `$(`.
+  // Bash, both spliced forms run: `(echo a)\` + "# …" is a comment, `x=$(echo a)\` + "# …"
+  // is not. A known limit sits beside this: a heredoc OPENED on a line that ends in `\`
+  // splices the next line into the COMMAND, so this model treats that line as body.
+  const trailing = trailingBackslashes(line);
+  const lastChar = trailing % 2 === 1 ? line.slice(0, line.length - trailing).slice(-1) : "";
+  const spliceBoundary = lastChar === "" ? true
+    : lastChar === ")" ? !closedSubst
+    : /[\s;|&(`]/.test(lastChar);
+  return { opened, splices: trailing % 2 === 1, spliceBoundary };
 }
 
 /** Parse a heredoc operator starting just after its `<<`. */
@@ -135,15 +159,8 @@ export function expandableBackticks(text, name) {
   // `echo a#`v1``, where the `#` follows a letter and so does not open a comment —
   // and the backtick runs (probed under bash). Inside a single-quoted string the backslash
   // is literal and the newline survives, so nothing splices.
-  let prevCode = null;
-  let prevInS = false;
-  const trailingBackslashes = (line) => {
-    let n = 0;
-    while (line.length > n && line[line.length - 1 - n] === "\\") n++;
-    return n;
-  };
-  // an odd count means the last one escapes the newline
-  const splicesInto = (line) => trailingBackslashes(line) % 2 === 1;
+  let prevSplice = false;   // the previous code line ended in `\`, so this one is spliced in
+  let prevBoundary = true;  // ... and this is whether the character it inherits is a boundary
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const n = i + 1;
@@ -163,13 +180,14 @@ export function expandableBackticks(text, name) {
       }
       continue;
     }
-    const boundaryAtZero = prevCode === null || prevInS || !splicesInto(prevCode)
-      ? true
-      : /[\s;|&(`]/.test(prevCode.slice(-2, -1));
-    for (const h of scanLine(raw, frames, n, raw, hits, boundaryAtZero)) queue.push({ ...h, openedAt: n });
+    // Inside a single-quoted string the backslash is literal and the newline survives, so
+    // nothing splices and the next line starts a fresh word.
+    const boundaryAtZero = prevSplice && !frames[frames.length - 1].inS ? prevBoundary : true;
+    const out = scanLine(raw, frames, n, raw, hits, boundaryAtZero);
+    for (const h of out.opened) queue.push({ ...h, openedAt: n });
     heredoc = heredoc ?? queue.shift() ?? null;
-    prevCode = raw;
-    prevInS = frames[frames.length - 1].inS;
+    prevSplice = out.splices;
+    prevBoundary = out.spliceBoundary;
   }
   for (const open of [heredoc, ...queue].filter(Boolean)) {
     hits.push({ n: open.openedAt, kind: "unterminated-heredoc", line: lines[open.openedAt - 1] });
@@ -264,6 +282,12 @@ test("the scanner catches the two shapes that shipped, and stays quiet about the
     // which prints the body verbatim and never executes n4. Trimming the terminator here
     // used to close early and report a body line as code.
     { want: [], src: "cat <<'A'\nA   \n`n4`\nA\n" },
+    // A spliced-in line inherits the character before its backslashes, and with it the
+    // `)`-rule: `(echo a)\` + "# …" is a comment (bash prints `a`, runs nothing), while
+    // `x=$(echo a)\` + "# …" is not (bash runs boom). Both spliced forms executed under bash;
+    // the in-line twins above pin the same rule without the continuation.
+    { want: [], src: '(echo a)\\\n# `boom`\n' },
+    { want: ["command-substitution"], src: 'x=$(echo a)\\\n# `boom`\n' },
     // A heredoc that never terminates is the scanner losing its place, and it is reported
     // (here alongside the two real findings around it: the line before, and the body).
     { want: ["double-quoted-string", "heredoc-body", "unterminated-heredoc"],
