@@ -461,6 +461,28 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
   // marker is where the command came from.
   accepts(cut(GOOD(), gate,
     "- `python3 -m pytest -q -> 12 passed` (inherited: .gate)\n" + gate));
+
+  // R4-F1: the command waiver belongs to a stamp that SURVIVED, not to text that looks like
+  // one. These four reached the `continue` on shape alone and passed §4 with nothing
+  // measured and no gate verified — a hand can type any of them, and each was refused at
+  // 5cee94c, so this is a bypass my own position fix opened.
+  for (const shape of [
+    "- inherited: .",              // the path strips to nothing: no gate was named
+    "- (inherited: .",             // unclosed bracket AND an empty gate
+    "- (inherited: .no-such",      // unclosed bracket: no stamp, so no existence check
+    "- [inherited: .no-such",      // the same with a square bracket
+    "- (inherited: .gate]",        // R4-F2: the closer must match the opener
+    "- [inherited: .gate)",        // ... and a real gate does not excuse a mismatch
+  ]) {
+    const r = check(cut(GOOD(), gate, `${shape}\n` + gate));
+    assert.equal(r.status, 1, `${shape}: expected a refusal, got exit ${r.status}`);
+    assert.match(r.stderr, /no stamp|states a fact with no command/,
+      `${shape}: refused, but not for the §4 rules:\n${r.stderr}`);
+  }
+
+  // An absolute gate is not looked for inside the repo, and the message must not say it was.
+  refuses(cut(GOOD(), gate, "- inherited: /definitely/not/here/.gate\n" + gate),
+    /is not a file the leg can run .*looked for as written/);
 });
 
 test("a long number list does not hang the checker", () => {

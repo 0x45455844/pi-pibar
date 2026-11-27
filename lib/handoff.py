@@ -98,22 +98,30 @@ MEASURE = re.compile(r"[\w.-]+::\s*[^\s`]")
 #     - `the gate is inherited: .gate and it passed`
 # passed with nothing measured, because the span satisfied the command rule and the marker
 # waived the stamp. Prose ABOUT a gate is not a stamp ON a line.
-INHERITED = re.compile(r"\binherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
-INHERITED_LEAD = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
-INHERITED_PAREN = re.compile(r"[(\[]\s*inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*[)\]]", re.I)
+INHERITED = re.compile(r"\binherited:\s*[`'\"]*([^\s`'\",;)\]]+)", re.I)
+INHERITED_LEAD = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)\]]+)", re.I)
+# The closer must MATCH the opener (R4-F2): one character class for both brackets let
+# `(inherited: .gate]` read as a parenthetical of its own.
+INHERITED_PAREN = re.compile(
+    r"(?:\(\s*inherited:\s*[`'\"]*([^\s`'\",;)\]]+)[`'\"]*\s*\)"
+    r"|\[\s*inherited:\s*[`'\"]*([^\s`'\",;)\]]+)[`'\"]*\s*\])", re.I)
 # The line IS nothing but the stamp, so the command lives in the file it names and the
 # command rule is waived too. Trailing punctuation is allowed on EITHER side of the closing
 # quote (R3-F1: `- inherited: ".gate,"` was refused while `- inherited: .gate,` passed), and
 # the pattern is lazy so a sentence's own full stop does not end up inside the path.
 INHERITED_ONLY = re.compile(
-    r"^inherited:\s*[`'\"]*([^\s`'\",;)]+?)[.,;]?[`'\"]*[.,;]?\s*$", re.I)
+    r"^inherited:\s*[`'\"]*([^\s`'\",;)\]]+?)[.,;]?[`'\"]*[.,;]?\s*$", re.I)
 SURROUND = re.compile(r"^[(\[]\s*|\s*[)\]]\s*$")
 
 
 def gate_path(match):
     """The gate a stamp names, with the sentence's punctuation taken off its tail — so
-    `- inherited: .gate.` means `.gate`, the same file `- inherited: .gate` means."""
-    return match.group(1).rstrip(".,;") if match else ""
+    `- inherited: .gate.` means `.gate`, the same file `- inherited: .gate` means. The two
+    bracket alternations capture in different groups, so every group is asked."""
+    if not match:
+        return ""
+    named = [one for one in match.groups() if one]
+    return named[0].rstrip(".,;") if named else ""
 
 # Measurement-shaped: two digits or a decimal, not attached to a word (§4, T4a, Q6_K_XL),
 # not a port (:8100), not a version (1.2.3), not a date, not a `file:line` location.
@@ -657,10 +665,20 @@ def check(text, repo="."):
             if stamp:
                 counters["pointers"] += 1
                 if not os.path.isfile(resolve_path(repo, gate)):
+                    # "looked for as written" for an absolute path: resolve_path hands an
+                    # absolute path straight through, so naming the repo would point the
+                    # reader at a directory that was never searched (R4-F3).
+                    where = "as written" if os.path.isabs(gate) else f"from {repo}"
                     reasons.append(f"line {at} (§4 STATE): inherited: {gate} is not a file "
                                    "the leg can run — the gate this line inherits has to "
-                                   f"be there (looked for from {repo})")
-            if INHERITED_ONLY.match(SURROUND.sub("", stripped)):
+                                   f"be there (looked for {where})")
+            # The command waiver belongs to a stamp that SURVIVED: R4-F1 was a bypass where
+            # `- inherited: .` (path strips to nothing) and `- (inherited: .no-such` (an
+            # unclosed bracket, so no stamp at all) reached this `continue` on the shape of
+            # the text alone and passed §4 with nothing measured and no gate verified. A
+            # waiver keyed on how the line LOOKS is a waiver a hand can type; keyed on the
+            # stamp it has to be.
+            if stamp and INHERITED_ONLY.match(SURROUND.sub("", stripped)):
                 continue
             if not has_command(text):
                 reasons.append(f"line {at} (§4 STATE): {text[:56]!r} states a fact with no "
