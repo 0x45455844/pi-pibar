@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.4 KB → ok: the delegate leg came in; the launchd facts and the PB5
-     restatement went out, each measured in the code comment that acts on it (`job_submit`,
-     `job_write`, `job_remove`, `state.py`'s docstring). Check: ~/.pi/scripts/doc-budget -->
+     At 120 / 7.4 KB → ok: the verb-doc ruling came in as a clause in § Commands, so a new
+     verb costs a `bin/pibar` header line and no line here; the launchd facts and the PB5
+     restatement went out, each in the code comment that acts on it. Check: ~/.pi/scripts/doc-budget -->
 
 # pibar — the same-box conductor
 
@@ -81,10 +81,10 @@ verdict is PB5 reopened.
 ## Commands
 
 **`pibar help` is the command list** — the verbs, the escape hatches, and the seam
-defaults, printed from the header of `bin/pibar` so the two cannot disagree. What it
-cannot say: `run` and `guard` both refuse a request that already reads
-`done`/`failed`/`abandoned`, and `main [--print]` names provider and resolved model
-itself rather than going through an engine launcher.
+defaults, printed from the header of `bin/pibar` so the two cannot disagree. **A new verb
+costs a header line there, not a line here.** What it cannot say: `run` and `guard` both
+refuse a request that already reads `done`/`failed`/`abandoned`, and `main [--print]`
+names provider and resolved model itself rather than going through an engine launcher.
 
 Pre-flight refuses **before** stopping anything: a swap in flight or left stalled (exit 7,
 `doctor` reconciles), no engine binary on the job's PATH, no engine on the port, EM not on
