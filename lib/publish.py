@@ -367,6 +367,12 @@ def main(argv=None):
         print(f"publish.py: --repo {args.repo} is not a directory — the measures run "
               "there and its pointers are what the linter resolves", file=sys.stderr)
         return USAGE
+    # Resolved HERE, before the check that follows, so the value the check looks at is the
+    # value `write()` writes and the receipt records: a cwd carrying a newline would
+    # otherwise pass a check on the raw flag and still break the line the check exists to
+    # protect. `bin/pibar` resolves the same way before it compares a path against a
+    # receipt, and these are the two calls it mirrors (R3-D1).
+    args.out = os.path.abspath(os.path.expanduser(args.out))
     # Asked HERE, beside the other bad-call checks, and not in `write`: a path that can
     # never hold a receipt must be refused BEFORE the gate it would have measured (R2-D3 —
     # the check used to sit after `run_measures`, so a four-minute `npm test` ran, and then

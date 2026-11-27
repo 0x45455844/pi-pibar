@@ -31,7 +31,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { before, test } from "node:test";
@@ -545,6 +545,44 @@ test("a path that can never hold a receipt is refused BEFORE the gate runs", () 
   assert.match(r.stderr, /carries a newline or the 0x1f separator/);
   assert.ok(!existsSync(ran), "the measure ran anyway — the gate was spent on a refused call");
   assert.ok(!existsSync(home));
+});
+
+test("a relative --out is the same handoff as its absolute spelling", () => {
+  // R3-D1 [major]: the receipt RECORDS the resolved path while the verb compared it against
+  // the RAW --out, so every relative, `~`, or `..` spelling was "a different file" — the
+  // same-file refusal died, the stale-receipt branch became unreachable, and one handoff
+  // collected two receipts. Both sides are resolved now, by the same two calls publish.py
+  // makes. That is also why the expected path below is a realpath and not the temp root:
+  // under $TMPDIR the kernel's cwd is /private/var/... where $PWD says /var/...,
+  // and a $PWD splice would have reproduced the bug in the test instead of the tool.
+  const home = freshHome();
+  const rel = join(root, "rel");
+  mkdirSync(join(rel, "sub"), { recursive: true });
+  const target = join(rel, "review.md");
+  const base = ["--body", brief, "--scope", sha, "--measure", "gate::true"];
+  const receipts = () => readdirSync(join(home, "handoff"))
+    .filter((n) => n.endsWith(".json")).sort();
+
+  const first = penIn(home, [...base, "--out", "rel/review.md"], { cwd: root });
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(receipts(), ["review.json"], "one receipt, named after the file");
+  assert.equal(receipt(join(home, "handoff", "review.json")).handoff.path,
+               realpathSync(target), "the receipt records the RESOLVED path");
+
+  // The same file spelled through a `..`: recognised as the handoff it already wrote.
+  const again = penIn(home, [...base, "--out", "rel/sub/../review.md"], { cwd: root });
+  assert.equal(again.status, 1, `a re-write of the same file was allowed: ${again.stdout}`);
+  assert.match(again.stderr, /which is still there — one/);
+  assert.deepEqual(receipts(), ["review.json"], "and no second receipt was minted for it");
+
+  // And with the handoff deleted, the STALE branch — the one R2-D2 named and R3-D1 made
+  // unreachable for exactly this spelling.
+  rmSync(target);
+  const stale = penIn(home, [...base, "--out", "rel/./review.md"], { cwd: root });
+  assert.equal(stale.status, 1, `a stale receipt was not caught: ${stale.stdout}`);
+  assert.match(stale.stderr, /that file is gone: a/);
+  assert.match(stale.stderr, /stale receipt/);
+  assert.deepEqual(receipts(), ["review.json"], "still one receipt for one handoff");
 });
 
 // ────────────────────────────────────────────────────────── §0 says what the call said

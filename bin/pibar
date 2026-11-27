@@ -1841,6 +1841,15 @@ handoff_write() {
   # writes in the same second to two different --out get two receipts, and the default path
   # still gets the `<id>.json` beside the `<id>.md` the task ruled.
   local file="${out:-$HOME_DIR/handoff/$id.md}"
+  # Resolved with the SAME two calls `publish.py` makes on the value it writes and records
+  # (`os.path.abspath(os.path.expanduser(...))`), so both sides of every comparison below
+  # are the same kind of thing. R3-D1 is what the raw value cost: the receipt records the
+  # RESOLVED path, so `held != file` was true for every relative, `~`, or `..` --out, which
+  # made "is this the handoff I already wrote?" dead — one file collected two receipts and
+  # the stale-receipt branch could never be reached. Python and not a $PWD splice because
+  # abspath resolves against the cwd as the KERNEL sees it (under $TMPDIR on this box that
+  # is /private/var/... where $PWD says /var/...), which is the same value publish.py uses.
+  file=$("$PY" -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$file")
   local receipt="$HOME_DIR/handoff/$(basename -- "${file%.md}").json" held
   # Asked BEFORE the measures run, because a receipt that already exists means the gate is
   # not worth running again — and asked of the RECORD, not of the filename: a basename is not
