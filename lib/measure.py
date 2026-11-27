@@ -419,11 +419,12 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
         raise CannotRun("a measure command is one line — the line quotes it so a reader "
                         "can re-run it, and a folded command cannot be re-run")
     if not quote(command):
-        # Colour and control characters are dropped on the way into the line, so a command
-        # made of nothing else would leave `- ` -> exit …`` — a reading with no command in
-        # it, which is the one thing §4 cannot be: the command is what a reader re-runs.
-        # The shell would not have run it either (an escape sequence is not a program
-        # name), but a refusal that names its reason beats a recorded 127.
+        # Colour is dropped and control characters are replaced on the way into the line,
+        # so a command made of nothing else would leave `- ` -> exit …`` — a reading with no
+        # command in it, which is the one thing §4 cannot be: the command is what a reader
+        # re-runs. The shell would not have run it either (an escape sequence is not a
+        # program name — `/bin/sh` answers 127, and a couple of exotic shapes answer 2), but
+        # a refusal that names its reason beats a recorded failure.
         raise CannotRun("a measure command that leaves nothing in the line names no "
                         "command — strip the escapes and try again")
     kind, token = engine_verb(command)
