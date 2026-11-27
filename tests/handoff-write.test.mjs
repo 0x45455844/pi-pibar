@@ -31,7 +31,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { before, test } from "node:test";
@@ -343,7 +343,8 @@ test("a taken path is refused, not overwritten: one handoff, one receipt", () =>
   const second = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
                               "--out", out]);
   assert.equal(second.status, 1, `the second write replaced ${out}`);
-  assert.match(second.stderr, /already exists — one handoff, one receipt/);
+  assert.match(second.stderr, /already receipts/);
+  assert.match(second.stderr, /which is still there — one/);
   assert.match(second.stderr, new RegExp(receipt2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
     "the refusal names the RECEIPT that is taken — it is the ask that happens before the gate");
   assert.equal(readFileSync(out, "utf8"), before, "the first handoff is the bytes it was written as");
@@ -412,6 +413,11 @@ test("§4 stamps are read in stamp position: a unit pin on the two shapes the li
        assert.equal(newestStamp(epoch), "@1764230472",
          "an epoch is reported AS THE FILE CARRIES IT, not converted into a stamp the "
          + "handoff does not contain (R1-F5)");
+       const pair = "## 4. STATE\n\n- `a -> exit 0` at @1764230472 (wall 0.02s)\n"
+         + "- `b -> exit 0` at @999999999 (wall 0.01s)\n";
+       assert.equal(newestStamp(pair), "@1764230472",
+         "epochs compare as NUMBERS: @999999999 is Sep 2001 and sorts above a 2025 stamp "
+         + "as text (R2-D4)");
      });
 
 test("two writes in the same second, two --out, two receipts", () => {
@@ -474,6 +480,70 @@ test("a path that would break the receipt line is refused before anything is wri
     assert.equal(r.status, 2, `a path with a control character was accepted: ${r.stdout}`);
     assert.match(r.stderr, /carries a newline or the 0x1f separator/);
   }
+  assert.ok(!existsSync(home));
+});
+
+test("the same basename in two directories is two handoffs, not one taken name", () => {
+  // R2-D1: keying the receipt on the BASENAME made `x.md` in one directory hold a name for
+  // `x.md` in another, and the second write — whose own file was free — was refused. The
+  // ask goes to the record now, and a name held by a different handoff is disambiguated
+  // with a digest of the path instead of refusing.
+  const home = freshHome();
+  const dirA = join(root, "dirA");
+  const dirB = join(root, "dirB");
+  mkdirSync(dirA, { recursive: true });
+  mkdirSync(dirB, { recursive: true });
+  const a = join(dirA, "review.md");
+  const b = join(dirB, "review.md");
+  const first = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
+                             "--out", a]);
+  assert.equal(first.status, 0, first.stderr);
+  const second = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
+                              "--out", b]);
+  assert.equal(second.status, 0,
+               `a free file refused because another directory shares its basename: ${second.stderr}`);
+  const names = readdirSync(join(home, "handoff")).filter((n) => n.endsWith(".json")).sort();
+  assert.equal(names.length, 2, `expected two receipts: ${names}`);
+  assert.ok(names.includes("review.json"), names.join(" "));
+  const other = names.find((n) => n !== "review.json");
+  assert.match(other, /^review-[0-9a-f]{8}\.json$/, "the twin is named by the path's digest");
+  assert.equal(receipt(join(home, "handoff", "review.json")).handoff.path, a);
+  assert.equal(receipt(join(home, "handoff", other)).handoff.path, b);
+  assert.ok(existsSync(a) && existsSync(b), "both handoffs are on disk");
+});
+
+test("a stale receipt is named as one, and clearing it unblocks the write", () => {
+  // R2-D2: the refusal used to assert "the file it receipts is still where it was" without
+  // looking. When the handoff had been deleted the message was false AND the advice was the
+  // wrong one — the record is what has to go, not the file.
+  const home = freshHome();
+  const out = join(root, "stale.md");
+  const args = ["--body", brief, "--scope", sha, "--measure", "gate::true", "--out", out];
+  assert.equal(penIn(home, args).status, 0);
+  rmSync(out);
+  const again = penIn(home, args);
+  assert.equal(again.status, 1, `a deleted handoff was rewritten over: ${again.stdout}`);
+  assert.match(again.stderr, /that file is gone: a/);
+  assert.match(again.stderr, /stale receipt/);
+  assert.doesNotMatch(again.stderr, /still there/,
+                      "the message does not assert a file it has not looked at");
+  assert.ok(!existsSync(out), "and it still did not write");
+  rmSync(join(home, "handoff", "stale.json"));
+  assert.equal(penIn(home, args).status, 0, "deleting the stale receipt unblocks the write");
+});
+
+test("a path that can never hold a receipt is refused BEFORE the gate runs", () => {
+  // R2-D3: the R1-F6 check sat after `run_measures`, so a four-minute gate ran, the path
+  // was rejected, and the reading was thrown away. This pins the ORDER, not the refusal:
+  // the measure leaves a file behind if it ran, and it must not be there.
+  const home = freshHome();
+  const ran = join(root, "gate-ran");
+  const r = penIn(home, ["--body", brief, "--scope", sha,
+                         "--measure", `gate::touch ${ran} && printf ok\\n`,
+                         "--out", join(root, "bad\nname.md")]);
+  assert.equal(r.status, 2, `the bad path was accepted: ${r.stdout}`);
+  assert.match(r.stderr, /carries a newline or the 0x1f separator/);
+  assert.ok(!existsSync(ran), "the measure ran anyway — the gate was spent on a refused call");
   assert.ok(!existsSync(home));
 });
 

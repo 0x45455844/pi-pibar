@@ -224,10 +224,15 @@ def newest_stamp(text):
                 loose.append(token)
     # A stamp that carries a time beats an epoch, and either beats a bare date: a date is a
     # claim about a DAY and cannot be compared for "newest".
-    for bucket in (precise, epoch, loose):
-        if bucket:
-            return max(bucket)
-    return None
+    if precise:
+        return max(precise)
+    if epoch:
+        # NUMERIC, not lexicographic: `@999999999` (Sep 2001, nine digits) sorts ABOVE
+        # `@1764230472` (Nov 2025, ten) as text, so a max over strings can pick the older
+        # reading out of two (R2-D4). Unreachable from the CLI — `run_measure` always writes
+        # a `…Z` — but the function answers for whatever the linter accepted.
+        return max(epoch, key=lambda token: int(token[1:]))
+    return max(loose) if loose else None
 
 
 def read_body(args):
@@ -295,14 +300,6 @@ def write(args):
         return INTERNAL
 
     out = os.path.abspath(os.path.expanduser(args.out))
-    if any(ch in out for ch in ("\n", "\r", US)):
-        # The receipt line is ONE 0x1f-separated line and `read` stops at a newline, so a
-        # path carrying either shifts every field after it — a record whose `bytes` holds
-        # the verdict and whose `verdict` holds part of a filename is a record that lies
-        # about its own file (R1-F6). Refused at the source rather than escaped around.
-        raise Usage("the output path carries a newline or the 0x1f separator — the receipt "
-                    "is one 0x1f-separated line, and a path that breaks that line breaks "
-                    "the record of the file")
     try:
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
         # O_EXCL, and 0600 like every other file this tool writes: the id is per-second, so
@@ -369,6 +366,20 @@ def main(argv=None):
     if not os.path.isdir(args.repo):
         print(f"publish.py: --repo {args.repo} is not a directory — the measures run "
               "there and its pointers are what the linter resolves", file=sys.stderr)
+        return USAGE
+    # Asked HERE, beside the other bad-call checks, and not in `write`: a path that can
+    # never hold a receipt must be refused BEFORE the gate it would have measured (R2-D3 —
+    # the check used to sit after `run_measures`, so a four-minute `npm test` ran, and then
+    # the path was rejected, and the reading was thrown away).
+    #
+    # The receipt line is ONE 0x1f-separated line and `read` stops at a newline, so a path
+    # carrying either shifts every field after it — a record whose `bytes` holds the verdict
+    # and whose `verdict` holds part of a filename is a record that lies about its own file
+    # (R1-F6).
+    if any(ch in args.out for ch in ("\n", "\r", US)):
+        print("publish.py: the output path carries a newline or the 0x1f separator — the "
+              "receipt is one 0x1f-separated line, and a path that breaks that line breaks "
+              "the record of the file", file=sys.stderr)
         return USAGE
 
     try:

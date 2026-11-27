@@ -1841,13 +1841,39 @@ handoff_write() {
   # writes in the same second to two different --out get two receipts, and the default path
   # still gets the `<id>.json` beside the `<id>.md` the task ruled.
   local file="${out:-$HOME_DIR/handoff/$id.md}"
-  local receipt="$HOME_DIR/handoff/$(basename -- "${file%.md}").json"
-  # Asked BEFORE the measures run: a receipt already taken means the handoff it receipts is
-  # still there, so the gate is not worth four minutes of nothing.
+  local receipt="$HOME_DIR/handoff/$(basename -- "${file%.md}").json" held
+  # Asked BEFORE the measures run, because a receipt that already exists means the gate is
+  # not worth running again — and asked of the RECORD, not of the filename: a basename is not
+  # an identity, and `x.md` in two directories is two handoffs (R2-D1, where the second one
+  # was refused although its own file was free). A name held by a DIFFERENT handoff is
+  # disambiguated with a digest of the path rather than refusing the write.
   if [ -e "$receipt" ]; then
-    echo "pibar handoff: $receipt already exists — one handoff, one receipt, and the file" >&2
-    echo "  it receipts is still where it was. Nothing was written." >&2
-    return 1
+    held=$("$PY" "$LIB/state.py" get "$receipt" handoff.path 2>/dev/null)
+    if [ -n "$held" ] && [ "$held" != "$file" ]; then
+      receipt="${receipt%.json}-$(printf '%s' "$file" | "$PY" -c \
+        'import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:8])').json"
+      held=$("$PY" "$LIB/state.py" get "$receipt" handoff.path 2>/dev/null)
+    fi
+    if [ -e "$receipt" ]; then
+      # Every branch says WHICH half-state this is, because the advice differs (R2-D2: the
+      # message used to assert the file was still there without looking, which lied exactly
+      # when the user had deleted it and needed to know what to clear).
+      if [ -z "$held" ]; then
+        echo "pibar handoff: $receipt exists but records no handoff.path — the write it" >&2
+        echo "  belongs to never finished. Delete it to write again." >&2
+      elif [ "$held" != "$file" ]; then
+        echo "pibar handoff: $receipt already receipts $held, and the name for $file is" >&2
+        echo "  taken beside it. Choose a different --out." >&2
+      elif [ -e "$file" ]; then
+        echo "pibar handoff: $receipt already receipts $file, which is still there — one" >&2
+        echo "  handoff, one receipt." >&2
+      else
+        echo "pibar handoff: $receipt already receipts $file, and that file is gone: a" >&2
+        echo "  stale receipt. Delete it to write again." >&2
+      fi
+      echo "  Nothing was written." >&2
+      return 1
+    fi
   fi
   # The deadline §0 declares is the deadline the LEG will run under, so it is resolved the
   # same way `ask` resolves it: the call's own, else the role profile's, else the box
