@@ -9,6 +9,9 @@
 #   pibar restore        the exit rule, by hand, now
 #   pibar main [--print] [PI FLAGS]  start a session on the engine pibar restored
 #   pibar handoff [--repo DIR] FILE|-|example   lint a handoff: shape only, no engine
+#   pibar handoff --body FILE|- [--measure L::CMD]... [--scope SHA] [--role R] [--repo DIR]
+#                 [--deadline S] [--timeout S] [--out FILE]   write one: measures, §0+§4,
+#                 self-lint, write, record — the measures run HERE, pre-swap, no engine verb
 #
 # Schema B (spike P3, Decided 11/13): BOTH legs are provider `Splash` on :8100 —
 # one server, weights swapped. EM is the main leg (…Flash-Next…), ED the delegate
@@ -1715,7 +1718,22 @@ cmd_main() {
 # the checker's, unchanged. A second implementation of the shape is the defect
 # `lib/result.py` documents, and here the two sides of the drift would be a draft and a
 # swap: the brief passes the writer and fails the leg, with an engine stopped in between.
+#
+# The SECOND caller is the pen (`handoff_write` below), and it does not re-implement this
+# one: it runs the same `handoff.check`, on the COMPOSED bytes, before it writes a byte —
+# so a handoff that leaves the pen has already been answered by the program that will
+# answer for it at the swap.
 cmd_handoff() {
+  # Two modes, one verb, because they answer one question about one artifact: LINT (the
+  # default) reads a file that exists, WRITE (--body) makes the file. `--body` is the
+  # switch and nothing else is: a `--measure` with no body is a writer that forgot its
+  # brief, and publish.py says so.
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --body | --body=*) handoff_write "$@"; return $? ;;
+    esac
+  done
   local repo="$PWD" file="" arg seen=0 rest=0
   while [ $# -gt 0 ]; do
     arg="$1"
@@ -1755,8 +1773,94 @@ cmd_handoff() {
   exec "$PY" "$LIB/handoff.py" check "$file" --repo "$repo"
 }
 
+# The pen: measures, compose, self-lint, write, record. One commit's worth of wiring, and
+# every rule in it lives in the module it calls — `measure.py` reads, `compose.py` splices,
+# `handoff.py` judges, `state.py` records. What is here is the ORDER and the PATHS: the
+# order because a byte written before the linter answered is the defect, and the paths
+# because §0's `id:`, the `.md`, and the `.json` receipt have to be one thing named thrice.
+#
+# The measures run HERE, in this shell, pre-swap, while EM is still resident — which is the
+# only moment a gate can be run at all. `pibar hold` stops the engine verbs and this runs
+# none: the pen writes two files under $PIBAR_HOME and execs nothing but the runner, which
+# refuses an engine verb before it execs (`measure.engine_verb`).
+#
+# Exit codes: 0 wrote it; 1 refused, nothing written; 2 the call is bad; 3 the handoff is
+# written and the receipt is not — the half-state, which is the only one worth a number of
+# its own, because the file is sendable and only the record of the write is missing.
+handoff_write() {
+  local id="h-$(date +%Y-%m-%d-%H%M%S)"
+  local out="$HOME_DIR/handoff/$id.md" receipt="$HOME_DIR/handoff/$id.json"
+  local role=reviewer repo="$PWD" session="${PI_SESSION_ID:-}" deadline prof_dl
+  # A scan, not a parse: it reads the caller's LAST --role, --repo and --session so the
+  # defaults below can be resolved, and keeps every argument — each token it looks at is
+  # rotated back onto the end of the list, so the list arrives at publish.py in the order
+  # it was typed. The defaults go BEFORE "$@" and argparse takes the last of a repeated
+  # flag, so the caller always wins. No array: bash 3.2 expands an empty one under `set -u`
+  # as an unbound variable (see `cmd_main`).
+  local left=$# key val
+  while [ "$left" -gt 0 ]; do
+    key="$1"; shift; left=$((left - 1))
+    case "$key" in
+      --role | --repo | --session)
+        [ "$left" -gt 0 ] || { echo "pibar handoff: $key wants a value" >&2; return 2; }
+        val="$1"; shift; left=$((left - 1))
+        set -- "$@" "$key" "$val"
+        case "$key" in
+          --role) role="$val" ;;
+          --repo) repo="$val" ;;
+          *) session="$val" ;;
+        esac ;;
+      *)
+        set -- "$@" "$key"
+        case "$key" in
+          --role=*) role="${key#*=}" ;;
+          --repo=*) repo="${key#*=}" ;;
+          --session=*) session="${key#*=}" ;;
+        esac ;;
+    esac
+  done
+  # The deadline §0 declares is the deadline the LEG will run under, so it is resolved the
+  # same way `ask` resolves it: the call's own, else the role profile's, else the box
+  # default. A §0 that said 3600 while the leg ran 9000 would be a number in the handoff
+  # that describes a different run.
+  prof_dl=$("$PY" "$LIB/profile.py" deadline --file "$DELEGATOR" --role "$role" 2>/dev/null)
+  case "$prof_dl" in "" | *[!0-9]*) prof_dl="" ;; esac
+  deadline="${prof_dl:-$DEADLINE_S}"
+
+  local summary rc
+  summary=$("$PY" "$LIB/publish.py" write \
+              --repo "$repo" --out "$out" --id "$id" --engine "ED/$PROVIDER:$PORT" \
+              --role "$role" --deadline "$deadline" \
+              ${session:+--session} ${session:+"$session"} "$@")
+  rc=$?
+  # The reasons are publish.py's, on stderr, already in the BODY's numbering
+  # (`compose.relocate`), and the exit code is its own: 1 refused, 2 bad call, 3 internal.
+  [ "$rc" = 0 ] || return "$rc"
+
+  local hpath hbytes hverdict hstamped
+  IFS=$'\x1f' read -r hpath hbytes hverdict hstamped <<<"$summary"
+  # The receipt is a record of its own, under the `handoff` writer (PB5): `new` creates the
+  # base by O_EXCL and `set` appends the four facts. It comes AFTER the write because the
+  # file is the artifact and the receipt is its evidence; the reverse order would record a
+  # handoff that does not exist.
+  if ! "$PY" "$LIB/state.py" new "$receipt" >/dev/null; then
+    echo "pibar handoff: wrote $hpath but could not record the receipt: $receipt" >&2
+    echo "  the handoff is complete and linted — only the record of the write is missing." >&2
+    return 3
+  fi
+  if ! "$PY" "$LIB/state.py" set "$receipt" --as handoff --pid "$$" \
+      "handoff.path=$hpath" "handoff.bytes=$hbytes" "handoff.verdict=$hverdict" \
+      "handoff.stamped=$hstamped"; then
+    echo "pibar handoff: wrote $hpath but the receipt stayed empty: $receipt" >&2
+    return 3
+  fi
+  printf 'wrote %s (%s bytes)  %s\n' "$hpath" "$hbytes" "$hverdict"
+  printf 'receipt %s  §4 stamped %s\n' "$receipt" "$hstamped"
+  return 0
+}
+
 usage() {
-  sed -n '4,12p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,15p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

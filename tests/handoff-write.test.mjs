@@ -1,0 +1,472 @@
+/**
+ * The pen (T4b.3a): write the handoff, and record that you did.
+ *
+ * `pibar handoff` grew a second mode beside the linter. Give it the brief SM wrote
+ * (§1/§2/§3/§5/§6) and the measurements the caller declared (`label::command`), and it
+ * runs those measures HERE — pre-swap, while the main engine is still resident and a gate
+ * can still be run — composes §0 and §4 around the brief, asks the FROZEN `handoff.check`
+ * about the composed bytes, and only then writes. The path is `measure.py` → `compose` →
+ * `handoff.check` → write → receipt, and this suite is the proof that the wiring is that
+ * path and not a shorter one.
+ *
+ * Three classes, and the second is the one that pays:
+ *
+ *   * the file that comes out is the file the swap will accept: the LINT mode of the same
+ *     verb — the second caller of the same program — is run against the written bytes, so
+ *     "the pen says ok" and "the leg says ok" are one fact, not two opinions;
+ *   * a refusal writes NOTHING. Not an empty file, not a receipt, not the directory: the
+ *     home directory the pen was handed does not exist afterwards. A half-written handoff
+ *     is the artifact a later session mistakes for a sent one;
+ *   * the receipt is a record with one writer. `handoff.` is in `state.py`'s WRITERS and
+ *     the four fields are its subtree, so `run` cannot stamp a handoff it did not write.
+ *
+ * What each case pins about the refusals is the NUMBERING too: a reason from the linter
+ * names a line of the COMPOSED file, and what SM has to fix is a line of the BODY, so the
+ * reason has to say which file it names (`compose.relocate`). And what each pins about
+ * §0 is that every value in it came from the call or from a measurement — the gate line is
+ * the command that ran and the status the kernel gave it, never a claim typed beside it.
+ *
+ * The engine is never touched: no fake engine is started, no `PIBAR_CTL` is consulted, and
+ * the one case that tries to measure an engine verb is refused before anything execs.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { before, test } from "node:test";
+
+const REPO = resolve(import.meta.dirname, "..");
+const PIBAR = join(REPO, "bin", "pibar");
+const STATE = join(REPO, "lib", "state.py");
+const PY = process.env.PY || "python3";
+
+// The brief, in the shape the linter takes: every body section present and filled, every
+// number beside a command, every pointer resolving in this repo. It is a fixture and not a
+// file in the tree because a fixture that lives in the worktree gets linted by the next
+// person's grep.
+const BRIEF = `## 1. TASK
+
+Review the pen: the writer mode of \`pibar handoff\`, in the repo named in the front
+matter. The scope is the range there, and the gate ran before the send.
+
+## 2. REASONING
+
+- A rule with two implementations drifts, and the drift is invisible until one side of the
+  swap decides differently. The precedent is \`lib/result.py:1\`, whose own docstring says
+  so.
+- A byte written before the linter answers is a handoff that was sent unchecked, so the pen
+  composes into memory and asks \`lib/handoff.py:1\` about the composed bytes.
+
+## 3. JOB
+
+- Read \`lib/publish.py\` against the pins, then the suite that names them.
+- The gate already ran: \`npm test\`.
+- Out of scope: the \`--measure\` ladder, and the engine.
+
+## 5. RULINGS
+
+- Do not re-open the receipt's field list: four fields, and the file names the rest.
+- A hand-typed §4 stays refused; do not soften the stamp rule.
+
+## 6. NEXT
+
+1. Fix every finding, commit the addressing, re-run the gate named in §3.
+2. Reserved to dykzei: reintegrating into main.
+3. Read §7 when it lands — the conductor appends the RESULT there, verbatim.
+`;
+
+const SESSION = "11112222-3333-4444-5555-666677778888";
+let root;
+let brief;
+let profiles;
+let pointerFile;
+let sha;
+let parent;
+let tick = 0;
+
+before(() => {
+  root = mkdtempSync(join(tmpdir(), "pibar-pen-"));
+  brief = join(root, "brief.md");
+  writeFileSync(brief, BRIEF);
+  // The role profile the deadline is read from, with numbers of its own: pinned against
+  // the shipped profiles/sd.json the case would only be a copy of that file's contents.
+  profiles = join(root, "profiles.json");
+  writeFileSync(profiles, JSON.stringify({
+    profiles: {
+      reviewer: { description: "review", deadlineMs: 9000000 },
+      worker: { description: "work", deadlineMs: 60000 },
+    },
+  }));
+  // The scope has to be a sha the linter can resolve in the repo under review, and the
+  // repo under review IS this one: the pen is being tried on the tool that will use it.
+  const head = spawnSync("git", ["-C", REPO, "rev-parse", "--short", "HEAD"],
+                         { encoding: "utf8" });
+  assert.equal(head.status, 0, head.stderr);
+  sha = head.stdout.trim();
+  const first = spawnSync("git", ["-C", REPO, "rev-parse", "--short", "HEAD~1"],
+                          { encoding: "utf8" });
+  assert.equal(first.status, 0, first.stderr);
+  parent = first.stdout.trim();
+  // A file holding nothing but a pointer, OUTSIDE the repo under review: the case that
+  // needs a pointer in a command's OUTPUT (and not in its text) cannot get one from a
+  // `printf`, because the printf would carry the same pointer in the command too, and then
+  // dropping the quote would fix nothing.
+  pointerFile = join(root, "pointer.txt");
+  writeFileSync(pointerFile, "notes/nope.py:99\n");
+});
+
+/** A home directory that has never been written to. Not created on purpose: a case that
+ *  ends in a refusal asserts the pen left it NONEXISTENT, which it cannot do if the
+ *  harness mkdir'd it first. */
+function freshHome() {
+  tick += 1;
+  return join(root, `home-${tick}`);
+}
+
+/** One call of the pen, into a home the case names — the file and the receipt are two
+ *  paths over one id, so a case has to be able to say the home twice. */
+function penIn(home, args, over = {}) {
+  const { env, ...spawn } = over;
+  return spawnSync(PIBAR, ["handoff", "--repo", REPO, ...args], {
+    cwd: REPO,
+    encoding: "utf8",
+    env: { ...process.env, PIBAR_HOME: home, PI_SESSION_ID: SESSION,
+           PIBAR_DELEGATOR: profiles, ...env },
+    ...spawn,
+  });
+}
+
+const read = (path) => readFileSync(path, "utf8");
+const frontMatter = (text) => text.split("---")[1] ?? "";
+const stateSection = (text) => (text.match(/## 4\. STATE\n+([\s\S]*?)\n## /) || [, ""])[1];
+
+/** The one file in the pen's directory with this suffix — the id is a secret the case
+ *  does not need, and "exactly one" is itself part of what every case pins. */
+function only(dir, suffix) {
+  const names = readdirSync(dir).filter((one) => one.endsWith(suffix));
+  assert.equal(names.length, 1, `expected one ${suffix} in ${dir}: ${readdirSync(dir)}`);
+  return join(dir, names[0]);
+}
+
+/** The receipt, merged from its base and its fact log, as `state.py view` reads it. */
+const receipt = (path) => {
+  const r = spawnSync(PY, [STATE, "view", path], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout);
+};
+
+/** Write one handoff into a fresh home and return the home, the directory, and the answer. */
+function wrote(args, over = {}) {
+  const home = freshHome();
+  const r = penIn(home, args, over);
+  assert.equal(r.status, 0, `the pen refused: ${r.stderr}`);
+  const dir = join(home, "handoff");
+  assert.ok(existsSync(dir), `exit 0 and no ${dir}`);
+  return { home, dir, stdout: r.stdout, stderr: r.stderr };
+}
+
+// ───────────────────────────────────────────────────────── the file that gets sent
+
+test("a body and one measure write a handoff the frozen linter accepts", () => {
+  const { dir } = wrote(["--body", brief, "--scope", sha, "--measure", "gate::printf 'gate-ok\\n'"]);
+  const md = only(dir, ".md");
+  const text = read(md);
+
+  // §0 is composed, in full, and every one of its eight keys names something the call gave.
+  const fm = frontMatter(text);
+  for (const key of ["id", "role", "engine", "parent_session", "cwd", "scope", "gate",
+                     "deadline_s"]) {
+    assert.match(fm, new RegExp(`^${key}: \\S`, "m"), `§0 has no ${key}:\n${fm}`);
+  }
+  assert.match(fm, /^id: h-\d{4}-\d{2}-\d{2}-\d{6}$/m, "§0's id is the handoff's own");
+  assert.match(fm, /^parent_session: 11112222-/m, "the parent session comes from the caller");
+  assert.match(fm, new RegExp(`^scope: \\[${sha}\\]$`, "m"));
+  // §4 is the runner's line, verbatim, stamp and all — the section the model does not write.
+  assert.match(stateSection(text), /^- `printf 'gate-ok\\n' -> exit 0: gate-ok` at \d{4}-/m);
+  assert.match(text, /## 1\. TASK/);
+
+  // THE pin: the SECOND caller of the same program, run as a human would, accepts the
+  // bytes. "The pen says ok" and "the swap will say ok" are one fact, not two opinions —
+  // the drift between them is the defect `lib/handoff.py` names for its own two callers.
+  const linted = spawnSync(PIBAR, ["handoff", md, "--repo", REPO],
+                           { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(linted.status, 0, `${linted.stderr}\n${text}`);
+  assert.match(linted.stdout, /^ok/);
+});
+
+test("the receipt holds the four fields, and no other writer owns them", () => {
+  const { dir, stdout } = wrote(["--body", brief, "--scope", sha,
+                                 "--measure", "gate::printf 'gate-ok\\n'"]);
+  const md = only(dir, ".md");
+  const json = only(dir, ".json");
+  const handoff = receipt(json).handoff;
+
+  assert.equal(handoff.path, md, "the receipt names the file it is the receipt of");
+  assert.equal(handoff.bytes, readFileSync(md).length, "bytes is the file's size, not a guess");
+  assert.match(handoff.verdict, /^ok sections=\d+ state=\d+ pointers=\d+$/,
+    "the verdict is the linter's own answer line, as `result.verdict` is finish's");
+  assert.match(stdout, new RegExp(handoff.verdict), "and it is the line the caller was told");
+  assert.equal(typeof handoff.stamped, "string");
+  assert.match(handoff.stamped, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+
+  // PB5: the subtree belongs to the pen. A writer that can stamp a handoff it did not
+  // write is a record that says a measurement ran when nothing measured it.
+  for (const writer of ["run", "guard", "exit"]) {
+    const stolen = spawnSync(PY, [STATE, "set", json, "--as", writer,
+                                  `handoff.path=${join(root, "forged.md")}`],
+                             { encoding: "utf8" });
+    assert.equal(stolen.status, 2, `${writer} was allowed to write handoff.path`);
+    assert.match(stolen.stderr, /belongs to 'handoff'/);
+  }
+  assert.equal(receipt(json).handoff.path, md, "and the field still says what the pen said");
+});
+
+test("the receipt's stamp is the newest one §4 carries, not the pen's clock", () => {
+  // Two measures, the SECOND one slow, so the two stamps are a second apart: the newest
+  // one is the later reading, and a pen that stamped its own clock instead of the file
+  // would still usually agree to the second — which is why this case buys a real spread
+  // rather than trusting the two clocks to disagree on their own.
+  const { dir } = wrote(["--body", brief, "--scope", sha,
+                         "--measure", "fast::printf 'a\\n'",
+                         "--measure", "slow::sleep 1.2 && printf 'b\\n'"]);
+  const text = read(only(dir, ".md"));
+  const handoff = receipt(only(dir, ".json")).handoff;
+  const stamps = [...stateSection(text).matchAll(/ at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)/g)]
+    .map((one) => one[1]);
+  assert.equal(stamps.length, 2, text);
+  assert.notEqual(stamps[0], stamps[1], "the two readings are a second apart, or the case proves nothing");
+  assert.equal(handoff.stamped, stamps[1], "the receipt carries the NEWER reading");
+  assert.ok(stamps.includes(handoff.stamped), "and it is a stamp the FILE carries");
+});
+
+// ─────────────────────────────────────────────────────────── a refusal writes nothing
+
+test("a typed §4 is refused, and the reason names the BODY line", () => {
+  const home = freshHome();
+  const typed = join(root, "typed-4.md");
+  writeFileSync(typed, BRIEF.replace("## 5. RULINGS",
+    "## 4. STATE\n\n- `npm test -> 185 pass, 0 fail` at 2026-11-27T10:11:12Z\n\n"
+    + "## 5. RULINGS"));
+  const r = penIn(home, ["--body", typed, "--scope", sha, "--measure", "gate::true"]);
+  assert.equal(r.status, 1, `a typed §4 composed: ${r.stdout}`);
+  // Compose never wrote the file, so there is nothing to translate FROM: the reason names
+  // the body line, by the body's own numbering, and says who owns the section.
+  assert.match(r.stderr, /^body line \d+: the body carries §4 STATE/m);
+  assert.match(r.stderr, /§4 is composed from the measurements/);
+  assert.ok(!existsSync(home), `a refusal wrote into ${home}`);
+});
+
+test("a refusal from the linter is told in the body's numbering", () => {
+  // The other half of the map: this reason comes from `handoff.check` about the COMPOSED
+  // bytes, so its line number names a file SM never wrote. `compose.relocate` has to say
+  // which file it names and where the same place is in the brief.
+  const home = freshHome();
+  const diary = join(root, "diary.md");
+  writeFileSync(diary, BRIEF.replace("- A rule with two implementations drifts",
+                                     "- I think a rule with two implementations drifts"));
+  const r = penIn(home, ["--body", diary, "--scope", sha, "--measure", "gate::true"]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /is a diary marker/);
+  assert.match(r.stderr, /line \d+ of the body \(line \d+ of the composed handoff\)/,
+    r.stderr);
+  assert.ok(!existsSync(home));
+});
+
+test("an unsafe measure refuses, and nothing is pasted around it", () => {
+  // The pointer is in the COMMAND, so the runner cannot drop its way out (exit 4: do not
+  // paste). The pen is where that becomes a refusal: a §4 assembled from a line its own
+  // runner called unpasteable is a handoff that fails at the swap, with an engine stopped
+  // in between.
+  const home = freshHome();
+  const r = penIn(home, ["--body", brief, "--scope", sha,
+                         "--measure", "gate::echo ok # notes/nope.py:99"]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /exit 4: do not paste/);
+  assert.match(r.stderr, /notes\/nope\.py:99/);
+  assert.ok(!existsSync(home), "the file was never written, so there is nothing to unpaste");
+});
+
+test("no measure composes an empty §4 and the linter refuses it", () => {
+  // There is no gate-file fallback in this commit, and the refusal is the evidence: the
+  // pen invents no §4 line of its own, so a handoff with no declared measurement fails on
+  // an empty section. The ladder — declared, inherited, waived — is T4b.3b.
+  const home = freshHome();
+  const r = penIn(home, ["--body", brief, "--scope", sha]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /§4 STATE \(line \d+ of the composed handoff[^)]*\) is empty/,
+    r.stderr);
+  // And §0's `gate:` is derived, so with nothing measured there is nothing to derive: the
+  // missing key is the linter's reason, not a line the pen typed to fill the hole.
+  assert.match(r.stderr, /front matter has no gate/);
+  assert.ok(!existsSync(home));
+});
+
+test("an engine verb is refused before it execs, and nothing is written", () => {
+  // The measurement is declared, the verb is `pibar restore`, and one engine is resident.
+  // `measure.py` refuses before exec; the pen refuses because the measurement does not
+  // exist — and the reason is the runner's, said once.
+  const home = freshHome();
+  const r = penIn(home, ["--body", brief, "--scope", sha, "--measure", "x::pibar restore"]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /refused before exec/);
+  assert.match(r.stderr, /must not be able to stop it/);
+  assert.ok(!existsSync(home));
+});
+
+test("a taken path is refused, not overwritten: one handoff, one receipt", () => {
+  // The id is per-second, and the receipt lands AFTER the file, so the file is created
+  // O_EXCL. Overwriting a handoff would leave the receipt that names it describing bytes
+  // that are no longer there — the dead-number defect, in the record instead of the prose.
+  const home = freshHome();
+  const out = join(root, "round-1.md");
+  const first = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
+                             "--out", out]);
+  assert.equal(first.status, 0, first.stderr);
+  const before = readFileSync(out, "utf8");
+  const second = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
+                              "--out", out]);
+  assert.equal(second.status, 1, `the second write replaced ${out}`);
+  assert.match(second.stderr, /already exists — one handoff, one receipt/);
+  assert.equal(readFileSync(out, "utf8"), before, "the first handoff is the bytes it was written as");
+});
+
+test("a date in a gate command is not the receipt's stamp", () => {
+  // `handoff.STAMP` is the linter's "does this line carry a stamp", and it takes a bare
+  // date. That is right for a waiver and wrong for a MAXIMUM: `git log --since=2027-01-01`
+  // out-ranks the reading's own timestamp, and the receipt would report a day the command
+  // merely named. The stamp that counts is the one that carries a time.
+  const { dir } = wrote(["--body", brief, "--scope", sha,
+                         "--measure", "since::git log --since=2027-01-01 --oneline > /dev/null"]);
+  const text = read(only(dir, ".md"));
+  const handoff = receipt(only(dir, ".json")).handoff;
+  assert.match(stateSection(text), /--since=2027-01-01/, "the command is in §4 as typed");
+  assert.doesNotMatch(handoff.stamped, /^2027-01-01$/);
+  assert.match(handoff.stamped, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  assert.ok(stateSection(text).includes(handoff.stamped));
+});
+
+// ────────────────────────────────────────────────────────── §0 says what the call said
+
+test("§0's gate is the measurement that ran, not a claim typed beside it", () => {
+  const { dir } = wrote(["--body", brief, "--scope", sha,
+                         "--measure", "unit::printf 'gate-ok\\n'",
+                         "--measure", "shape::printf '99 tests\\n'"]);
+  const fm = frontMatter(read(only(dir, ".md")));
+  assert.match(fm, /^gate: printf 'gate-ok\\n' -> exit 0; printf '99 tests\\n' -> exit 0$/m,
+    `gate is not the two commands and the two statuses:\n${fm}`);
+});
+
+test("a gate that FAILS is still a reading, and the handoff still writes", () => {
+  // The pen is not a quality gate. §4 records what a program took; `exit 1` is a reading,
+  // and a pen that refused to write a failing gate would be a pen that hides the one
+  // number the leg most needs.
+  const { dir } = wrote(["--body", brief, "--scope", sha,
+                         "--measure", "gate::printf 'nope\\n'; exit 3"]);
+  const text = read(only(dir, ".md"));
+  assert.match(frontMatter(text), /^gate: printf 'nope\\n'; exit 3 -> exit 3$/m);
+  assert.match(stateSection(text), /-> exit 3: nope` at \d{4}-/);
+});
+
+test("a dropped output quote is said, not refused: the reading stands", () => {
+  // The pointer is in the OUTPUT, so the runner drops the quote whole and keeps the
+  // command, the exit code, the stamp and the wall time. That is the runner's decision
+  // (T4b.1) and the pen passes it through — said out loud, because a §4 the writer did not
+  // know was shortened is a surprise at the worst time.
+  const home = freshHome();
+  const r = penIn(home, ["--body", brief, "--scope", sha,
+                         "--measure", `gate::cat ${pointerFile}`]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /the output quote was dropped/);
+  const text = read(only(join(home, "handoff"), ".md"));
+  assert.match(stateSection(text), new RegExp(`\`cat ${pointerFile} -> exit 0\` at `));
+  assert.ok(!stateSection(text).includes("nope.py:99"),
+    "the quote is gone WHOLE — the line keeps the command, the exit, the stamp and the wall");
+});
+
+test("§0's deadline is the leg's: the role profile's, and the call's over it", () => {
+  // `ask` resolves the deadline profile-first, and §0 declaring a different number would
+  // be a number in the handoff that describes a different run.
+  const reviewer = wrote(["--body", brief, "--scope", sha, "--measure", "gate::true"]);
+  assert.match(frontMatter(read(only(reviewer.dir, ".md"))), /^deadline_s: 9000$/m);
+  const worker = wrote(["--body", brief, "--scope", sha, "--role", "worker",
+                        "--measure", "gate::true"]);
+  assert.match(frontMatter(read(only(worker.dir, ".md"))), /^deadline_s: 60$/m);
+  const told = wrote(["--body", brief, "--scope", sha, "--role", "worker", "--deadline", "120",
+                      "--measure", "gate::true"]);
+  assert.match(frontMatter(read(only(told.dir, ".md"))), /^deadline_s: 120$/m,
+    "the caller's --deadline wins over the profile's");
+});
+
+test("the scope, the role and the session come from the call, and repeatable flags repeat",
+     () => {
+       const { dir } = wrote(["--body", brief, "--scope", sha, "--scope", parent,
+                              "--role", "worker", "--session", "sess-overridden",
+                              "--measure", "gate::true"]);
+       const fm = frontMatter(read(only(dir, ".md")));
+       assert.match(fm, new RegExp(`^scope: \\[${sha}, ${parent}\\]$`, "m"),
+         "two --scope flags are a two-sha scope, not one that overwrote the other");
+       assert.match(fm, /^role: worker$/m);
+       assert.match(fm, /^parent_session: sess-overridden$/m,
+         "the caller's --session beats the inherited PI_SESSION_ID");
+     });
+
+test("the brief arrives from stdin, and the id names the file and the receipt alike", () => {
+  const home = freshHome();
+  const r = penIn(home, ["--body", "-", "--scope", sha, "--measure", "gate::true"],
+                  { input: BRIEF });
+  assert.equal(r.status, 0, r.stderr);
+  const dir = join(home, "handoff");
+  const md = only(dir, ".md");
+  const id = md.match(/(h-\d{4}-\d{2}-\d{2}-\d{6})\.md$/)[1];
+  assert.ok(existsSync(join(dir, `${id}.json`)), "the receipt is the id's, beside the file");
+  assert.match(frontMatter(read(md)), new RegExp(`^id: ${id}$`, "m"),
+    "§0, the .md and the .json are one thing named three ways");
+  assert.match(r.stdout, new RegExp(`^wrote ${md} \\(\\d+ bytes\\)`, ""));
+});
+
+// ─────────────────────────────────────────────────────────────────── the verb, whole
+
+test("the lint mode still answers beside the writer mode", () => {
+  // The writer mode is chosen by `--body`. Everything else is the verb that was already
+  // here, and a mode switch that swallowed it would take the human's only pre-flight.
+  const example = spawnSync(PIBAR, ["handoff", "example"],
+                            { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(example.status, 0, example.stderr);
+  assert.match(example.stdout, /^---\nid: r-/);
+
+  const { dir } = wrote(["--body", brief, "--scope", sha, "--measure", "gate::true"]);
+  const checked = spawnSync(PIBAR, ["handoff", only(dir, ".md"), "--repo", REPO],
+                            { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(checked.status, 0, checked.stderr);
+
+  const bare = spawnSync(PIBAR, ["handoff"], { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(bare.status, 2);
+  assert.match(bare.stderr, /wants FILE, - \(stdin\), or example/);
+});
+
+test("pibar help still prints the whole verb list, both handoff modes included", () => {
+  // `usage()` prints a LINE RANGE of this file's header, so the range is the one place a
+  // new verb can be added and silently not printed. The last line of the block is the pin:
+  // if the range stops short, the verb list is cut in the middle of a sentence and nobody
+  // finds out until they are reading help at 2 a.m. for a verb that is not in it.
+  const h = spawnSync(PIBAR, ["help"], { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(h.status, 0, h.stderr);
+  assert.match(h.stdout, /^  pibar ask \[--dry-run\]/m);
+  assert.match(h.stdout, /^  pibar handoff \[--repo DIR\] FILE\|-\|example/m);
+  assert.match(h.stdout, /^  pibar handoff --body FILE\|-/m);
+  assert.match(h.stdout, /self-lint, write, record — the measures run HERE/);
+});
+
+test("a flag with no value is a bad call, not a crash", () => {
+  // The scan reads the caller's last --role/--repo/--session to resolve the defaults it
+  // passes BEFORE them, and a truncated flag list has to answer with a message rather than
+  // an unbound variable from bash.
+  const home = freshHome();
+  for (const flag of ["--role", "--repo", "--session"]) {
+    const r = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true", flag]);
+    assert.equal(r.status, 2, `${flag} at the end did not answer 2: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /wants a value/);
+    assert.ok(!existsSync(home));
+  }
+});

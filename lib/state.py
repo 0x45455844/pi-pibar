@@ -89,6 +89,14 @@ WRITERS = {
             "timing.ed_stop_s", "timing.delegate_wall_s"),
     "guard": ("guard.",),
     "exit": ("result.exit", "engine.em.model", "timing.em_ready_s", "parent.resume_typed"),
+    # The pen (`pibar handoff` in writer mode) and the only one. A handoff RECEIPT is a
+    # record of its own, not a field on a request: the file it names already holds the
+    # role, the scope, the parent session and every measurement, so the receipt carries
+    # the four things the file cannot say about itself — where it is, how many bytes, what
+    # the linter answered, and the newest stamp §4 carries. `ask` does NOT hold this pen:
+    # the leg that sends a handoff records its own request, and a writer that stamps both
+    # the send and the write is PB5 reopened from the friendliest direction.
+    "handoff": ("handoff.",),
 }
 # Who may move the phase to where. The machine is `run`'s; a terminal phase is earned
 # only by the exit rule, whoever invokes it (run, guard, doctor, restore all do).
