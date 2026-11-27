@@ -17,7 +17,10 @@
  *   * the line survives `lib/handoff.py`, the FROZEN §4 rules, when it is pasted into the
  *     §4 it is destined for. When the quote is what the linter would refuse — output
  *     naming `other/repo/x.py:99` is a pointer to that linter — the quote is DROPPED and
- *     said, never edited: a quote edited to please a checker is evidence edited.
+ *     said, never edited: a quote edited to please a checker is evidence edited. The
+ *     invariant every branch of that decision is pinned for: `quoted` is true exactly when
+ *     the line carries the quote, so a record never names a reading the reader cannot find
+ *     (and never loses one that was not the objection).
  *
  * The kill cases pin the process GROUP, not the leader: `sleep 30 & sleep 30` survives a
  * kill of the shell and keeps the pipe's write end open, which is exactly how a leg that
@@ -25,7 +28,8 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, chmodSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync,
+  writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -133,23 +137,88 @@ test("colour and a backtick cannot break the quote open", () => {
   assert.match(record.line, /RED ˋtickˋ/);
 });
 
+test("a backtick in the COMMAND cannot open a span either", () => {
+  // Both halves of the line are quoted. A command carrying a backtick would otherwise let
+  // the output escape out of the span, and the rest of the line would read as prose.
+  const { record } = rec("echo 'a`b'");
+  assert.equal(record.out.trim(), "a`b", "the record keeps what the command printed");
+  assert.equal([...record.line].filter((c) => c === "`").length, 2, "the span's own two");
+  assert.match(record.line, /aˋb/);
+});
+
+test("output that is nothing but whitespace is not quoted", () => {
+  // `quote()` trims, so non-empty bytes can quote to an empty string. A dangling `: `
+  // would read as a quote of something, and a reader could not tell this from output.
+  const { record } = rec("printf '\\n\\n\\n'");
+  assert.equal(record.out, "\n\n\n", "the bytes are still in the record");
+  assert.equal(record.quoted, false);
+  assert.doesNotMatch(record.line, /: `/, "no dangling colon where a quote would be");
+  assert.match(record.line, /-> exit 0` at /);
+});
+
+test("a command that would quote to nothing is refused: the line names what ran", () => {
+  // Colour and nothing else quotes to an empty string, and `- ` -> exit 127: …`` is a
+  // reading with no command in it — the one thing a §4 line may not be.
+  const r = run("\x1b[31m");
+  assert.equal(r.status, 2, `expected 2, got ${r.status}: ${r.stderr}`);
+  assert.match(r.stderr, /names no command/);
+});
+
+test("--label goes in the record and never in the line", () => {
+  // The line has to be reproducible from the command alone. A name the runner invented
+  // would be a second source of truth about what was run, and names go stale.
+  const { record } = rec("printf 'x\\n'", ["--label", "gate"]);
+  assert.equal(record.label, "gate");
+  assert.ok(!record.line.includes("gate"), record.line);
+});
+
+test("a death by signal is the signal, not a shell's arithmetic", () => {
+  // A signal death is reported as what happened (`exit -9`), not as the number a shell
+  // would have made of it (137). The runner does arithmetic on a fate it did not cause,
+  // and it does not cause this one either — only a timeout erases the code.
+  const { record } = rec("kill -9 $$");
+  assert.equal(record.exit, -9);
+  assert.equal(record.timed_out, false);
+  assert.match(record.line, /-> exit -9/);
+  assert.ok(!record.line.includes("137"), record.line);
+});
+
 // ---------------------------------------------------------------------- bounds
 
+// A sleep nobody else on this box is running. `pgrep -f "sleep 30"` fails this suite for
+// an unrelated `sleep 30` in a terminal, so every kill case draws its duration at run
+// time and matches only that one. (R1-F7: the assertion is about OUR process group, and
+// the runner's own `group_gone` check proves the group is empty — the pgrep is the
+// outside witness that it stayed empty.)
+const sleeper = () => 120 + Math.floor(Math.random() * 800);
+const gone = (n) => assert.equal(spawnSync("pgrep", ["-f", `sleep ${n}`]).status, 1,
+  `sleep ${n} is still resident — the kill missed it`);
+
+// The runner's own documented tail: two TERM_GRACE waits inside kill_group, the WAIT_GRACE
+// reap, and a second kill_group if that reap is what expired — 9 s past the deadline. An
+// assertion tighter than the thing the code promises fails a correct runner on a frozen
+// box, which is a worse test than a loose one. (R1-F6)
+const TAIL_S = 9;
+
 test("a hang is stopped at its timeout, and no exit code is invented for it", () => {
-  const { record } = rec("sleep 30", ["--timeout", "0.4"]);
+  const n = sleeper();
+  const { record } = rec(`sleep ${n}`, ["--timeout", "0.4"]);
   assert.equal(record.exit, null, "a killed command has no exit code to report");
   assert.equal(record.timed_out, true);
   assert.match(record.line, /-> timeout after 0\.4s`/);
-  assert.ok(record.wall < 5, `the runner kept waiting on a command it had timed out: ${record.wall}`);
-  assert.equal(spawnSync("pgrep", ["-f", "sleep 30"]).status, 1, "the sleep is still running");
+  assert.ok(record.wall >= 0.4, `the deadline was not waited out: ${record.wall}`);
+  assert.ok(record.wall < 0.4 + TAIL_S,
+    `the runner ran past its own documented tail: ${record.wall}`);
+  gone(n);
 });
 
 test("a background child dies with the leg: the GROUP is killed, not the leader", () => {
-  // `sleep 29 & sleep 29` — killing the shell leaves the children alive AND holding the
+  // `sleep N & sleep N` — killing the shell leaves the children alive AND holding the
   // pipe's write end, so the runner's own read never sees EOF: the timed-out leg hangs.
-  const { record } = rec("sleep 29 & sleep 29", ["--timeout", "0.4"]);
+  const n = sleeper();
+  const { record } = rec(`sleep ${n} & sleep ${n}`, ["--timeout", "0.4"]);
   assert.equal(record.timed_out, true);
-  assert.equal(spawnSync("pgrep", ["-f", "sleep 29"]).status, 1, "a child survived the kill");
+  gone(n);
 });
 
 test("a leader that exits 0 with its work still holding the pipe has not answered", () => {
@@ -157,11 +226,13 @@ test("a leader that exits 0 with its work still holding the pipe has not answere
   // and prints nothing. A gate that has not finished producing output has not answered, so
   // the record says `timeout` rather than quoting the leader's 0 under an exit code a
   // reader would trust — and the child that held the pipe is not left resident.
-  const { record } = rec("echo started; sleep 28 & exit 0", ["--timeout", "0.5"]);
+  const n = sleeper();
+  const { record } = rec(`echo started; sleep ${n} & exit 0`, ["--timeout", "0.5"]);
   assert.equal(record.timed_out, true);
   assert.equal(record.exit, null, "the leader's 0 is not an answer while the output is open");
-  assert.match(record.line, /-> timeout after 0\.5s: started`/, "what it printed before the cut is still quoted");
-  assert.equal(spawnSync("pgrep", ["-f", "sleep 28"]).status, 1, "the pipe-holder survived");
+  assert.match(record.line, /-> timeout after 0\.5s: started`/,
+    "what it printed before the cut is still quoted");
+  gone(n);
 });
 
 test("1 MB of output is bounded to the cap, and the cut is said OUTSIDE the quote", () => {
@@ -231,9 +302,11 @@ test("an engine verb is refused BEFORE exec, in every shape it hides in", () => 
   });
 });
 
-test("asking is not swapping: a read-only verb measures fine", () => {
-  // The guard is on the verbs that reach the port, not on the word `pibar` — a runner that
-  // refused the name could not measure `pibar status`, which is a legitimate reading.
+test("asking is not swapping: the guard is on the mutating verbs, not on the name", () => {
+  // The guard sees a string, so this is a string test: a runner that refused the word
+  // `pibar` could not measure `pibar status`, which is a legitimate reading. It pins the
+  // matcher, not a live `pibar status` — that would read this box's engine state into a
+  // case that is about the guard.
   const { record } = rec("echo 'pibar status' | grep -c status");
   assert.equal(record.exit, 0);
   assert.match(record.line, LINE);
@@ -293,6 +366,22 @@ test("a command the linter refuses is reported unsafe (exit 4), not handed over 
   assert.match(r.stderr, /would be refused, do not paste it/);
   assert.doesNotMatch(r.stderr, /line \d+:/, "no probe line number in a caller's reason");
   assert.match(r.record.lint_reasons.join(" "), /notes\/nope\.py:99/);
+  // The objection is the command, so the quote is not lost for it: the invariant on every
+  // branch is that `quoted` is true exactly when the line carries the quote, and a line
+  // nobody can paste is no reason to throw a reading away.
+  assert.equal(r.record.quoted, true, "the quote is not the objection, so it is not lost");
+  assert.match(r.record.line, /: ok` at /, "the line still carries the reading");
+  assert.equal(r.record.dropped, "", "nothing was dropped, so nothing is said about one");
+});
+
+test("every reason a quote was refused is carried, not just the first", () => {
+  // A quote refused for a diary marker AND an unresolvable pointer is two things the
+  // writer has to fix; reporting one and losing the other sends them back a second time.
+  const { record } = rec('echo "$SAY"', [],
+    { env: { SAY: "I think notes/nowhere.py:9 is the cause" } });
+  assert.equal(record.quoted, false);
+  assert.match(record.dropped, /diary marker/);
+  assert.match(record.dropped, /notes\/nowhere\.py:9/);
 });
 
 test("--no-lint hands the quote over unchecked, and says it was not checked", () => {
@@ -301,6 +390,26 @@ test("--no-lint hands the quote over unchecked, and says it was not checked", ()
   assert.equal(r.record.lint, "unchecked");
   assert.equal(r.record.quoted, true, "nothing was decided, so nothing was dropped");
   assert.match(r.stderr, /not to ask/);
+});
+
+test("a runner with no linter beside it says NOTHING WAS CHECKED, and keeps the quote", () => {
+  // `lint_line` imports handoff.py from its own directory, so copying measure.py out on its
+  // own makes the import fail — the branch that decides whether a broken install is a
+  // silent pass. The honest answer is `unchecked` with the quote KEPT: a runner that reads
+  // its own absence as a verdict passes whatever it likes whenever the import breaks, and
+  // one that dropped the quote there would hide a reading for a checker that never ran.
+  const lone = join(root, "lone");
+  mkdirSync(lone, { recursive: true });
+  copyFileSync(MEASURE, join(lone, "measure.py"));
+  const r = spawnSync(PY, [join(lone, "measure.py"), "run", "--json", "--", 'echo "$PTR"'], {
+    encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+    cwd: REPO, env: { ...process.env, PTR: "notes/nowhere.py:9" },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const record = JSON.parse(r.stdout);
+  assert.equal(record.lint, "unchecked");
+  assert.equal(record.quoted, true, "nothing was decided, so nothing was dropped");
+  assert.match(r.stderr, /could not be imported/);
 });
 
 test("the lines the runner writes pass the §4 they are written for", () => {

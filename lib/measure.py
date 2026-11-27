@@ -36,6 +36,9 @@ line reading `I think it failed` is a diary marker — it DROPS the quote rather
 editing it. The line keeps the command, the exit code, the stamp and the wall time, and
 says the output was dropped. A quote edited to please a checker is evidence edited; a
 quote dropped is a fact about the record, and it is reported (`quoted`, `dropped`).
+The invariant every branch keeps: `quoted` is true EXACTLY WHEN the line carries the
+quote — a record that names a quote the reader cannot find in the line is the runner
+writing down something that did not happen.
 When the COMMAND itself is what the linter refuses there is nothing to drop, and the
 exit code says so (4) instead of handing over a line that will kill a send minutes
 later. If the linter cannot be imported or crashes, nothing was decided: the quote
@@ -49,7 +52,9 @@ test is on the whole command STRING, not on word 0, because the runner cannot kn
 the shell will execute — `sh -c`, `$( … )`, `eval`, an alias — and a guard that believes
 it has parsed the command is the hole it is meant to close. The cost is over-refusal:
 `grep splash-ctl README.md` is refused, and one grep typed by hand is the cheapest
-finding in this file.
+finding in this file. It is a NAME check, not a sandbox: a caller who already holds the
+engine's pid can `kill` it, and nothing here sees that coming. What it does guarantee is
+that no measurement this runner is asked to take reaches the engine controls by name.
 
 Usage:
   measure.py run [--label L] [--cwd DIR] [--timeout S] [--cap N] [--repo DIR]
@@ -102,6 +107,8 @@ REFUSE = (
     # The conductor's mutating verbs are the same engine verbs one level up: `pibar
     # restore` runs the exit rule, which is `splash-ctl` in a loop. Read-only verbs
     # (`status`, `handoff`, `help`) are legal measurements — asking is not swapping.
+    # `stop` is not a verb today (`stop-jobs` is); it is here for the day it is, because
+    # the cost of refusing a name that does not exist yet is one refused non-command.
     ("conductor verb", re.compile(r"(?<![\w.-])pibar\s+(?:ask|run|guard|restore|stop-jobs|"
                                   r"stop|hold|unhold|doctor)\b", re.I)),
 )
@@ -199,13 +206,22 @@ def quote(text):
 def state_line(command, status, out, stamp, wall, truncated=False, total=0, cap=0):
     """The canonical §4 line. One line, one command, one reading, one stamp.
 
-    `out` empty means nothing is quoted — no output, or a quote the linter would have
-    refused and the runner dropped rather than edited. The cap notice is the runner's own
-    voice and therefore sits OUTSIDE the backticks, never inside the quote.
+    Nothing is quoted when there is nothing to quote: no output, output that is all
+    whitespace once trimmed, or a quote the runner dropped because the linter would have
+    refused it. The gate is on the QUOTED text, not the bytes — `quote()` can turn
+    non-empty input into an empty string (a run of newlines, a line that is nothing but
+    colour), and a dangling `: ` with nothing after it reads as a quote of something.
+
+    The cap notice is the runner's own voice and therefore sits OUTSIDE the backticks,
+    never inside the quote. It bounds the BYTES KEPT, not the length of the line: a
+    folded newline costs three UTF-8 bytes where it cost one, so a quote of folded
+    output can be longer than the cap it was cut to, and the parenthetical says what was
+    kept either way.
     """
     body = f"{quote(command)} -> {status}"
-    if out:
-        body += f": {quote(out)}"
+    shown = quote(out)
+    if shown:
+        body += f": {shown}"
     line = f"- `{body}` at {stamp} (wall {wall:.2f}s)"
     if truncated:
         line += f" (output capped at {cap} of {total} bytes)"
@@ -274,6 +290,12 @@ def run_command(command, cwd, timeout, cap):
     `timeout`, not the exit code the leader happened to return. A leader that backgrounds
     its work and exits 0 while the work is still printing is a gate that has not answered,
     and the honest record is the one that says the answer never came.
+
+    The limit of that rule is what the pipe can see, and it is worth knowing at 3 a.m.:
+    a child that redirects its output away from the pipe is invisible to it, and so is one
+    that calls `setsid` — both survive the kill, and nothing in the record can tell you
+    so. What the runner owns is its own deadline and its own process group; a process that
+    leaves the group has left both.
     """
     started = time.monotonic()
     try:
@@ -388,6 +410,12 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
     if BREAK.search(command):
         raise CannotRun("a measure command is one line — the line quotes it so a reader "
                         "can re-run it, and a folded command cannot be re-run")
+    if not quote(command):
+        # Colour and control characters are dropped on the way into the line, so a command
+        # made of nothing else would leave `- ` -> exit 0: …`` — a reading with no command
+        # in it, which is the one thing §4 cannot be: the command is what a reader re-runs.
+        raise CannotRun("a measure command that leaves nothing in the line names no "
+                        "command — strip the escapes and try again")
     kind, token = engine_verb(command)
     if kind:
         raise Refused(f"refused before exec: the command names {kind} ({token!r}). One "
@@ -413,7 +441,7 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
         return state_line(command, status, out if with_out else "", stamp, wall,
                           truncated=truncated, total=total, cap=cap)
 
-    quoted = bool(out)
+    quoted = bool(quote(out))
     line = build(quoted)
     # `unchecked` is the honest default: a caller that switches the asking off must not
     # be handed a record that reads as though it had been asked.
@@ -425,18 +453,37 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
         ok, why = lint_line(line, where_repo)
         if ok is None:
             state, reasons = "unchecked", why
-        elif ok is False and quoted:
-            bare = build(False)
-            again, again_why = lint_line(bare, where_repo)
-            if again:
-                quoted, line, dropped = False, bare, why[0] if why else "dropped"
-            elif again is False:
-                # The COMMAND is what the linter refuses, so there is nothing to drop.
-                state, line, reasons = "unsafe", bare, again_why
-            else:
-                state, line = "unchecked", bare
         elif ok is False:
-            state, reasons = "unsafe", why
+            # The quote is the only part of this line the runner CHOSE, so it is the only
+            # part it may lose — and it is lost WHOLE or not at all, never edited. The
+            # invariant the record keeps: `quoted` is true exactly when the line carries
+            # the quote, on every branch, so a reader is never told about a quote they
+            # cannot find and never shown one the record does not mention.
+            if not quoted:
+                # Nothing to drop: the line IS the bare line, so the COMMAND is what the
+                # linter refuses, and the first answer is the only one.
+                state, reasons = "unsafe", why
+            else:
+                bare = build(False)
+                again, again_why = lint_line(bare, where_repo)
+                if again is True:
+                    # The quote was the whole objection. Drop it, say every reason for it
+                    # (a diary marker AND an unresolvable pointer are two things the writer
+                    # has to know), and hand over a line that still carries the reading's
+                    # command, exit code, stamp and wall time.
+                    line, quoted = bare, False
+                    dropped = "; ".join(why) if why else "the quote was refused"
+                elif again is None:
+                    # Nothing was decided about the bare line, so dropping the quote would
+                    # buy a certification that did not arrive. Keep the reading and say
+                    # that nothing was checked — the CLI prints these reasons out loud.
+                    state, reasons = "unchecked", again_why
+                else:
+                    # The COMMAND is what the linter refuses, and the command is the one
+                    # part of the line the record cannot lose. The line is not pasteable
+                    # either way, so the quote stays in it: exit 4 tells the caller, and a
+                    # fuller line beats a thinner one for whoever reads the log at 3 a.m.
+                    state, reasons = "unsafe", again_why
 
     return {
         "label": label or "",
