@@ -365,6 +365,20 @@ test("a decimal measurement is a number too", () => {
   /\(§2 REASONING\): 5\.6x is a number with no command beside it/);
 });
 
+test("a tilde means approximately, not not measured", () => {
+  // P3-1: `~` sat in the lookbehind class, so the shape this house writes its measured
+  // prose IN (`~176 tok/s`, `~1800 s`) was invisible to the rule the protocol calls the
+  // highest-value one — a §2 of tilde-numbers walked through it clean.
+  for (const line of ["- The ceiling is ~176 tok/s", "- The wait is ~20% longer",
+    "- The swap is ~5.6x faster"]) {
+    refuses(cut(GOOD(), CEILING, line), /is a number with no command beside it/);
+  }
+  // And the tilde that starts a home-relative PATH is still not a number: a path puts `/`
+  // after the tilde, and a `file:line` is scrubbed before numbers are looked for.
+  accepts(cut(GOOD(), CEILING,
+    "- The ceiling is 12 tests (`python3 -m pytest -q -> 12 passed`), see ~/.pi-pkgs/pibar"));
+});
+
 test("a §4 STATE line with no stamp is refused — a hand-typed §4 is impossible", () => {
   refuses(cut(GOOD(),
     "- `python3 -m pytest -q -> 12 passed` at 2026-11-27T10:12:03Z",
@@ -409,13 +423,16 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
     "- inherited: .gate",                      // bulleted, the house shape
     "inherited: .gate",                         // unbulleted
     "- `npm test -q -> 12 passed` (inherited: .gate)",  // with a command beside it
+    "- (inherited: .gate)",                     // a parenthetical of its own
+    '- inherited: ".gate,"',                    // R3-F1: punctuation inside the quotes
+    "- inherited: .gate.",                      // the sentence's own full stop
   ]) {
     accepts(cut(GOOD(), gate, `${shape}\n${gate}`));
   }
   // And the one thing that DOES apply to it: the gate the line inherits has to exist, or
   // the leg is sent to run something that is not there.
   refuses(cut(GOOD(), gate, "- inherited: .no-such-gate\n" + gate),
-    /inherited: \.no-such-gate is not a file in/);
+    /inherited: \.no-such-gate is not a file the leg can run/);
 
   // D1 (round 2): the waiver must not be "the marker appears somewhere on the line". A
   // line that MENTIONS a gate it inherits is prose about a gate — and a §4 that passes on
@@ -426,7 +443,20 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
     dodge);
   assert.match(reason1, /stamps a line; it does not measure one/,
     "the refusal names the marker as the dodge it is");
-  refuses(cut(GOOD(), gate, "- I inherited: .gate from the old run\n" + gate), dodge);
+  // R3-D1: the shape that still got through the "anywhere on the line" waiver — the marker
+  // hidden inside a code span, where the span itself satisfies the command rule and the
+  // marker waived the stamp. A marker counts in STAMP POSITION (leading the line, or a
+  // parenthetical of its own) and nowhere else.
+  refuses(cut(GOOD(), gate, "- `the gate is inherited: .gate and it passed`\n" + gate),
+    /no stamp — .*LEADS it or stands in a parenthetical/s);
+  // Prose that mentions the marker mid-sentence waives NOTHING, so both rules fire — and
+  // that is the right answer, not a doubled message: the line has neither command nor stamp.
+  const neither = check(cut(GOOD(), gate, "- I inherited: .gate from the old run\n" + gate));
+  assert.equal(neither.status, 1, neither.stdout + neither.stderr);
+  const both = neither.stderr.trim().split("\n");
+  assert.equal(both.length, 2, `expected both rules to fire, got:\n${neither.stderr}`);
+  assert.match(both.join(" "), /states a fact with no command/);
+  assert.match(both.join(" "), /no stamp —/);
   // A marker plus a real command is still fine: the command is the measurement, the
   // marker is where the command came from.
   accepts(cut(GOOD(), gate,

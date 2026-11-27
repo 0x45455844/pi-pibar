@@ -23,7 +23,10 @@ valid when:
     for twice, with two dead numbers found by hand;
   * every §4 STATE line carries a command AND a stamp. §4 is the tool's section, so a §4
     that reads like prose is a §4 somebody typed. The protocol's own `inherited: <path>`
-    line is its exception and its own stamp: there the named gate file must EXIST;
+    line is its exception and its own stamp — but ONLY in stamp position, leading the line
+    or standing in a parenthetical of its own, and there the named gate file must EXIST;
+    a marker mentioned inside a sentence or a code span is prose ABOUT a gate, not a stamp
+    ON a line;
   * no diary markers: a handoff is a message to a session that was not in the room;
   * every pointer resolves in `--repo`: `file:line` exists and is that long, `§` names a
     heading that exists, a sha is `git cat-file -e`-able. A pointer to a place that is
@@ -34,8 +37,10 @@ A BARE PATH IS NOT A POINTER. `lib/handoff.py` inside a command line is a thing 
 and nothing here can tell that from a thing to read; only the `file:line` shape is a
 pointer, and only pointers are resolved. A number is measurement-shaped when it carries
 two digits or a decimal point — the shape the dead numbers had (`459`, `144 247`, `5.6`) —
-so prose about "two boxes" is not refused. A `file:line` or a stamp on a line does not
-make a number attended: a location is not a command.
+so prose about "two boxes" is not refused. A `~` in FRONT of one means *approximately*, not
+*not measured*: this house writes its measured prose as `~176 tok/s`, so a tilde does not
+excuse a number. A `file:line` or a stamp on a line does not make a number attended: a
+location is not a command.
 
 The stamp is checked for PRESENCE, not authenticity — a hand can type a timestamp. What
 makes a hand-typed §4 impossible is that it has to survive the boundary in `run`, where
@@ -87,12 +92,28 @@ ARROW = re.compile(r"->|→")
 CALL = re.compile(r"=\s*[A-Za-z_][\w.]*\(")
 MEASURE = re.compile(r"[\w.-]+::\s*[^\s`]")
 # The protocol's §4 shape for a gate the repo declares: `§4 stamps inherited: <path>`.
-# TWO patterns, because round 2 (D1) showed that treating them as one lets a hand-typed §4
-# through: the marker may appear ANYWHERE (its gate file is then checked to exist, and the
-# timestamp is waived), but it excuses the COMMAND rule only when the line IS nothing but
-# the stamp. `inherited:` mentioned in a sentence is prose about a gate, not a measurement.
+# The marker is a STAMP in two positions only — leading the line, or a parenthetical that
+# holds nothing else — and that position test is the whole answer to R3-D1: a marker that
+# counts anywhere it appears is a marker you can hide in a code span, and
+#     - `the gate is inherited: .gate and it passed`
+# passed with nothing measured, because the span satisfied the command rule and the marker
+# waived the stamp. Prose ABOUT a gate is not a stamp ON a line.
 INHERITED = re.compile(r"\binherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
-INHERITED_ONLY = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*[.,;]?\s*$", re.I)
+INHERITED_LEAD = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
+INHERITED_PAREN = re.compile(r"[(\[]\s*inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*[)\]]", re.I)
+# The line IS nothing but the stamp, so the command lives in the file it names and the
+# command rule is waived too. Trailing punctuation is allowed on EITHER side of the closing
+# quote (R3-F1: `- inherited: ".gate,"` was refused while `- inherited: .gate,` passed), and
+# the pattern is lazy so a sentence's own full stop does not end up inside the path.
+INHERITED_ONLY = re.compile(
+    r"^inherited:\s*[`'\"]*([^\s`'\",;)]+?)[.,;]?[`'\"]*[.,;]?\s*$", re.I)
+SURROUND = re.compile(r"^[(\[]\s*|\s*[)\]]\s*$")
+
+
+def gate_path(match):
+    """The gate a stamp names, with the sentence's punctuation taken off its tail — so
+    `- inherited: .gate.` means `.gate`, the same file `- inherited: .gate` means."""
+    return match.group(1).rstrip(".,;") if match else ""
 
 # Measurement-shaped: two digits or a decimal, not attached to a word (§4, T4a, Q6_K_XL),
 # not a port (:8100), not a version (1.2.3), not a date, not a `file:line` location.
@@ -105,7 +126,13 @@ INHERITED_ONLY = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*[.,;
 # guarded version once a single `1x` sat earlier on the line — the guard is per-line, so it
 # re-armed the whole run). Match the run once, look at the one character after it: linear
 # on every input, and the same rule.
-RUN = re.compile(r"(?<![\w.:@/§~#-])\d[\d,]*(?:\.\d+)?")
+#
+# `~` is NOT in the lookbehind class, and that is P3-1: a tilde in front of a number means
+# approximately, and this house writes its measured prose exactly that way (`~176 tok/s`,
+# `~1800 s`), so keeping `~` out hid every approximate measurement from the highest-value
+# rule in the protocol. Paths are safe: a `file:line` is scrubbed before this runs, and a
+# home-relative path puts `/` after the tilde, not a digit.
+RUN = re.compile(r"(?<![\w.:@/§#-])\d[\d,]*(?:\.\d+)?")
 ISO = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?Z?)?")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?Z?)?|(?<![\w.])@\d{9,11}(?!\w)")
 
@@ -615,32 +642,41 @@ def check(text, repo="."):
             stripped = LIST_START.sub("", text, count=1).strip()
             # `inherited: <path>` is the protocol's own §4 shape for a gate the repo
             # declares — "§4 stamps `inherited: <path>`", so the marker IS the stamp and
-            # the command lives in the file it names. TWO tests, because one waiver was
-            # D1: the TIMESTAMP is waived whenever the marker is present (and the named
-            # gate file is then checked to EXIST), but the COMMAND is required unless the
-            # line is nothing but the stamp. A marker you may mention —
-            # `- The gate passed (inherited: .gate)` — is prose about a gate, and a waiver
-            # that broad is a hand-typed §4 with a stamp-shaped hole in it.
-            marker = INHERITED.search(stripped)
-            if marker:
+            # the command lives in the file it names. THREE tests, because every waiver has
+            # cost a round: the marker counts only in STAMP POSITION (R3-D1 — leading the
+            # line, or a parenthetical of its own), it waives the TIMESTAMP (and the named
+            # gate file is then checked to EXIST), and it waives the COMMAND only when the
+            # line is nothing but the stamp. A marker you may mention anywhere is a
+            # hand-typed §4 with a stamp-shaped hole in it.
+            lead = INHERITED_LEAD.match(stripped)
+            stamp = lead or INHERITED_PAREN.search(stripped)
+            gate = gate_path(stamp)
+            if stamp and not gate:
+                stamp = None            # `inherited: .` names no gate: not a stamp at all
+            mentioned = stamp or INHERITED.search(stripped)
+            if stamp:
                 counters["pointers"] += 1
-                if not os.path.isfile(resolve_path(repo, marker.group(1))):
-                    reasons.append(f"line {at} (§4 STATE): inherited: {marker.group(1)} "
-                                   f"is not a file in {repo} — the gate this line inherits "
-                                   "has to be there for the leg to run it")
-            if INHERITED_ONLY.match(stripped):
+                if not os.path.isfile(resolve_path(repo, gate)):
+                    reasons.append(f"line {at} (§4 STATE): inherited: {gate} is not a file "
+                                   "the leg can run — the gate this line inherits has to "
+                                   f"be there (looked for from {repo})")
+            if INHERITED_ONLY.match(SURROUND.sub("", stripped)):
                 continue
             if not has_command(text):
                 reasons.append(f"line {at} (§4 STATE): {text[:56]!r} states a fact with no "
                                "command — §4 is what was MEASURED, so name the command "
                                "that measured it"
                                + (" (an `inherited:` marker stamps a line; it does not "
-                                  "measure one)" if marker else ""))
-            if not marker and not STAMP.search(text):
+                                  "measure one)" if stamp else ""))
+            if not stamp and not STAMP.search(text):
                 reasons.append(f"line {at} (§4 STATE): no stamp — the tool stamps every "
                                "STATE line with the time it took the reading "
                                "(2026-11-27T10:11:12Z or @1764230472), and an unstamped §4 "
-                               "is a §4 somebody typed by hand")
+                               "is a §4 somebody typed by hand"
+                               + (" An `inherited:` marker stamps a line when it LEADS it "
+                                  "or stands in a parenthetical of its own; inside a "
+                                  "sentence or a code span it is prose about a gate."
+                                  if mentioned else ""))
 
     check_pointers(scan, sections, repo, reasons, counters)
     stats = {"sections": sum(1 for n in SENT if n in sections),
