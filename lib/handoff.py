@@ -98,19 +98,24 @@ MEASURE = re.compile(r"[\w.-]+::\s*[^\s`]")
 #     - `the gate is inherited: .gate and it passed`
 # passed with nothing measured, because the span satisfied the command rule and the marker
 # waived the stamp. Prose ABOUT a gate is not a stamp ON a line.
-INHERITED = re.compile(r"\binherited:\s*[`'\"]*([^\s`'\",;)\]]+)", re.I)
-INHERITED_LEAD = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)\]]+)", re.I)
+# `]` is NOT in the excluded classes, and R5 is why: a gate name may legally contain one
+# (`weird].gate`), and excluding it truncated the name so the real file was refused as
+# missing. It was never load-bearing for the mismatched-bracket case — with the closer
+# required to match the opener, and the command waiver gated on a surviving stamp, `(x]` and
+# `[x)` fall through to the normal rules whatever the path class swallows.
+INHERITED = re.compile(r"\binherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
+INHERITED_LEAD = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
 # The closer must MATCH the opener (R4-F2): one character class for both brackets let
 # `(inherited: .gate]` read as a parenthetical of its own.
 INHERITED_PAREN = re.compile(
-    r"(?:\(\s*inherited:\s*[`'\"]*([^\s`'\",;)\]]+)[`'\"]*\s*\)"
-    r"|\[\s*inherited:\s*[`'\"]*([^\s`'\",;)\]]+)[`'\"]*\s*\])", re.I)
+    r"(?:\(\s*inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*\)"
+    r"|\[\s*inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*\])", re.I)
 # The line IS nothing but the stamp, so the command lives in the file it names and the
 # command rule is waived too. Trailing punctuation is allowed on EITHER side of the closing
 # quote (R3-F1: `- inherited: ".gate,"` was refused while `- inherited: .gate,` passed), and
 # the pattern is lazy so a sentence's own full stop does not end up inside the path.
 INHERITED_ONLY = re.compile(
-    r"^inherited:\s*[`'\"]*([^\s`'\",;)\]]+?)[.,;]?[`'\"]*[.,;]?\s*$", re.I)
+    r"^inherited:\s*[`'\"]*([^\s`'\",;)]+?)[.,;]?[`'\"]*[.,;]?\s*$", re.I)
 SURROUND = re.compile(r"^[(\[]\s*|\s*[)\]]\s*$")
 
 

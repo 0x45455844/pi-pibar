@@ -69,6 +69,9 @@ before(async () => {
   writeFileSync(join(fix, "README.md"), "# Fix\n\n## Gates\n\n`npm test`.\n");
   // The gate file a §4 line can inherit: the protocol's `§4 stamps inherited: <path>`.
   writeFileSync(join(fix, ".gate"), "#!/bin/sh\nnpm test -q\n");
+  // R5: a gate whose NAME contains a bracket — legal on every filesystem we run on, and the
+  // excluded-character class used to truncate it to `weird` and refuse the real file.
+  writeFileSync(join(fix, "weird].gate"), "#!/bin/sh\nnpm test -q\n");
   git(["init", "-q"]);
   git(["config", "user.email", "tests@example.com"]);
   git(["config", "user.name", "pibar tests"]);
@@ -426,6 +429,7 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
     "- (inherited: .gate)",                     // a parenthetical of its own
     '- inherited: ".gate,"',                    // R3-F1: punctuation inside the quotes
     "- inherited: .gate.",                      // the sentence's own full stop
+    "- inherited: weird].gate",                 // R5: `]` is a legal character in a name
   ]) {
     accepts(cut(GOOD(), gate, `${shape}\n${gate}`));
   }
