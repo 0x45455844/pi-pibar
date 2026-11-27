@@ -891,24 +891,39 @@ cmd_run() {
   # typed never passed through the writer's ask, and this file IS the brief the leg
   # reads. Asked here, before the first engine verb, because the box is still standing on
   # EM and a re-write costs a minute; after `stop EM` the same refusal costs a whole swap.
-  local handoff handoff_ok handoff_err="$HOME_DIR/handoff.err" hline sep=$'\x1f'
+  local handoff handoff_ok handoff_rc handoff_why handoff_err="$HOME_DIR/handoff.err" hline
+  local sep=$'\x1f'
   handoff=$(st request.handoff_file)
   if [ -n "$handoff" ]; then
     mkdir -p "$HOME_DIR" 2>/dev/null || true
-    if handoff_ok=$("$PY" "$LIB/handoff.py" check "$handoff" \
-        --repo "$(st request.repo)" 2>"$handoff_err"); then
+    handoff_ok=$("$PY" "$LIB/handoff.py" check "$handoff" \
+      --repo "$(st request.repo)" 2>"$handoff_err")
+    handoff_rc=$?
+    if [ "$handoff_rc" = 0 ]; then
       # The separator is a variable, not `$'\x1f'` inside the substitution: inside double
       # quotes bash does not treat `$'…'` as an ANSI-C quote, so the literal would match
       # nothing and the log line would carry the raw 0x1f the checker prints.
       log "HANDOFF  ${handoff_ok//$sep/ } — $handoff"
     else
-      log "REFUSED  the handoff fails the shape check: $handoff"
       while IFS= read -r hline; do
         [ -n "$hline" ] && log "  ! $hline"
       done <"$handoff_err"
+      # Exit 2 is NOT a refusal. The checker could not read the file — deleted between
+      # `ask` and `run`, a --repo that is gone, a python that did not start — and its own
+      # contract says a file that is not there is never reported as a handoff that is
+      # wrong. The second caller may not break that contract either: the log line and the
+      # record have to say WHICH of the two happened, or the next reader goes hunting for
+      # a malformed brief that was never there.
+      if [ "$handoff_rc" = 2 ]; then
+        log "REFUSED  the handoff could not be CHECKED (exit 2, not a shape failure): $handoff"
+        handoff_why="handoff could not be checked: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+      else
+        log "REFUSED  the handoff fails the shape check: $handoff"
+        handoff_why="handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+      fi
       # No engine verb has run, so the exit rule only has to prove it: EM is still
       # standing, and Decided 9 asks that the resume line print on EVERY exit path.
-      exit_rule "handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)" failed
+      exit_rule "$handoff_why" failed
       return 1
     fi
   else
@@ -1700,22 +1715,38 @@ cmd_main() {
 # `lib/result.py` documents, and here the two sides of the drift would be a draft and a
 # swap: the brief passes the writer and fails the leg, with an engine stopped in between.
 cmd_handoff() {
-  local repo="$PWD" file="" arg
+  local repo="$PWD" file="" arg seen=0 rest=0
   while [ $# -gt 0 ]; do
     arg="$1"
     shift
+    if [ "$rest" = 1 ]; then
+      # After `--` every word is a file: this is the only way to check a file whose name
+      # starts with a dash, and `handoff.py check -dash.md` already allows one.
+      file="$arg"; seen=$((seen + 1)); continue
+    fi
     case "$arg" in
-      --repo) [ $# -gt 0 ] || { echo "pibar handoff: --repo wants a directory" >&2; return 2; }
-              repo="$1"; shift ;;
-      -) file="-" ;;
-      example) file="example" ;;
-      -*) echo "pibar handoff: unknown argument $arg" >&2; return 2 ;;
-      *) file="$arg" ;;
+      --repo)
+        [ $# -gt 0 ] || { echo "pibar handoff: --repo wants a directory" >&2; return 2; }
+        repo="$1"; shift ;;
+      --) rest=1 ;;
+      -) file="-"; seen=$((seen + 1)) ;;
+      example) file="example"; seen=$((seen + 1)) ;;
+      -*)
+        echo "pibar handoff: unknown argument $arg — a file whose name starts with a dash goes after --" >&2
+        return 2 ;;
+      *) file="$arg"; seen=$((seen + 1)) ;;
     esac
   done
+  # One handoff per call. Two files and one verdict would be a guess about which one the
+  # caller meant, and a checker that guesses passes the wrong file.
+  [ "$seen" -le 1 ] || {
+    echo "pibar handoff: one handoff per call, got $seen" >&2
+    return 2
+  }
   if [ "$file" = example ]; then
     exec "$PY" "$LIB/handoff.py" example
   fi
+  # Also the message for a bare `--` with nothing after it: there is no file to check.
   [ -n "$file" ] || {
     echo "pibar handoff: wants FILE, - (stdin), or example" >&2
     return 2

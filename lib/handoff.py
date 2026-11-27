@@ -22,7 +22,8 @@ valid when:
     produces it — the highest-value rule in the protocol, and the one `SESSION_G.md` paid
     for twice, with two dead numbers found by hand;
   * every §4 STATE line carries a command AND a stamp. §4 is the tool's section, so a §4
-    that reads like prose is a §4 somebody typed;
+    that reads like prose is a §4 somebody typed. The protocol's own `inherited: <path>`
+    line is its exception and its own stamp: there the named gate file must EXIST;
   * no diary markers: a handoff is a message to a session that was not in the room;
   * every pointer resolves in `--repo`: `file:line` exists and is that long, `§` names a
     heading that exists, a sha is `git cat-file -e`-able. A pointer to a place that is
@@ -84,13 +85,21 @@ CODE = re.compile(r"`([^`\n]+)`")
 ARROW = re.compile(r"->|→")
 CALL = re.compile(r"=\s*[A-Za-z_][\w.]*\(")
 MEASURE = re.compile(r"[\w.-]+::\s*[^\s`]")
+# The protocol's §4 shape for a gate the repo declares: `§4 stamps inherited: <path>`.
+INHERITED = re.compile(r"\binherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
 
 # Measurement-shaped: two digits or a decimal, not attached to a word (§4, T4a, Q6_K_XL),
 # not a port (:8100), not a version (1.2.3), not a date, not a `file:line` location.
 NUM = re.compile(r"(?<![\w.:@/§~#-])\d[\d,]*(?:\.\d+)?(?![\w.])")
 # A multiplier keeps its `x` glued to it (`5.6x`, `7×`), and the word-character guard that
-# keeps `T4a`, `27B` and `v1.2` out of the measurements would keep it out too.
+# keeps `T4a`, `27B` and `v1.2` out of the measurements would keep it out too. The run is
+# GUARDED, not merely written: `MULT` on a long comma-digit run with no `x` backtracks the
+# whole run at every start position (measured: 183 KB of `1000,` -> 37.7 s, 4x input -> 16x
+# time), and this runs inside `run`'s boundary while the box holds its lease. One cheap
+# search for the only character that can make a multiplier match takes the quadratic path
+# out of the program.
 MULT = re.compile(r"(?<![\w.:@/§~#-])\d[\d,]*(?:\.\d+)?[x×](?![\w])")
+MULT_MUST = re.compile(r"\d[x\u00d7]")
 ISO = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?Z?)?")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?Z?)?|(?<![\w.])@\d{9,11}(?!\w)")
 
@@ -219,17 +228,24 @@ def parse_sections(lines, start):
     return sections, extras
 
 
-def fenced(body):
-    """The line numbers inside a ``` fence — verbatim output, not the writer's prose."""
-    inside, skip = False, set()
-    for number, line in body:
+def fence_state(lines, start):
+    """(the line numbers inside a ``` fence, the line an UNCLOSED fence opened on).
+
+    Verbatim output is not the writer's prose, so it is not linted. But a fence that never
+    closes would hide the REST of the file from every rule, and a validator with a bypass
+    is not a gate — so the unclosed case is reported, not silently honoured.
+    """
+    inside, opened, skip = False, None, set()
+    for index in range(start, len(lines)):
+        line = lines[index]
         if FENCE.match(line):
             inside = not inside
-            skip.add(number)
+            opened = index + 1 if inside else None
+            skip.add(index + 1)
             continue
         if inside:
-            skip.add(number)
-    return skip
+            skip.add(index + 1)
+    return skip, opened
 
 
 def join_wraps(pairs):
@@ -240,28 +256,42 @@ def join_wraps(pairs):
     refuse every handoff written in this house's wrapped prose — and a rule that refuses
     correct input is a rule that gets switched off. A heading, a fence, or a new list
     marker starts a new item; anything else continues the one before it.
+
+    Each item keeps the offset its lines start at inside the joined text, because a
+    refusal has to name the PHYSICAL line the token sits on, and the only honest map from
+    a match in the joined text back to a line is the offset it came from.
     """
     items = []
     for number, line in pairs:
         if not items or HEADING.match(line) or FENCE.match(line) or LIST_START.match(line):
-            items.append({"lines": [(number, line)]})
+            items.append({"lines": [(number, line)], "text": line, "at": [0]})
         else:
-            items[-1]["lines"].append((number, line))
+            item = items[-1]
+            item["at"].append(len(item["text"]) + 1)
+            item["lines"].append((number, line))
+            item["text"] += " " + line
     return items
 
 
 def item_text(item):
-    return " ".join(text for _, text in item["lines"])
+    return item["text"]
 
 
-def locate(item, needle):
-    """The physical line to name in a refusal: where the token sits, or the item's first
-    line when the match spans a wrap."""
-    if needle:
-        for number, text in item["lines"]:
-            if needle in text:
-                return number
-    return item["lines"][0][0]
+def locate(item, offset):
+    """The physical line a match falls in, from its offset in the joined text.
+
+    Substring search was the first attempt and it lies: `48` is inside `480`, so a refusal
+    about the second line named the first. A match that spans a wrap (or an unknown
+    offset) falls back to the item's first line.
+    """
+    if offset is None:
+        return item["lines"][0][0]
+    found = item["lines"][0][0]
+    for (number, _), start in zip(item["lines"], item["at"]):
+        if start > offset:
+            break
+        found = number
+    return found
 
 
 # ------------------------------------------------------------------ the rules
@@ -286,18 +316,31 @@ def has_command(line):
     return False
 
 
+def scrub(line):
+    """Blank out the shapes that are not measurements, WITHOUT moving any offset: a
+    refusal names the physical line a number sits on, and that map is only honest if the
+    scrubbed text is the same length as the text it came from.
+    """
+    for pattern in (UUID, URL, FILE_LINE, ISO):
+        line = pattern.sub(lambda match: " " * len(match.group(0)), line)
+    return line
+
+
 def bare_numbers(line):
-    """The measurement-shaped numbers on a line, with the non-measurements taken out."""
-    text = ISO.sub(" ", URL.sub(" ", FILE_LINE.sub(" ", UUID.sub(" ", line))))
+    """[(token, offset)] — the measurement-shaped numbers in a line, with the
+    non-measurements taken out. The offset is in the SAME text the caller searched, so a
+    refusal can name the physical line the number sits on."""
+    text = scrub(line)
     out = []
-    for pattern in (NUM, MULT):
+    patterns = (NUM,) if not MULT_MUST.search(text) else (NUM, MULT)
+    for pattern in patterns:
         for match in pattern.finditer(text):
             token = match.group(0).rstrip("x\u00d7")
             if len(re.sub(r"\D", "", token)) < 2 and "." not in token:
                 continue
             if re.search(r"\blines?\s*$|\bat\s*$|\bL$", text[:match.start()], re.I):
                 continue
-            out.append(match.group(0))
+            out.append((match.group(0), match.start()))
     return out
 
 
@@ -324,8 +367,11 @@ def resolve_path(repo, path):
 
 
 def secref_words(ref):
-    """`Gates for the surface` -> `Gates for the` -> `Gates`: a §-ref runs to the end of
-    its phrase, and the phrase is not part of the heading's name."""
+    """Trim the TRAILING stop words off a §-reference: `Gates of the repo` -> `Gates of
+    the` -> `Gates`. A reference runs to the end of its phrase and the phrase is not part
+    of the heading's name; a leading word is kept, because `The rules` IS a heading's
+    name. Resolution is a two-way substring test, so an over-long reference still matches
+    a heading it contains."""
     words = re.split(r"[ -]+", ref.strip())
     while len(words) > 1 and words[-1].lower() in STOP:
         words.pop()
@@ -480,10 +526,13 @@ def check(text, repo="."):
                        "conductor appends it when the leg ends, so a handoff that arrives "
                        "with an answer already in it was typed, not run")
 
-    # ---- fences: verbatim output is not the writer's prose, so it is not linted.
-    skip = set()
-    for info in sections.values():
-        skip |= fenced(info["body"])
+    # ---- fences: verbatim output is not linted, and a fence that never closes is a
+    # refusal, because the alternative is a way to hide a claim from this checker.
+    skip, opened = fence_state(lines, start)
+    if opened:
+        reasons.append(f"line {opened}: a code fence opens here and never closes — "
+                       "everything after it would be read as verbatim output and never "
+                       "checked, which is a bypass of every rule in this file")
     opaque = {n for n, key, _ in fields if key.lower() in FM_OPAQUE}
     scan = [(number, line) for number, line in enumerate(lines, 1)
             if line.strip() and number not in skip and number not in opaque]
@@ -501,8 +550,8 @@ def check(text, repo="."):
             text = item_text(item)
             if has_command(text):
                 continue
-            for token in bare_numbers(text):
-                reasons.append(f"line {locate(item, token)} (§{number} "
+            for token, offset in bare_numbers(text):
+                reasons.append(f"line {locate(item, offset)} (§{number} "
                                f"{SECTIONS[number]}): {token} is a number with no command "
                                "beside it — put the command that produces it on the line, "
                                "or drop the number")
@@ -511,7 +560,7 @@ def check(text, repo="."):
         for pattern in DIARY:
             found = pattern.search(text)
             if found:
-                reasons.append(f"line {locate(item, found.group(0))}: "
+                reasons.append(f"line {locate(item, found.start())}: "
                                f"{found.group(0).strip()!r} is a diary marker — a handoff "
                                "is a message to a session that was not in the room, not a "
                                "transcript of the one that was")
@@ -533,9 +582,22 @@ def check(text, repo="."):
             counters["state"] += 1
             at = item["lines"][0][0]
             # `inherited: <path>` is the protocol's own §4 shape for a gate the repo
-            # declares: the command lives in the file it names, so the pointer rule is what
-            # checks that line, not the command rule.
-            if not text.lower().startswith("inherited:") and not has_command(text):
+            # declares: the protocol says §4 STAMPS `inherited: <path>`, so the marker IS
+            # the stamp and the command lives in the file it names. Neither the command
+            # rule nor the timestamp rule applies to that line — what applies is that the
+            # named file is THERE, or the leg is sent to run a gate that does not exist.
+            # The bullet is stripped first: every §4 line in the house shape is bulleted,
+            # and testing the raw line made this branch unreachable.
+            inherited = INHERITED.search(LIST_START.sub("", text, count=1))
+            if inherited:
+                counters["pointers"] += 1
+                path = inherited.group(1)
+                if not os.path.isfile(resolve_path(repo, path)):
+                    reasons.append(f"line {at} (§4 STATE): inherited: {path} is not a file "
+                                   f"in {repo} — the gate this line inherits has to be "
+                                   "there for the leg to run it")
+                continue
+            if not has_command(text):
                 reasons.append(f"line {at} (§4 STATE): {text[:56]!r} states a fact with no "
                                "command — §4 is what was MEASURED, so name the command "
                                "that measured it")

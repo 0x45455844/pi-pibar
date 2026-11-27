@@ -67,6 +67,8 @@ before(async () => {
   writeFileSync(join(fix, "notes/plan.md"),
     "# The plan\n\n## The rules that make it survive\n\nRun the gate.\n\n## Gates\n\n`npm test`.\n");
   writeFileSync(join(fix, "README.md"), "# Fix\n\n## Gates\n\n`npm test`.\n");
+  // The gate file a §4 line can inherit: the protocol's `§4 stamps inherited: <path>`.
+  writeFileSync(join(fix, ".gate"), "#!/bin/sh\nnpm test -q\n");
   git(["init", "-q"]);
   git(["config", "user.email", "tests@example.com"]);
   git(["config", "user.name", "pibar tests"]);
@@ -389,6 +391,63 @@ test("a §4 that is a paste is refused: every line carries its own command and s
   /§4 STATE is a paste, not a list/);
 });
 
+test("a fence that never closes is refused: it would hide the rest of the file", () => {
+  // Verbatim output is not linted, so an unclosed fence is a way to stop the checker
+  // reading anything below it — a bypass of every rule in the file, and a validator with
+  // a bypass is not a gate. R1-F8: found as a `noted` line and fixed, not rejected.
+  refuses(GOOD() + "\n```\n- the sky is green and the gate is red\n",
+    /a code fence opens here and never closes/);
+});
+
+test("a §4 `inherited: <path>` line is the protocol's own shape, and its own stamp", () => {
+  // The protocol: "§4 stamps `inherited: <path>`" — the marker IS the stamp, and the
+  // command lives in the file it names. R1-F1: the first implementation refused every
+  // shape of it (the bullet was still on the line when `startswith` was tested, and the
+  // timestamp rule fired on a line the protocol says needs no timestamp).
+  const gate = "- `git rev-parse --short HEAD -> " + sha + "` at 2026-11-27T10:11:12Z";
+  for (const shape of [
+    "- inherited: .gate",                      // bulleted, the house shape
+    "inherited: .gate",                         // unbulleted
+    "- `npm test -q -> 12 passed` (inherited: .gate)",  // with a command beside it
+  ]) {
+    accepts(cut(GOOD(), gate, `${shape}\n${gate}`));
+  }
+  // And the one thing that DOES apply to it: the gate the line inherits has to exist, or
+  // the leg is sent to run something that is not there.
+  refuses(cut(GOOD(), gate, "- inherited: .no-such-gate\n" + gate),
+    /inherited: \.no-such-gate is not a file in/);
+});
+
+test("a long number list does not hang the checker", () => {
+  // R1-F2: the multiplier pattern backtracked a long comma-digit run at every start
+  // position — 183 KB took 37.7 s, and this runs inside `run`'s boundary while the box
+  // holds its lease. The guard is the fix; the timeout is the pin: without it the case
+  // would pass slowly and the suite would not notice.
+  const run = "1000,".repeat(50000);   // ~200 KB on one line, no `x` anywhere
+  const r = spawnSync(PY, [LINTER, "check", "-", "--repo", fix], {
+    input: cut(GOOD(), CEILING, `- The pids are ${run}`), encoding: "utf8", timeout: 20000,
+  });
+  assert.notEqual(r.status, null, `the checker did not finish in 20 s (${r.signal})`);
+  assert.equal(r.status, 1, "it still refuses the unattended numbers, it just does it fast");
+});
+
+test("a refusal names the line the number is on, not one that contains it", () => {
+  // R1-F4: `locate` substring-searched the token, so `48` was found inside `480` on the
+  // line above and the writer was sent to the wrong line. The offset maps back now.
+  const text = GOOD().replace(CEILING, "- The count is 480\n  and the other is 48");
+  const r = check(text);
+  assert.equal(r.status, 1, r.stderr);
+  const named = (token) => {
+    const m = new RegExp(`line (\\d+) \\(§2 REASONING\\): ${token} is`).exec(r.stderr);
+    assert.ok(m, `no refusal for ${token}:\n${r.stderr}`);
+    return Number(m[1]);
+  };
+  const lineOf = (needle) => text.split("\n").findIndex((one) => one.includes(needle)) + 1;
+  assert.equal(named("480"), lineOf("- The count is 480"));
+  assert.equal(named("48"), lineOf("and the other is 48"),
+    "`48` is inside `480`: the offset maps it to its own line");
+});
+
 test("a pointer to a file that is not in the repo is refused", () => {
   refuses(cut(GOOD(), "`lib/thing.py:3` is where the rule is written",
     "`lib/gone.py:3` is where the rule is written"),
@@ -509,6 +568,24 @@ test("pibar handoff is the same program: same exit code, same reasons, repo defa
   assert.equal(nothing.status, 2);
   assert.match(nothing.stderr, /wants FILE/);
 
+  // R1-F5: a file whose name starts with a dash is a file, and `--` is the only way to
+  // say so. `handoff.py check -dash.md` always allowed one; the wrapper ate it. The name
+  // has to be RELATIVE for the dash to be the first character the wrapper sees.
+  const dashed = join(root, "-dash.md");
+  writeFileSync(dashed, cut(GOOD(), "## 5. RULINGS\n\n- Do not re-open the count question: a "
+    + "round returns every finding at every tier.\n\n", ""));
+  const dash = await pibar(["handoff", "--repo", fix, "--", "-dash.md"], { cwd: root });
+  assert.equal(dash.status, 1, `${dash.stdout}${dash.stderr}`);
+  assert.match(dash.stderr, /§5 RULINGS is missing/, "it was checked, not rejected as a flag");
+  const eaten = await pibar(["handoff", "-dash.md", "--repo", fix], { cwd: root });
+  assert.equal(eaten.status, 2, "without the -- it is still an unknown argument");
+  assert.match(eaten.stderr, /goes after --/, "and it says what to do instead");
+
+  // R1-F7: two files is a guess about which one the caller meant.
+  const two = await pibar(["handoff", good, bad], { cwd: fix });
+  assert.equal(two.status, 2);
+  assert.match(two.stderr, /one handoff per call/);
+
   const example = await pibar(["handoff", "example"]);
   assert.equal(example.status, 0);
   assert.match(example.stdout, /^---\nid: r-/);
@@ -598,6 +675,28 @@ test("ask refuses a handoff it cannot read, and submits nothing", async () => {
   assert.equal(r.status, 8, r.stdout + r.stderr);
   assert.match(r.stdout, /the handoff is not readable/);
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+});
+
+test("run tells a handoff that cannot be CHECKED apart from one that is refused", async () => {
+  // R1-F3: the boundary used to read any nonzero exit as a shape failure, so a handoff
+  // deleted between `ask` and `run` was logged as a malformed brief. The checker's own
+  // contract (exit 2 = cannot check, never "the writer wrote a bad handoff") has to
+  // survive its second caller too, or the next reader hunts for a defect that is not there.
+  const file = join(root, "deleted.md");
+  writeFileSync(file, GOOD());
+  const id = requestId((await pibar(["ask", "--handoff", file, "--repo", fix])).stdout);
+  rmSync(file);
+
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 1, ran.stdout + ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /could not be CHECKED \(exit 2, not a shape failure\)/);
+  assert.match(log, /cannot read/);
+  assert.doesNotMatch(log, /fails the shape check/,
+    "the log must not claim a shape failure for a file that was never there");
+  assert.match(readState(id).result.exit, /handoff could not be checked/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+  assert.equal(served(), EM, "and the box still has its engine");
 });
 
 test("a request with no handoff still runs the old path, and says so", async () => {
