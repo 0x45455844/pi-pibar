@@ -1730,6 +1730,11 @@ cmd_handoff() {
   # brief, and publish.py says so.
   local a
   for a in "$@"; do
+    # `--` ENDS the scan. After it every word is a FILE to the lint mode, so a handoff whose
+    # name is literally `--body` has to be lintable or the verb's own escape hatch ("a file
+    # whose name starts with a dash goes after --") is a lie — R1-F1: the switch read the
+    # whole argv and hijacked that one name into writer mode.
+    [ "$a" = "--" ] && break
     case "$a" in
       --body | --body=*) handoff_write "$@"; return $? ;;
     esac
@@ -1786,29 +1791,41 @@ cmd_handoff() {
 #
 # Exit codes: 0 wrote it; 1 refused, nothing written; 2 the call is bad; 3 the handoff is
 # written and the receipt is not — the half-state, which is the only one worth a number of
-# its own, because the file is sendable and only the record of the write is missing.
+# its own, because the file is sendable and only the record of the write is missing. The
+# receipt is asked for BEFORE the measures run, so the common way into that half-state (a
+# receipt already taken, R1-F2) never reaches the write at all.
 handoff_write() {
   local id="h-$(date +%Y-%m-%d-%H%M%S)"
-  local out="$HOME_DIR/handoff/$id.md" receipt="$HOME_DIR/handoff/$id.json"
-  local role=reviewer repo="$PWD" session="${PI_SESSION_ID:-}" deadline prof_dl
-  # A scan, not a parse: it reads the caller's LAST --role, --repo and --session so the
-  # defaults below can be resolved, and keeps every argument — each token it looks at is
-  # rotated back onto the end of the list, so the list arrives at publish.py in the order
-  # it was typed. The defaults go BEFORE "$@" and argparse takes the last of a repeated
-  # flag, so the caller always wins. No array: bash 3.2 expands an empty one under `set -u`
-  # as an unbound variable (see `cmd_main`).
-  local left=$# key val
+  local role=reviewer repo="$PWD" session="${PI_SESSION_ID:-}" deadline prof_dl out=""
+  local key val left=$#
+  # A scan, not a parse: it reads the caller's LAST --role, --repo, --session and --out so
+  # the paths and the defaults can be RESOLVED before anything runs. `--out` is in the scan
+  # because the receipt is named after the file it receipts, and R1-F2 is what that pays
+  # for: with a per-second id and one receipt path, a second call in the same second to a
+  # DIFFERENT --out wrote a linted handoff and then failed to record it.
+  #
+  # The scan consumes nothing: every token it looks at is rotated back onto the end of the
+  # list, so the list arrives at publish.py in the order it was typed. The defaults go
+  # BEFORE "$@" and argparse takes the last of a repeated flag, so the caller always wins.
+  # No array: bash 3.2 expands an empty one under `set -u` as an unbound variable (cmd_main).
   while [ "$left" -gt 0 ]; do
     key="$1"; shift; left=$((left - 1))
     case "$key" in
-      --role | --repo | --session)
+      --id | --id=*)
+        # The id is the pen's: it names §0, the file and the receipt in one breath. A
+        # caller-supplied one would desync the three, and `--id ../../etc/x` would turn a
+        # RECORD field into a path — which is not a thing a flag should ever be worth.
+        echo "pibar handoff: the pen owns the id (h-<timestamp>); --id is publish.py's plumbing, not the verb's" >&2
+        return 2 ;;
+      --role | --repo | --session | --out)
         [ "$left" -gt 0 ] || { echo "pibar handoff: $key wants a value" >&2; return 2; }
         val="$1"; shift; left=$((left - 1))
         set -- "$@" "$key" "$val"
         case "$key" in
           --role) role="$val" ;;
           --repo) repo="$val" ;;
-          *) session="$val" ;;
+          --session) session="$val" ;;
+          *) out="$val" ;;
         esac ;;
       *)
         set -- "$@" "$key"
@@ -1816,9 +1833,22 @@ handoff_write() {
           --role=*) role="${key#*=}" ;;
           --repo=*) repo="${key#*=}" ;;
           --session=*) session="${key#*=}" ;;
+          --out=*) out="${key#*=}" ;;
         esac ;;
     esac
   done
+  # The file first, then the receipt named after it in the pen's own directory — so two
+  # writes in the same second to two different --out get two receipts, and the default path
+  # still gets the `<id>.json` beside the `<id>.md` the task ruled.
+  local file="${out:-$HOME_DIR/handoff/$id.md}"
+  local receipt="$HOME_DIR/handoff/$(basename -- "${file%.md}").json"
+  # Asked BEFORE the measures run: a receipt already taken means the handoff it receipts is
+  # still there, so the gate is not worth four minutes of nothing.
+  if [ -e "$receipt" ]; then
+    echo "pibar handoff: $receipt already exists — one handoff, one receipt, and the file" >&2
+    echo "  it receipts is still where it was. Nothing was written." >&2
+    return 1
+  fi
   # The deadline §0 declares is the deadline the LEG will run under, so it is resolved the
   # same way `ask` resolves it: the call's own, else the role profile's, else the box
   # default. A §0 that said 3600 while the leg ran 9000 would be a number in the handoff
@@ -1829,7 +1859,7 @@ handoff_write() {
 
   local summary rc
   summary=$("$PY" "$LIB/publish.py" write \
-              --repo "$repo" --out "$out" --id "$id" --engine "ED/$PROVIDER:$PORT" \
+              --repo "$repo" --out "$file" --id "$id" --engine "ED/$PROVIDER:$PORT" \
               --role "$role" --deadline "$deadline" \
               ${session:+--session} ${session:+"$session"} "$@")
   rc=$?

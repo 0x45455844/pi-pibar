@@ -141,6 +141,21 @@ const read = (path) => readFileSync(path, "utf8");
 const frontMatter = (text) => text.split("---")[1] ?? "";
 const stateSection = (text) => (text.match(/## 4\. STATE\n+([\s\S]*?)\n## /) || [, ""])[1];
 
+/** Ask a python one-liner, with `argv` after the code. Used for the two cases the CLI
+ *  cannot reach: `measure.state_line` always writes a `…Z` stamp, so an `@epoch` §4 line
+ *  can only be handed to `newest_stamp` directly. */
+function py(code, argv = []) {
+  // With `-c`, python names argv[0] `-c` itself, so the caller's values start at argv[1].
+  const r = spawnSync(PY, ["-c", code, ...argv],
+                      { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(r.status, 0, `${r.stderr}\n${code}`);
+  return r.stdout.trim();
+}
+const newestStamp = (text) => py([
+  "import sys; sys.path.insert(0, 'lib'); import publish;",
+  "print(publish.newest_stamp(sys.argv[1]))",
+].join(" "), [text]);
+
 /** The one file in the pen's directory with this suffix — the id is a secret the case
  *  does not need, and "exactly one" is itself part of what every case pins. */
 function only(dir, suffix) {
@@ -320,6 +335,7 @@ test("a taken path is refused, not overwritten: one handoff, one receipt", () =>
   // that are no longer there — the dead-number defect, in the record instead of the prose.
   const home = freshHome();
   const out = join(root, "round-1.md");
+  const receipt2 = join(home, "handoff", "round-1.json");
   const first = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
                              "--out", out]);
   assert.equal(first.status, 0, first.stderr);
@@ -328,11 +344,27 @@ test("a taken path is refused, not overwritten: one handoff, one receipt", () =>
                               "--out", out]);
   assert.equal(second.status, 1, `the second write replaced ${out}`);
   assert.match(second.stderr, /already exists — one handoff, one receipt/);
+  assert.match(second.stderr, new RegExp(receipt2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    "the refusal names the RECEIPT that is taken — it is the ask that happens before the gate");
   assert.equal(readFileSync(out, "utf8"), before, "the first handoff is the bytes it was written as");
+
+  // …and the writer's own O_EXCL, which is the branch that answers when the FILE is taken
+  // but its receipt is not: a second home, so the receipt ask passes and `publish.py` is the
+  // one that refuses. Without it, a run that wrote a file and lost its receipt would be
+  // silently overwritten by the next one.
+  const elsewhere = freshHome();
+  const third = penIn(elsewhere, ["--body", brief, "--scope", sha, "--measure", "gate::true",
+                                  "--out", out]);
+  assert.equal(third.status, 1, `the writer overwrote a file whose receipt was elsewhere`);
+  assert.match(third.stderr, /already exists — one handoff, one receipt/);
+  assert.match(third.stderr, new RegExp(out.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    "this refusal names the HANDOFF file, not a receipt — different half-state, different answer");
+  assert.equal(readFileSync(out, "utf8"), before, "still the bytes it was written as");
+  assert.ok(!existsSync(join(elsewhere, "handoff")),
+            "and no receipt was recorded for a file it did not write");
 });
 
-test("a date in a gate command is not the receipt's stamp", () => {
-  // `handoff.STAMP` is the linter's "does this line carry a stamp", and it takes a bare
+test("a date in a gate command is not the receipt's stamp", () => {  // `handoff.STAMP` is the linter's "does this line carry a stamp", and it takes a bare
   // date. That is right for a waiver and wrong for a MAXIMUM: `git log --since=2027-01-01`
   // out-ranks the reading's own timestamp, and the receipt would report a day the command
   // merely named. The stamp that counts is the one that carries a time.
@@ -344,6 +376,105 @@ test("a date in a gate command is not the receipt's stamp", () => {
   assert.doesNotMatch(handoff.stamped, /^2027-01-01$/);
   assert.match(handoff.stamped, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   assert.ok(stateSection(text).includes(handoff.stamped));
+});
+
+// ────────────────────────────────────────────────────── the round-1 findings, pinned
+
+test("a future date in a command's OUTPUT is not the receipt's stamp either", () => {
+  // R1-F3: the whole reading — command AND quoted output — sits inside one pair of
+  // backticks, so a timestamp the command PRINTED used to out-rank the reading's own stamp
+  // and date the receipt three years out. The stamp that counts is the one in stamp
+  // position, after the closing backtick.
+  const { dir } = wrote(["--body", brief, "--scope", sha,
+                         "--measure", "log::printf '2030-01-01T00:00:00Z\\n'"]);
+  const text = read(only(dir, ".md"));
+  const handoff = receipt(only(dir, ".json")).handoff;
+  assert.match(stateSection(text), /: 2030-01-01T00:00:00Z` at /,
+    "the future timestamp is in the line, inside the quote");
+  assert.doesNotMatch(handoff.stamped, /^2030-/);
+  assert.ok(stateSection(text).includes(handoff.stamped));
+});
+
+test("§4 stamps are read in stamp position: a unit pin on the two shapes the linter takes",
+     () => {
+       // The CLI cannot produce an `@epoch` §4 line (`measure.state_line` always writes a
+       // `…Z`), and a quote carrying a timestamp is easier to state than to schedule, so
+       // both shapes are pinned against the function that reads them.
+       const quoted = [
+         "## 4. STATE",
+         "",
+         "- `git log --format=%cI -> exit 0: 2030-01-01T00:00:00Z` at 2026-11-27T10:11:12Z "
+         + "(wall 0.10s)",
+       ].join("\n");
+       assert.equal(newestStamp(quoted), "2026-11-27T10:11:12Z",
+         "the reading's stamp, not the one inside the quote");
+       const epoch = "## 4. STATE\n\n- `uptime -> exit 0` at @1764230472 (wall 0.02s)\n";
+       assert.equal(newestStamp(epoch), "@1764230472",
+         "an epoch is reported AS THE FILE CARRIES IT, not converted into a stamp the "
+         + "handoff does not contain (R1-F5)");
+     });
+
+test("two writes in the same second, two --out, two receipts", () => {
+  // R1-F2: the id is per-second and the receipt used to be named after the ID, so the
+  // second call of a pair wrote a linted handoff and then failed to record it — exit 3 and
+  // a file with no receipt. The receipt is named after the FILE it receipts now.
+  const home = freshHome();
+  const a = join(root, "round-a.md");
+  const b = join(root, "round-b.md");
+  const first = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
+                             "--out", a]);
+  const second = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
+                              "--out", b]);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(second.status, 0, `the second write in the same second: ${second.stderr}`);
+  assert.deepEqual(readdirSync(join(home, "handoff")).filter((n) => n.endsWith(".json")).sort(),
+                   ["round-a.json", "round-b.json"]);
+  assert.equal(receipt(join(home, "handoff", "round-b.json")).handoff.path, b);
+});
+
+test("a file literally named --body is still a file the linter reads", () => {
+  // R1-F1: the mode switch scanned the WHOLE argv, so the verb's own escape hatch — "a file
+  // whose name starts with a dash goes after --" — was a lie for exactly this name, and the
+  // lint mode turned into a writer that died on a usage error.
+  const { dir } = wrote(["--body", brief, "--scope", sha, "--measure", "gate::true"]);
+  const named = join(root, "--body");
+  writeFileSync(named, read(only(dir, ".md")));
+  const home = freshHome();
+  // The token has to BE `--body`, so the call runs from the directory holding it: an
+  // absolute path ending in `--body` never matched the switch in the first place.
+  const r = penIn(home, ["--", "--body"], { cwd: root });
+  assert.equal(r.status, 0, `the switch hijacked the file: ${r.stderr}`);
+  assert.match(r.stdout, /^ok/);
+  assert.ok(!existsSync(home), "it linted; it did not write");
+});
+
+test("the id is the pen's: a caller cannot desync §0, the file and the receipt", () => {
+  // R1-F4: `--id` is publish.py's plumbing and the verb forwards its argv verbatim, so a
+  // caller could put one id in §0 over a file named with another — and `--id ../../x` would
+  // have made a record field into a path. Refused, not silently overridden.
+  const home = freshHome();
+  for (const arg of ["--id", "--id=h-custom"]) {
+    const args = ["--body", brief, "--scope", sha, "--measure", "gate::true"];
+    if (arg === "--id") args.push("--id", "h-custom"); else args.push(arg);
+    const r = penIn(home, args);
+    assert.equal(r.status, 2, `${arg} was accepted: ${r.stdout}`);
+    assert.match(r.stderr, /the pen owns the id/);
+  }
+  assert.ok(!existsSync(home));
+});
+
+test("a path that would break the receipt line is refused before anything is written", () => {
+  // R1-F6: the receipt arrives from the pen as ONE 0x1f-separated line and `read` stops at
+  // a newline, so a path carrying either shifts every field after it — a record whose
+  // `bytes` holds the verdict is a record that lies about its own file.
+  const home = freshHome();
+  for (const bad of [join(root, "bad\nname.md"), join(root, "bad\x1fname.md")]) {
+    const r = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
+                           "--out", bad]);
+    assert.equal(r.status, 2, `a path with a control character was accepted: ${r.stdout}`);
+    assert.match(r.stderr, /carries a newline or the 0x1f separator/);
+  }
+  assert.ok(!existsSync(home));
 });
 
 // ────────────────────────────────────────────────────────── §0 says what the call said

@@ -23,12 +23,15 @@ WHAT THIS MODULE OWNS, and the list is short on purpose:
   * the GATE LINE, derived from the measurements that ran (`gate_line`);
   * the refusal: which reasons, in whose numbering, at which exit code;
   * the pairing id -> path, so §0's `id:`, the `.md`, and the `.json` receipt are one
-    thing named three ways. `bin/pibar` owns the directory and the receipt; this module
-    never invents a path it was not handed, which is why `--out` is required. Because the
-    id is per-second (`ask` mints its request ids the same way) and the receipt lands
-    AFTER the file, the file is created `O_EXCL`: one handoff, one receipt, and a second
-    write to a taken path is a refusal rather than a clobber that leaves the first
-    receipt describing bytes that are no longer there.
+    thing named three ways. `bin/pibar` owns the directory, the id and the receipt — the
+    receipt is named after the FILE it receipts, because the id is per-second (`ask` mints
+    its request ids the same way) and two writes in one second to two different `--out`
+    would otherwise share one receipt path, which is how R1-F2 left a linted handoff with
+    no record at all. This module never invents a path it was not handed, which is why
+    `--out` is required. Because the receipt lands AFTER the file, the file is created
+    `O_EXCL`: one handoff, one receipt, and a second write to a taken path is a refusal
+    rather than a clobber that leaves the first receipt describing bytes that are no longer
+    there.
 
 WHAT IT DELIBERATELY DOES NOT OWN:
 
@@ -64,7 +67,6 @@ import argparse
 import os
 import re
 import sys
-from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -199,23 +201,33 @@ def newest_stamp(text):
     # candidates split into stamps that carry a time (which is what `measure.state_line`
     # always writes) and dates that carry none, and the loose ones only answer when there
     # is nothing better.
-    precise, loose = [], []
+    precise, epoch, loose = [], [], []
     for _lineno, line in state["body"]:
-        for match in H.STAMP.finditer(line):
+        # The stamp lives in STAMP POSITION, which is after the CLOSING backtick.
+        # `measure.state_line` puts the whole reading — the command AND the quoted output —
+        # inside one pair of backticks, and `quote()` has already replaced any backtick the
+        # output carried with a lookalike, so the last backtick on the line IS its closing
+        # one. Everything before it is what the command SAID, and a date the command printed
+        # (`2030-01-01T00:00:00Z` out of a log) is not the reading's time — R1-F3, where a
+        # gate whose output was a future timestamp dated the receipt three years out.
+        tail = line.rsplit("`", 1)[-1] if "`" in line else line
+        for match in H.STAMP.finditer(tail):
             token = match.group(0)
             if token.startswith("@"):
-                try:
-                    precise.append(datetime.fromtimestamp(int(token[1:]), timezone.utc)
-                                   .strftime("%Y-%m-%dT%H:%M:%SZ"))
-                except (OverflowError, OSError, ValueError):
-                    continue
+                # Returned AS THE FILE CARRIES IT. Converting `@1764230472` to a `…Z` string
+                # would put a stamp in the receipt that the handoff does not contain, which
+                # is the one thing a receipt of a stamp must not do (R1-F5).
+                epoch.append(token)
             elif HAS_TIME.match(token):
                 precise.append(token)
             else:
                 loose.append(token)
-    if precise:
-        return max(precise)
-    return max(loose) if loose else None
+    # A stamp that carries a time beats an epoch, and either beats a bare date: a date is a
+    # claim about a DAY and cannot be compared for "newest".
+    for bucket in (precise, epoch, loose):
+        if bucket:
+            return max(bucket)
+    return None
 
 
 def read_body(args):
@@ -283,6 +295,14 @@ def write(args):
         return INTERNAL
 
     out = os.path.abspath(os.path.expanduser(args.out))
+    if any(ch in out for ch in ("\n", "\r", US)):
+        # The receipt line is ONE 0x1f-separated line and `read` stops at a newline, so a
+        # path carrying either shifts every field after it — a record whose `bytes` holds
+        # the verdict and whose `verdict` holds part of a filename is a record that lies
+        # about its own file (R1-F6). Refused at the source rather than escaped around.
+        raise Usage("the output path carries a newline or the 0x1f separator — the receipt "
+                    "is one 0x1f-separated line, and a path that breaks that line breaks "
+                    "the record of the file")
     try:
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
         # O_EXCL, and 0600 like every other file this tool writes: the id is per-second, so
