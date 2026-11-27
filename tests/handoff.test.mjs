@@ -416,19 +416,75 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
   // the leg is sent to run something that is not there.
   refuses(cut(GOOD(), gate, "- inherited: .no-such-gate\n" + gate),
     /inherited: \.no-such-gate is not a file in/);
+
+  // D1 (round 2): the waiver must not be "the marker appears somewhere on the line". A
+  // line that MENTIONS a gate it inherits is prose about a gate — and a §4 that passes on
+  // prose is the hand-typed §4 the stamp rule exists to make impossible, surviving BOTH
+  // boundaries because both callers run this same check.
+  const dodge = /states a fact with no command/;
+  const reason1 = refuses(cut(GOOD(), gate, "- The gate passed (inherited: .gate)\n" + gate),
+    dodge);
+  assert.match(reason1, /stamps a line; it does not measure one/,
+    "the refusal names the marker as the dodge it is");
+  refuses(cut(GOOD(), gate, "- I inherited: .gate from the old run\n" + gate), dodge);
+  // A marker plus a real command is still fine: the command is the measurement, the
+  // marker is where the command came from.
+  accepts(cut(GOOD(), gate,
+    "- `python3 -m pytest -q -> 12 passed` (inherited: .gate)\n" + gate));
 });
 
 test("a long number list does not hang the checker", () => {
-  // R1-F2: the multiplier pattern backtracked a long comma-digit run at every start
-  // position — 183 KB took 37.7 s, and this runs inside `run`'s boundary while the box
-  // holds its lease. The guard is the fix; the timeout is the pin: without it the case
-  // would pass slowly and the suite would not notice.
-  const run = "1000,".repeat(50000);   // ~200 KB on one line, no `x` anywhere
-  const r = spawnSync(PY, [LINTER, "check", "-", "--repo", fix], {
-    input: cut(GOOD(), CEILING, `- The pids are ${run}`), encoding: "utf8", timeout: 20000,
-  });
-  assert.notEqual(r.status, null, `the checker did not finish in 20 s (${r.signal})`);
-  assert.equal(r.status, 1, "it still refuses the unattended numbers, it just does it fast");
+  // R1-F2, and D2 on top of it: the first fix guarded MULT per LINE, so one `1x` anywhere
+  // on the line re-armed the quadratic path for the whole rest of it (measured: the bare
+  // 200 KB list 0.017 s, the same list after a `1x ` 79.4 s). The pattern is now linear by
+  // construction — the run is matched, its tail is tested in code — so BOTH shapes have to
+  // finish. The timeout is the pin: a case that passes slowly proves nothing.
+  const run = "1000,".repeat(50000);   // ~200 KB on one line
+  for (const [name, line] of [["no multiplier on the line", `- The pids are ${run}`],
+    ["a multiplier earlier on the line", `- The swap is 1x faster; the pids are ${run}`]]) {
+    const r = spawnSync(PY, [LINTER, "check", "-", "--repo", fix], {
+      input: cut(GOOD(), CEILING, line), encoding: "utf8", timeout: 20000,
+    });
+    assert.notEqual(r.status, null, `${name}: the checker did not finish in 20 s (${r.signal})`);
+    assert.equal(r.status, 1, `${name}: it still refuses the unattended numbers`);
+    assert.match(r.stderr, /is a number with no command beside it/);
+    assert.doesNotMatch(r.stderr, /1000,1000,1000,1000,1000,1000,1000,1000/,
+      "a refusal about a 200 KB paste must not paste it back into the log");
+  }
+});
+
+test("absurd input is refused, not crashed on", () => {
+  // `int()` of a >4300-digit string raises in Python 3.11+, and a linter that crashes on
+  // absurd input cannot be told apart from one that reached a verdict.
+  const r = check(cut(GOOD(), CEILING, `- See §${"9".repeat(5000)} for the detail.`));
+  assert.equal(r.status, 1, `expected a refusal, got exit ${r.status}: ${r.stderr.slice(0, 200)}`);
+  assert.match(r.stderr, /names a section this handoff does not have/);
+});
+
+test("a file that is not UTF-8 is a cannot-check (2), and an internal error is (3)", () => {
+  // Three verdicts, three codes: 1 is "the handoff is wrong", 2 is "nothing was read", 3
+  // is "nothing was decided". A caller that reads 2 or 3 as a refusal sends the writer to
+  // fix a file that was never the problem.
+  const binary = join(root, "not-text.md");
+  writeFileSync(binary, Buffer.from([0xff, 0xfe, 0x00, 0x41, 0xff]));
+  const unreadable = spawnSync(PY, [LINTER, "check", binary, "--repo", fix], { encoding: "utf8" });
+  assert.equal(unreadable.status, 2, unreadable.stderr);
+  assert.match(unreadable.stderr, /not UTF-8/);
+
+  // The internal-error path, forced in-process: a checker that raises must exit 3 and
+  // print nothing on stdout, or `run` would log a crash as a shape failure.
+  const crash = spawnSync(PY, ["-c", [
+    "import sys",
+    `sys.path.insert(0, ${JSON.stringify(join(REPO, "lib"))})`,
+    "import handoff",
+    "def boom(*a, **k): raise RuntimeError('boom')",
+    "handoff.check = boom",
+    `sys.argv = ['handoff.py', 'check', '-', '--repo', ${JSON.stringify(fix)}]`,
+    "raise SystemExit(handoff.main(sys.argv))",
+  ].join("\n")], { input: GOOD(), encoding: "utf8" });
+  assert.equal(crash.status, 3, `${crash.stdout}${crash.stderr}`);
+  assert.match(crash.stderr, /internal error, nothing was decided/);
+  assert.equal(crash.stdout, "", "a crash leaves stdout empty for the caller that parses it");
 });
 
 test("a refusal names the line the number is on, not one that contains it", () => {

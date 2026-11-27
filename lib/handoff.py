@@ -47,7 +47,8 @@ Usage:
 
 Exit 0 and `ok` with its counts on stdout when the shape holds; exit 1 and one reason per
 line on stderr when it does not; exit 2 on a usage or IO error — a file that is not there
-is never reported as a handoff that is wrong.
+is never reported as a handoff that is wrong; exit 3 when the CHECKER itself failed, since
+a crash is not a verdict and a caller that reads one as a refusal is guessing.
 """
 
 import os
@@ -86,20 +87,25 @@ ARROW = re.compile(r"->|→")
 CALL = re.compile(r"=\s*[A-Za-z_][\w.]*\(")
 MEASURE = re.compile(r"[\w.-]+::\s*[^\s`]")
 # The protocol's §4 shape for a gate the repo declares: `§4 stamps inherited: <path>`.
+# TWO patterns, because round 2 (D1) showed that treating them as one lets a hand-typed §4
+# through: the marker may appear ANYWHERE (its gate file is then checked to exist, and the
+# timestamp is waived), but it excuses the COMMAND rule only when the line IS nothing but
+# the stamp. `inherited:` mentioned in a sentence is prose about a gate, not a measurement.
 INHERITED = re.compile(r"\binherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
+INHERITED_ONLY = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*[.,;]?\s*$", re.I)
 
 # Measurement-shaped: two digits or a decimal, not attached to a word (§4, T4a, Q6_K_XL),
 # not a port (:8100), not a version (1.2.3), not a date, not a `file:line` location.
-NUM = re.compile(r"(?<![\w.:@/§~#-])\d[\d,]*(?:\.\d+)?(?![\w.])")
-# A multiplier keeps its `x` glued to it (`5.6x`, `7×`), and the word-character guard that
-# keeps `T4a`, `27B` and `v1.2` out of the measurements would keep it out too. The run is
-# GUARDED, not merely written: `MULT` on a long comma-digit run with no `x` backtracks the
-# whole run at every start position (measured: 183 KB of `1000,` -> 37.7 s, 4x input -> 16x
-# time), and this runs inside `run`'s boundary while the box holds its lease. One cheap
-# search for the only character that can make a multiplier match takes the quadratic path
-# out of the program.
-MULT = re.compile(r"(?<![\w.:@/§~#-])\d[\d,]*(?:\.\d+)?[x×](?![\w])")
-MULT_MUST = re.compile(r"\d[x\u00d7]")
+#
+# The run is matched WITHOUT a trailing assertion and its TAIL is tested in code, and that
+# is a correctness choice, not a style one. A trailing assertion is what made the pattern
+# quadratic: `…(?![\w.])` or a trailing `[x×]` forces the engine to backtrack the whole run
+# at every start position the lookbehind admits, and a comma-separated list admits one at
+# every comma (measured on a 200 KB list: 82.9 s for the `[x×]` form, and 79.4 s for the
+# guarded version once a single `1x` sat earlier on the line — the guard is per-line, so it
+# re-armed the whole run). Match the run once, look at the one character after it: linear
+# on every input, and the same rule.
+RUN = re.compile(r"(?<![\w.:@/§~#-])\d[\d,]*(?:\.\d+)?")
 ISO = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?Z?)?")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?Z?)?|(?<![\w.])@\d{9,11}(?!\w)")
 
@@ -281,8 +287,8 @@ def locate(item, offset):
     """The physical line a match falls in, from its offset in the joined text.
 
     Substring search was the first attempt and it lies: `48` is inside `480`, so a refusal
-    about the second line named the first. A match that spans a wrap (or an unknown
-    offset) falls back to the item's first line.
+    about the second line named the first. A match is named by the line its START falls in;
+    only an unknown (None) offset falls back to the item's first line.
     """
     if offset is None:
         return item["lines"][0][0]
@@ -326,21 +332,39 @@ def scrub(line):
     return line
 
 
+def shown(token):
+    """A token short enough to put in a log line: a refusal about a 200 KB paste must not
+    paste it back into pibar's log and into `result.exit`."""
+    return token if len(token) <= 40 else token[:37] + "\u2026"
+
+
 def bare_numbers(line):
     """[(token, offset)] — the measurement-shaped numbers in a line, with the
     non-measurements taken out. The offset is in the SAME text the caller searched, so a
     refusal can name the physical line the number sits on."""
     text = scrub(line)
     out = []
-    patterns = (NUM,) if not MULT_MUST.search(text) else (NUM, MULT)
-    for pattern in patterns:
-        for match in pattern.finditer(text):
-            token = match.group(0).rstrip("x\u00d7")
-            if len(re.sub(r"\D", "", token)) < 2 and "." not in token:
+    for match in RUN.finditer(text):
+        token = match.group(0)
+        end = match.end()
+        tail = text[end:end + 1]
+        after = text[end + 1:end + 2]
+        if tail in ("x", "\u00d7"):
+            # A multiplier keeps its `x` glued to it (`5.6x`, `7\u00d7`); the word guard that keeps
+            # `T4a` and `v1.2` out of the measurements would keep it out too, so the tail is
+            # tested here rather than asserted in the pattern.
+            if after.isalnum() or after == "_":
                 continue
-            if re.search(r"\blines?\s*$|\bat\s*$|\bL$", text[:match.start()], re.I):
-                continue
-            out.append((match.group(0), match.start()))
+            token += tail
+        elif (tail.isalnum() or tail in "._") and tail:
+            # Glued to a word (`27B`, `128GB`) or a longer version (`v1.2.3`): not a claim
+            # this rule can check, and refusing it would refuse ordinary prose.
+            continue
+        if len(re.sub(r"\D", "", token)) < 2 and "." not in token:
+            continue
+        if re.search(r"\blines?\s*$|\bat\s*$|\bL$", text[:match.start()], re.I):
+            continue
+        out.append((token, match.start()))
     return out
 
 
@@ -444,11 +468,16 @@ def check_pointers(scan, sections, repo, reasons, counters):
             ref = match.group(1).strip().rstrip(".,;:)")
             if ref.isdigit():
                 counters["pointers"] += 1
-                if int(ref) in (0, 7):
+                # A §-reference with more digits than a section number can never be one —
+                # and `int()` of a string longer than 4300 digits RAISES in Python 3.11+, so
+                # the length is tested before the conversion. A linter that crashes on absurd
+                # input is worse than one that refuses it: the caller cannot tell a crash
+                # from a verdict.
+                if len(ref) <= 4 and int(ref) in (0, 7):
                     continue
-                if int(ref) not in sections:
-                    reasons.append(f"line {number}: §{ref} names a section this handoff "
-                                   "does not have")
+                if len(ref) > 4 or int(ref) not in sections:
+                    reasons.append(f"line {number}: §{shown(ref)} names a section this "
+                                   "handoff does not have")
                 continue
             name = secref_words(ref)
             if len(name) < 3:
@@ -552,9 +581,9 @@ def check(text, repo="."):
                 continue
             for token, offset in bare_numbers(text):
                 reasons.append(f"line {locate(item, offset)} (§{number} "
-                               f"{SECTIONS[number]}): {token} is a number with no command "
-                               "beside it — put the command that produces it on the line, "
-                               "or drop the number")
+                               f"{SECTIONS[number]}): {shown(token)} is a number with no "
+                               "command beside it — put the command that produces it on "
+                               "the line, or drop the number")
     for item in join_wraps(scan):
         text = item_text(item)
         for pattern in DIARY:
@@ -581,27 +610,33 @@ def check(text, repo="."):
                 continue
             counters["state"] += 1
             at = item["lines"][0][0]
-            # `inherited: <path>` is the protocol's own §4 shape for a gate the repo
-            # declares: the protocol says §4 STAMPS `inherited: <path>`, so the marker IS
-            # the stamp and the command lives in the file it names. Neither the command
-            # rule nor the timestamp rule applies to that line — what applies is that the
-            # named file is THERE, or the leg is sent to run a gate that does not exist.
             # The bullet is stripped first: every §4 line in the house shape is bulleted,
-            # and testing the raw line made this branch unreachable.
-            inherited = INHERITED.search(LIST_START.sub("", text, count=1))
-            if inherited:
+            # and testing the raw line made the `inherited:` branch unreachable.
+            stripped = LIST_START.sub("", text, count=1).strip()
+            # `inherited: <path>` is the protocol's own §4 shape for a gate the repo
+            # declares — "§4 stamps `inherited: <path>`", so the marker IS the stamp and
+            # the command lives in the file it names. TWO tests, because one waiver was
+            # D1: the TIMESTAMP is waived whenever the marker is present (and the named
+            # gate file is then checked to EXIST), but the COMMAND is required unless the
+            # line is nothing but the stamp. A marker you may mention —
+            # `- The gate passed (inherited: .gate)` — is prose about a gate, and a waiver
+            # that broad is a hand-typed §4 with a stamp-shaped hole in it.
+            marker = INHERITED.search(stripped)
+            if marker:
                 counters["pointers"] += 1
-                path = inherited.group(1)
-                if not os.path.isfile(resolve_path(repo, path)):
-                    reasons.append(f"line {at} (§4 STATE): inherited: {path} is not a file "
-                                   f"in {repo} — the gate this line inherits has to be "
-                                   "there for the leg to run it")
+                if not os.path.isfile(resolve_path(repo, marker.group(1))):
+                    reasons.append(f"line {at} (§4 STATE): inherited: {marker.group(1)} "
+                                   f"is not a file in {repo} — the gate this line inherits "
+                                   "has to be there for the leg to run it")
+            if INHERITED_ONLY.match(stripped):
                 continue
             if not has_command(text):
                 reasons.append(f"line {at} (§4 STATE): {text[:56]!r} states a fact with no "
                                "command — §4 is what was MEASURED, so name the command "
-                               "that measured it")
-            if not STAMP.search(text):
+                               "that measured it"
+                               + (" (an `inherited:` marker stamps a line; it does not "
+                                  "measure one)" if marker else ""))
+            if not marker and not STAMP.search(text):
                 reasons.append(f"line {at} (§4 STATE): no stamp — the tool stamps every "
                                "STATE line with the time it took the reading "
                                "(2026-11-27T10:11:12Z or @1764230472), and an unstamped §4 "
@@ -696,11 +731,24 @@ def main(argv):
     except OSError as exc:
         print(f"handoff.py: cannot read {target}: {exc.strerror}", file=sys.stderr)
         return 2
+    except UnicodeDecodeError as exc:
+        # A file that is not text is a CANNOT-CHECK, not a verdict: the shape was never
+        # read, so nothing here is entitled to call it wrong.
+        print(f"handoff.py: cannot read {target}: not UTF-8 text ({exc.reason})",
+              file=sys.stderr)
+        return 2
     if not os.path.isdir(repo):
         print(f"handoff.py: --repo {repo} is not a directory", file=sys.stderr)
         return 2
 
-    ok, reasons, stats = check(text, repo)
+    try:
+        ok, reasons, stats = check(text, repo)
+    except Exception as exc:  # noqa: BLE001 — a crash is not a verdict
+        # Exit 3, not 1: a caller that reads a traceback as "the writer wrote a bad
+        # handoff" sends the writer to fix a file that was never the problem.
+        print(f"handoff.py: internal error, nothing was decided: "
+              f"{type(exc).__name__}: {exc}", file=sys.stderr)
+        return 3
     for reason in reasons:
         print(reason, file=sys.stderr)
     if not ok:

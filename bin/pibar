@@ -905,22 +905,23 @@ cmd_run() {
       # nothing and the log line would carry the raw 0x1f the checker prints.
       log "HANDOFF  ${handoff_ok//$sep/ } — $handoff"
     else
+      # Only exit 1 is a shape refusal. Exit 2 is the checker saying it could not read the
+      # file (deleted between `ask` and `run`, a --repo that is gone, a file that is not
+      # UTF-8), and any other code — 3 for an internal error, 127 for a python that never
+      # started — is the checker itself failing. The checker's own contract says not one of
+      # those is a handoff that is WRONG, and the second caller may not break it: the log
+      # line and the record have to say WHICH happened, or the next reader goes hunting for
+      # a malformed brief that was never there.
+      if [ "$handoff_rc" = 1 ]; then
+        log "REFUSED  the handoff fails the shape check: $handoff"
+        handoff_why="handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+      else
+        log "REFUSED  the handoff could not be CHECKED (exit $handoff_rc, not a shape failure): $handoff"
+        handoff_why="handoff could not be checked (exit $handoff_rc): $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+      fi
       while IFS= read -r hline; do
         [ -n "$hline" ] && log "  ! $hline"
       done <"$handoff_err"
-      # Exit 2 is NOT a refusal. The checker could not read the file — deleted between
-      # `ask` and `run`, a --repo that is gone, a python that did not start — and its own
-      # contract says a file that is not there is never reported as a handoff that is
-      # wrong. The second caller may not break that contract either: the log line and the
-      # record have to say WHICH of the two happened, or the next reader goes hunting for
-      # a malformed brief that was never there.
-      if [ "$handoff_rc" = 2 ]; then
-        log "REFUSED  the handoff could not be CHECKED (exit 2, not a shape failure): $handoff"
-        handoff_why="handoff could not be checked: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
-      else
-        log "REFUSED  the handoff fails the shape check: $handoff"
-        handoff_why="handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
-      fi
       # No engine verb has run, so the exit rule only has to prove it: EM is still
       # standing, and Decided 9 asks that the resume line print on EVERY exit path.
       exit_rule "$handoff_why" failed
