@@ -339,7 +339,32 @@ test("a fenced `## 4. STATE` is a collision too, and the message says it is quot
   assert.match(refused.reasons.join("\n"),
     new RegExp(`body line ${quoted.split("\n").indexOf("## 4. STATE") + 1}: ` +
       "the body carries §4 STATE"));
-  assert.match(refused.reasons.join("\n"), /inside a code fence, and a quoted §4 collides/);
+  assert.match(refused.reasons.join("\n"), /inside a code fence — a quoted §4 collides just/);
+  assert.match(refused.reasons.join("\n"), /delete the quote, or make it not a heading/);
+  assert.ok(!/pass the measures in/.test(refused.reasons.join("\n")),
+    "'pass the measures in' is advice for a typed section, not for a code sample (R2-F2)");
+});
+
+test("a §5 under a fence that never closes: the refusal blames the fence, not the heading", () => {
+  // R2-F1. The closed-fence refusal says the gate would pass the file unread and tells the
+  // writer to move the heading — both false when the fence has no far end: the linter
+  // refuses an unclosed fence itself, and there is nowhere to move a heading out of.
+  const unclosed = BODY.replace("## 5. RULINGS\n", "```\n## 5. RULINGS\n");
+  const refused = composeOf(RECORD, MEASURES, unclosed);
+  assert.equal(refused.ok, false, JSON.stringify(refused.reasons));
+  const reason = refused.reasons.join("\n");
+  assert.match(reason, /sits inside a fence that OPENS AT BODY LINE (\d+) AND NEVER CLOSES/);
+  assert.match(reason, new RegExp(`OPENS AT BODY LINE ${unclosed.split("\n").indexOf("```") + 1}`));
+  assert.match(reason, /Close the fence: it is the fence that is wrong here/);
+  assert.ok(!/the gate passes it with nothing measured/.test(reason),
+    "that claim is true of a CLOSED fence and false of this one");
+  assert.ok(!/Move the heading out of the fence/.test(reason),
+    "and a heading cannot move out of a fence that has no far end");
+
+  // The claim the message change rests on: the frozen linter really does refuse an unclosed
+  // fence, so compose is not the only party that can see this one.
+  const fm = textOf(composeOf(RECORD, MEASURES, BODY)).split("\n## 1. TASK")[0];
+  assert.match(lint(`${fm}\n\n${unclosed}`).err, /a code fence opens here and never closes/);
 });
 
 test("a typed §0 refuses by name — and the linter would have shipped it unread", () => {

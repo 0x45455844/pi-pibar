@@ -226,7 +226,7 @@ def compose(record, measures, body):
     # Compose has to know what the fence hides or it can write an unchecked measurement
     # section into a handoff that passes the gate (R1-F1, demonstrated on a body whose only
     # §5 heading sat inside a fence).
-    skip, _opened = fence_state(lines, 0)
+    skip, opened = fence_state(lines, 0)
 
     # ---- the headings, by the linter's own reading of a heading and a section number.
     headings = []
@@ -269,13 +269,20 @@ def compose(record, measures, body):
     for lineno, number, text in headings:
         if number == 4:
             # A fenced `## 4. STATE` is still a §4 heading: `parse_sections` is fence-blind,
-            # so the frozen file would call the composed handoff a duplicate. The advice
-            # differs, though — a quoted §4 is not a section somebody typed (R1-F1 noted).
-            where = (" — inside a code fence, and a quoted §4 collides just the same" if
-                     lineno in skip else "")
-            reasons.append(f"body line {lineno}: the body carries §4 {NAME[4]} ({text!r})"
-                           f"{where} — §4 is composed from the measurements, so a typed one "
-                           "is a collision: delete it and pass the measures in")
+            # so the frozen file would call the composed handoff a duplicate. The ADVICE
+            # differs, though — a quoted §4 is not a section somebody typed, and telling
+            # them to "pass the measures in" for a code sample is advice for a different
+            # mistake (R1-F1 noted, R2-F2).
+            if lineno in skip:
+                reasons.append(f"body line {lineno}: the body carries §4 {NAME[4]} "
+                               f"({text!r}) inside a code fence — a quoted §4 collides just "
+                               "the same, because the parser reads a heading in a fence "
+                               "too: delete the quote, or make it not a heading")
+            else:
+                reasons.append(f"body line {lineno}: the body carries §4 {NAME[4]} "
+                               f"({text!r}) — §4 is composed from the measurements, so a "
+                               "typed one is a collision: delete it and pass the measures "
+                               "in")
 
     # ---- the seam: §4 belongs between §3 and §5, so the seam has to exist, and it has to
     # be somewhere the linter will actually read.
@@ -285,6 +292,16 @@ def compose(record, measures, body):
         open_ones = [one for one in after if one not in skip]
         if open_ones:
             seam = open_ones[0]
+        elif opened:
+            # A fence that never closes hides everything below its opener, and the linter
+            # says so itself — so this refusal must not claim the gate would have passed it
+            # unread, and "move the heading out of the fence" is advice for a fence that has
+            # no far end to move it out of (R2-F1).
+            reasons.append(
+                f"body line {after[0]}: §5 {NAME[5]} sits inside a fence that OPENS AT "
+                f"BODY LINE {opened} AND NEVER CLOSES, and §4 {NAME[4]} written there would "
+                "be quoted, not read. Close the fence: it is the fence that is wrong here, "
+                "not the heading")
         elif after:
             reasons.append(
                 f"body line {after[0]}: §5 {NAME[5]} sits inside a code fence, and §4 "
