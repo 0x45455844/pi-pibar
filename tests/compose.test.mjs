@@ -24,6 +24,13 @@
  * relocates the refusal to the body line that carried it. An empty §4 composes too —
  * compose writes no measurement it was not given, and the linter's empty-section rule is
  * the one that says so.
+ *
+ * And one case the first round of review found missing, now pinned twice over: the FENCE.
+ * `handoff.py` does not lint a fenced line, so a §4 written at a heading that sits inside a
+ * code fence is a §4 that passes the gate with nothing measured — `state=0` and a clean
+ * exit. The suite pins both halves: that compose refuses such a seam, and that the file it
+ * refused really does pass the frozen linter unread (a refusal is only worth what the
+ * hazard behind it is worth).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -47,7 +54,12 @@ p = json.load(sys.stdin)
 call = p.pop("call")
 try:
     if call == "compose":
-        data, mapping = C.compose(p["record"], p["measures"], p["body"])
+        measures = []
+        for one in p["measures"]:
+            if isinstance(one, dict) and one.get("b64"):
+                one = dict(one, line=base64.b64decode(one["line"]), b64=False)
+            measures.append(one)
+        data, mapping = C.compose(p["record"], measures, p["body"])
         print(json.dumps({"ok": True, "bytes": base64.b64encode(data).decode(),
                           "map": {str(k): v for k, v in mapping.items()}}))
     elif call == "relocate":
@@ -276,6 +288,60 @@ test("a §4 spelled by name only is still §4 — the linter's own section_of de
   assert.match(refused.reasons.join("\n"), /§4 STATE/);
 });
 
+test("a §5 inside a code fence is not a seam — §4 there would be QUOTED, not read", () => {
+  // R1-F1. The linter does not lint a fenced line, so a §4 written at a fenced heading is
+  // a §4 that passes the gate with NOTHING measured — `state=0` and a clean exit. The
+  // refusal is cheap; the silent handoff is not.
+  const fenced = BODY.replace("## 5. RULINGS\n\n"
+    + "- Do not soften the stamp rule to let a hand-typed §4 through.\n",
+    "```\n## 5. RULINGS\n\n- Do not soften the stamp rule.\n```\n");
+  assert.notEqual(fenced, BODY, "the fixture must really fence the heading");
+  const refused = composeOf(RECORD, MEASURES, fenced);
+  assert.equal(refused.ok, false, JSON.stringify(refused.reasons));
+  assert.match(refused.reasons.join("\n"),
+    new RegExp(`body line ${fenced.split("\n").indexOf("## 5. RULINGS") + 1}: ` +
+      "§5 RULINGS sits inside a code fence"));
+  assert.match(refused.reasons.join("\n"), /no rule ever checks/);
+
+  // And the hazard is real, not theoretical: this is the file compose would have written,
+  // §4 and all, sitting inside the fence. The frozen linter accepts it and reads no STATE.
+  const fm = textOf(composeOf(RECORD, MEASURES, BODY)).split("\n## 1. TASK")[0];
+  const naive = `${fm}\n${fenced.replace("```\n",
+    `\`\`\`\n## 4. STATE\n\n${MEASURES[1].line}\n\n`, 1)}`;
+  const checked = lint(naive);
+  assert.equal(checked.status, 0, `the linter should be blind inside a fence: ${checked.err}`);
+  assert.match(checked.out, /state=0/, "and it counts no measurement at all");
+});
+
+test("a fenced §5 example BEFORE the real §5: the seam is the unfenced heading", () => {
+  // A brief that QUOTES the handoff shape is the ordinary case, and compose must not
+  // refuse it: the seam is the §5 the reader will use, and the duplicate is the linter's
+  // business — its reason relocates to the body line that carried it.
+  const dup = BODY.replace("- The gate already ran: \`npm test -> 153 pass, 0 fail\`.\n",
+    "- The gate already ran: \`npm test -> 153 pass, 0 fail\`.\n\n"
+    + "The shape, for reference:\n\n```\n## 5. RULINGS\n\n- an example.\n```\n");
+  const result = composeOf(RECORD, MEASURES, dup);
+  assert.equal(result.ok, true, JSON.stringify(result.reasons));
+  const lines = linesOf(result);
+  assert.ok(lines.indexOf("## 4. STATE") > lines.lastIndexOf("```"),
+    "§4 landed after the closing fence — where the linter will actually read it");
+  const toldB = told(result);
+  const refusal = toldB.reasons.find((one) => one.includes("§5 appears twice"));
+  assert.ok(refusal, `the duplicate is the linter's to refuse: ${toldB.err}`);
+  assert.match(toldB.moved.join("\n"), /of the body \(line \d+ of the composed handoff\)/);
+});
+
+test("a fenced `## 4. STATE` is a collision too, and the message says it is quoted", () => {
+  const quoted = BODY.replace("## 5. RULINGS",
+    "```\n## 4. STATE\n\n- an example\n```\n\n## 5. RULINGS");
+  const refused = composeOf(RECORD, MEASURES, quoted);
+  assert.equal(refused.ok, false, "parse_sections is fence-blind, so a quoted §4 collides");
+  assert.match(refused.reasons.join("\n"),
+    new RegExp(`body line ${quoted.split("\n").indexOf("## 4. STATE") + 1}: ` +
+      "the body carries §4 STATE"));
+  assert.match(refused.reasons.join("\n"), /inside a code fence, and a quoted §4 collides/);
+});
+
 test("a typed §0 refuses by name — and the linter would have shipped it unread", () => {
   const body = `---\ngate: typed by hand\n---\n\n${BODY}`;
   const refused = composeOf(RECORD, MEASURES, body);
@@ -359,6 +425,20 @@ test("a measure record with no line refuses; a bare §4 line composes", () => {
 
   const paste = composeOf(RECORD, ["- `a -> b` at x\n- `c -> d` at y"], BODY);
   assert.equal(paste.ok, false, "one reading is one line, and a paste is refused");
+
+  // A `line` that arrives as BYTES is the same reading, and refusing it while saying the
+  // record "carries nothing it took" is a message that lies (R1-F3): decode it, and refuse
+  // only what will not decode.
+  const asBytes = composeOf(RECORD,
+    [{ label: "gate", lint: "checked", b64: true, line: btoa(MEASURES[1].line) }], BODY);
+  assert.equal(asBytes.ok, true, JSON.stringify(asBytes.reasons));
+  assert.ok(textOf(asBytes).includes(MEASURES[1].line), "and it lands in §4 intact");
+
+  const notText = composeOf(RECORD,
+    [{ label: "gate", lint: "checked", b64: true, line: Buffer.from([0xff, 0xfe, 0x00]).toString("base64") }],
+    BODY);
+  assert.equal(notText.ok, false);
+  assert.match(notText.reasons.join("\n"), /gate has a line that is not UTF-8/);
 });
 
 test("a record value that is two lines refuses; an empty value composes and the linter refuses it", () => {
@@ -451,24 +531,41 @@ test("CRLF: the composed file is LF and the map still names the right body line"
   assert.equal(lint(textOf(result)).status, 0, "and a CRLF brief still sends");
 });
 
-test("a unicode separator splits a line in two, and the map survives it", () => {
-  // `handoff.check` counts lines with splitlines(), which cuts on U+2028 as well as \n.
-  // A map built on a naive \n split would drift by one for every line after the split and
-  // send SM to the wrong place — so the split is put in the brief and the §7 refusal,
-  // which lands far below it, is what proves nothing drifted.
-  const body = BODY.replace("- One implementation per rule:",
-    "- One implementation\u2028per rule:");
-  assert.notEqual(body, BODY, "the fixture must really contain the separator");
-  const full = `${body}\n## 7. RESULT\n\n- answered\n`;
-  const result = composeOf(RECORD, MEASURES, full);
-  assert.equal(result.ok, true, JSON.stringify(result.reasons));
-  const told19 = told(result);
-  const moved = told19.moved.find((one) => one.includes("§7 RESULT is present"));
-  const editor = full.split("\n").indexOf("## 7. RESULT") + 1; // what an editor numbers it
-  const expected = editor + 1; // the split line is TWO lines to the parser, so everything
-  // below it sits one further down — and nothing below it drifts any further than that.
-  assert.match(moved, new RegExp(`^line ${expected} of the body \\(line \\d+ of the composed`),
-    `no drift past the split, and says: ${moved}`);
+for (const [name, sep] of [["U+2028", "\u2028"], ["U+2029", "\u2029"], ["NEL U+0085", "\u0085"],
+  ["vertical tab", "\v"], ["form feed", "\f"]]) {
+  test(`a ${name} separator splits a line in two, and the map survives it`, () => {
+    // `handoff.check` counts lines with splitlines(), which cuts on these as well as \n.
+    // A map built on a naive \n split would drift by one for every line after the split
+    // and send SM to the wrong place — so the split goes into the brief and the §7
+    // refusal, which lands far below it, is what proves nothing drifted.
+    const body = BODY.replace("- One implementation per rule:",
+      `- One implementation${sep}per rule:`);
+    assert.notEqual(body, BODY, "the fixture must really contain the separator");
+    const full = `${body}\n## 7. RESULT\n\n- answered\n`;
+    const result = composeOf(RECORD, MEASURES, full);
+    assert.equal(result.ok, true, JSON.stringify(result.reasons));
+    const toldU = told(result);
+    const moved = toldU.moved.find((one) => one.includes("§7 RESULT is present"));
+    const editor = full.split("\n").indexOf("## 7. RESULT") + 1; // what an editor numbers it
+    const expected = editor + 1; // the split line is TWO lines to the parser, so everything
+    // below it sits one further down — and nothing below it drifts any further than that.
+    assert.match(moved, new RegExp(`^line ${expected} of the body \\(line \\d+ of the composed`),
+      `no drift past the split, and says: ${moved}`);
+  });
+}
+
+test("relocate translates the reference a reason is ABOUT, and never edits a quote", () => {
+  // R1-F2. A §4 reason quotes the line it refused, and that quote is command output which
+  // may well contain the words `line 5`. Translating it would rewrite evidence — the rule
+  // `lib/measure.py` holds for its own quotes — so only the first reference moves.
+  const { reasons } = py("relocate", { map: { 12: 3, 15: null }, reasons: [
+    "line 12 (§4 STATE): '- the gate said line 5 failed' states a fact with no command",
+    "§4 STATE (line 15) is empty — a heading nobody filled in",
+    "line 99: a number neither file has"] });
+  assert.equal(reasons[0], "line 3 of the body (line 12 of the composed handoff) (§4 STATE): "
+    + "'- the gate said line 5 failed' states a fact with no command");
+  assert.match(reasons[1], /^§4 STATE \(line 15 of the composed handoff, which compose wrote/);
+  assert.equal(reasons[2], "line 99: a number neither file has");
 });
 
 test("compose copies the body: an unnumbered subheading survives verbatim", () => {
@@ -487,9 +584,11 @@ test("compose copies the body: an unnumbered subheading survives verbatim", () =
 
 test("the shape is imported, never re-typed: no heading regex, no subprocess, no CLI", () => {
   const src = readFileSync(join(LIB, "compose.py"), "utf8");
-  for (const name of ["FM_KEYS", "FM_LINE", "HEADING", "SECTIONS", "parse_front_matter",
-    "section_of"]) {
-    assert.match(src, new RegExp(`from handoff import[^\\n]*\\b${name}\\b`),
+  const imported = src.match(/from handoff import (\([^)]*\)|[^\n]*)/);
+  assert.ok(imported, "compose.py must import its shape from the frozen file");
+  for (const name of ["FM_KEYS", "FM_LINE", "HEADING", "SECTIONS", "fence_state",
+    "parse_front_matter", "section_of"]) {
+    assert.match(imported[1], new RegExp(`\\b${name}\\b`),
       `${name} must come from the frozen file, not be typed again here`);
   }
   // One regex in the whole module, and it is the one that finds a line number in a

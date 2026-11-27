@@ -29,7 +29,11 @@ WHAT COMPOSE OWNS:
   * the five body sections must be present, and each missing one is named.
   * §4 goes at the SEAM — after §3 JOB, before §5 RULINGS, the protocol's position for a
     section written at creation. A body where §5 precedes §3 has no seam, and compose
-    refuses rather than dropping a measurement section into the middle of the brief.
+    refuses rather than dropping a measurement section into the middle of the brief. And
+    the seam has to be a line the linter will READ: `fence_state` is imported because a
+    fenced line is skipped by every §4 rule, so a §4 written at a fenced heading is a §4
+    that passes the gate with nothing measured — compose takes the first §5 after §3 that
+    is not inside a fence, and refuses when the only ones are fenced.
   * the MAP is the other half of the return value. A refusal from the linter names a line
     of the COMPOSED file; what SM has to fix is a line of the BODY. `relocate` translates
     with this map and says whose numbering each number names. Lines compose wrote (§0, §4)
@@ -70,7 +74,8 @@ if HERE not in sys.path:
 
 # The frozen shape, imported and never re-typed: what a heading is, what a section number
 # is, what a front-matter key is, and what a §0 is.
-from handoff import FM_KEYS, FM_LINE, HEADING, SECTIONS, parse_front_matter, section_of
+from handoff import (FM_KEYS, FM_LINE, HEADING, SECTIONS, fence_state, parse_front_matter,
+                     section_of)
 
 # The five sections the brief is made of. §0 and §4 are compose's; §7 is the delegate's
 # answer and is not written at send time by anybody.
@@ -170,6 +175,12 @@ def state_lines(measures, reasons):
                                + (f" — {why}" if why else ""))
                 continue
             line = one.get("line")
+            if isinstance(line, bytes):
+                try:
+                    line = line.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    reasons.append(f"{label} has a line that is not UTF-8: {exc}")
+                    continue
             if not isinstance(line, str):
                 reasons.append(f"{label} has no line — §4 records what a program took, and "
                                "this record carries nothing it took")
@@ -210,6 +221,12 @@ def compose(record, measures, body):
     fm_lines = front_matter(record, reasons)
     state = state_lines(measures, reasons)
     lines = body.splitlines()
+    # Which lines a code fence hides. The linter does not lint a fenced line, so a §4
+    # written inside a fence is a §4 that was never checked — `state=0` and a clean exit.
+    # Compose has to know what the fence hides or it can write an unchecked measurement
+    # section into a handoff that passes the gate (R1-F1, demonstrated on a body whose only
+    # §5 heading sat inside a fence).
+    skip, _opened = fence_state(lines, 0)
 
     # ---- the headings, by the linter's own reading of a heading and a section number.
     headings = []
@@ -251,16 +268,30 @@ def compose(record, measures, body):
             at[number] = found[0][0]
     for lineno, number, text in headings:
         if number == 4:
-            reasons.append(f"body line {lineno}: the body carries §4 {NAME[4]} ({text!r}) "
-                           "— §4 is composed from the measurements, so a typed one is a "
-                           "collision: delete it and pass the measures in")
+            # A fenced `## 4. STATE` is still a §4 heading: `parse_sections` is fence-blind,
+            # so the frozen file would call the composed handoff a duplicate. The advice
+            # differs, though — a quoted §4 is not a section somebody typed (R1-F1 noted).
+            where = (" — inside a code fence, and a quoted §4 collides just the same" if
+                     lineno in skip else "")
+            reasons.append(f"body line {lineno}: the body carries §4 {NAME[4]} ({text!r})"
+                           f"{where} — §4 is composed from the measurements, so a typed one "
+                           "is a collision: delete it and pass the measures in")
 
-    # ---- the seam: §4 belongs between §3 and §5, so the seam has to exist.
+    # ---- the seam: §4 belongs between §3 and §5, so the seam has to exist, and it has to
+    # be somewhere the linter will actually read.
     seam = None
     if 3 in at and 5 in at:
-        later = [one[0] for one in headings if one[1] == 5 and one[0] > at[3]]
-        if later:
-            seam = later[0]
+        after = [one[0] for one in headings if one[1] == 5 and one[0] > at[3]]
+        open_ones = [one for one in after if one not in skip]
+        if open_ones:
+            seam = open_ones[0]
+        elif after:
+            reasons.append(
+                f"body line {after[0]}: §5 {NAME[5]} sits inside a code fence, and §4 "
+                f"{NAME[4]} written at that seam would be QUOTED, not read — the linter "
+                "skips every fenced line, so a §4 inside a fence is a §4 no rule ever "
+                "checks and the gate passes it with nothing measured. Move the heading out "
+                "of the fence, or move the fenced example below §5")
         else:
             reasons.append(
                 f"body line {at[5]}: §5 {NAME[5]} comes before §3 {NAME[3]} — §4 {NAME[4]} "
@@ -318,6 +349,15 @@ def relocate(mapping, reasons):
     the composed handoff)`, and a line compose wrote says so, because there is no body
     line to fix. A number that is in neither is left exactly as it came — a translator
     that guesses is worse than one that shrugs.
+
+    ONE reference per reason, and it is always the first: a reason about a §4 line quotes
+    the line it refused, and the quote is command output that may well read `line 5`. The
+    same rule `lib/measure.py` holds for its own quotes — a quote edited is evidence
+    edited — so only the reference the reason is ABOUT is translated, and anything later is
+    left as the command wrote it. Every reason format in `handoff.py` carries exactly one
+    real reference and it leads, so nothing is left untranslated in practice; a future
+    reason with a second one would leave it in the composed file's numbering, which is
+    still true, merely unlabeled.
     """
     moved = []
     for reason in reasons:
@@ -330,5 +370,5 @@ def relocate(mapping, reasons):
                 return (f"line {number} of the composed handoff, which compose wrote "
                         "and the body has no line for")
             return f"line {body_line} of the body (line {number} of the composed handoff)"
-        moved.append(LINE_REF.sub(swap, reason))
+        moved.append(LINE_REF.sub(swap, reason, count=1))
     return moved
