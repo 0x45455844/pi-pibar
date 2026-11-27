@@ -194,6 +194,11 @@ def quote(text):
     Surrounding whitespace is trimmed, which is the one thing taken rather than replaced:
     it carries no reading, and a space before the closing backtick makes a quote look like
     it ended early. The RECORD (`out`) keeps the bytes as they came.
+
+    A COMMAND that contains one of these characters is therefore not re-runnable from the
+    line — a backtick in it shows as `ˋ`, a newline as `⏎`. That is the price of a one-line
+    record, and it is why a multi-line command is refused outright rather than folded: who
+    means to re-run a gate should get the command, not a substitution cipher of it.
     """
     text = ANSI.sub("", text)
     text = text.strip()
@@ -291,11 +296,14 @@ def run_command(command, cwd, timeout, cap):
     its work and exits 0 while the work is still printing is a gate that has not answered,
     and the honest record is the one that says the answer never came.
 
-    The limit of that rule is what the pipe can see, and it is worth knowing at 3 a.m.:
-    a child that redirects its output away from the pipe is invisible to it, and so is one
-    that calls `setsid` — both survive the kill, and nothing in the record can tell you
-    so. What the runner owns is its own deadline and its own process group; a process that
-    leaves the group has left both.
+    The limit of that rule is what the pipe can see, and the two ways a child escapes it
+    are different, so they are said apart. A child that REDIRECTS its output away from the
+    pipe is invisible to the reading: the leader's `exit 0` is recorded while that work is
+    still running — and the child is still in the group, so a timeout WOULD have reached
+    it. A child that calls `setsid` is the other way round: it holds the pipe, so it does
+    cause the timeout, and then survives the kill because it left the group. What the
+    runner owns is its own deadline and its own process group; a process that leaves either
+    has left it, and nothing in the record can tell you so.
     """
     started = time.monotonic()
     try:
@@ -412,8 +420,10 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
                         "can re-run it, and a folded command cannot be re-run")
     if not quote(command):
         # Colour and control characters are dropped on the way into the line, so a command
-        # made of nothing else would leave `- ` -> exit 0: …`` — a reading with no command
-        # in it, which is the one thing §4 cannot be: the command is what a reader re-runs.
+        # made of nothing else would leave `- ` -> exit …`` — a reading with no command in
+        # it, which is the one thing §4 cannot be: the command is what a reader re-runs.
+        # The shell would not have run it either (an escape sequence is not a program
+        # name), but a refusal that names its reason beats a recorded 127.
         raise CannotRun("a measure command that leaves nothing in the line names no "
                         "command — strip the escapes and try again")
     kind, token = engine_verb(command)
@@ -472,7 +482,10 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
                     # has to know), and hand over a line that still carries the reading's
                     # command, exit code, stamp and wall time.
                     line, quoted = bare, False
-                    dropped = "; ".join(why) if why else "the quote was refused"
+                    # Every reason, not the first: a diary marker AND an unresolvable
+                    # pointer are two things the writer has to know about, and a refusal
+                    # always carries at least one — `check` returns `not reasons`.
+                    dropped = "; ".join(why)
                 elif again is None:
                     # Nothing was decided about the bare line, so dropping the quote would
                     # buy a certification that did not arrive. Keep the reading and say

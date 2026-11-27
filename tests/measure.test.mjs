@@ -22,9 +22,9 @@
  *     the line carries the quote, so a record never names a reading the reader cannot find
  *     (and never loses one that was not the objection).
  *
- * The kill cases pin the process GROUP, not the leader: `sleep 30 & sleep 30` survives a
- * kill of the shell and keeps the pipe's write end open, which is exactly how a leg that
- * was timed out goes on hanging.
+ * The kill cases pin the process GROUP, not the leader: `sleep N & sleep N`, N drawn per
+ * case by `sleeper()`, survives a kill of the shell and keeps the pipe's write end open,
+ * which is exactly how a leg that was timed out goes on hanging.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -186,11 +186,15 @@ test("a death by signal is the signal, not a shell's arithmetic", () => {
 // ---------------------------------------------------------------------- bounds
 
 // A sleep nobody else on this box is running. `pgrep -f "sleep 30"` fails this suite for
-// an unrelated `sleep 30` in a terminal, so every kill case draws its duration at run
-// time and matches only that one. (R1-F7: the assertion is about OUR process group, and
-// the runner's own `group_gone` check proves the group is empty — the pgrep is the
-// outside witness that it stayed empty.)
-const sleeper = () => 120 + Math.floor(Math.random() * 800);
+// an unrelated `sleep 30` in a terminal, so every kill case draws its duration at run time
+// and matches only that one (R1-F7). The range starts at 40 minutes because
+// `conductor.test.mjs` sleeps 120 in three of its own cases and runs in PARALLEL with this
+// file under `npm test` (one process per test file): a draw of 120 makes `gone(120)` match
+// the sibling suite's sleep and fail a runner that killed its own group correctly (D1).
+const sleeper = () => 2400 + Math.floor(Math.random() * 600);
+// The runner's `group_gone` check is the first witness that the group is empty, but it
+// gives up when its grace expires rather than waiting on an unkillable process forever;
+// this is the second witness, and the one that cannot be talked into silence.
 const gone = (n) => assert.equal(spawnSync("pgrep", ["-f", `sleep ${n}`]).status, 1,
   `sleep ${n} is still resident — the kill missed it`);
 
