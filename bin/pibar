@@ -1935,8 +1935,8 @@ cmd_handoff() {
 # The pen: the VERB, which is a parser standing in front of the one write path
 # (`handoff_commit` below). It owns what the verb owns — the id, the `--out` default, the
 # deadline the leg will run under — and the answers the suite pins: the LAST
-# `--role/--repo/--session/--out` wins, `--id` is refused, two stdout lines, and whatever
-# exit code the write path returns. It holds no rule of its own and writes no byte.
+# `--role/--repo/--session/--out/--body` wins, `--id` is refused, two stdout lines, and
+# whatever exit code the write path returns. It holds no rule of its own and writes no byte.
 #
 # The measures run pre-swap, in this shell, while EM is still resident — which is the only
 # moment a gate can be run at all. `pibar hold` stops the engine verbs and this runs none:
@@ -2053,10 +2053,12 @@ handoff_write() {
 # the write at all.
 #
 # The extra args go to `publish.py` AFTER this function's own flags, so a caller that repeats
-# `--role`, `--repo`, `--session`, `--deadline`, `--out` or `--body` wins: argparse takes the
-# LAST of a repeated flag, and that is how the pen's own argv still says what the call typed.
-# `--body` is passed when the caller named one; a caller that hands none and forwards its own
-# still reaches `publish.py`'s required-argument error, unchanged.
+# one of the flags this function sets itself — `--repo`, `--out`, `--id`, `--engine`,
+# `--role`, `--deadline`, `--session`, `--body` — wins over it: argparse takes the LAST of a
+# repeated flag, and that is how the pen's own argv still says what the call typed. `--id` is
+# the one on that list a caller cannot reach through the pen, which refuses it before the
+# call. And `--body` is passed only when the caller named one: a caller that hands none and
+# forwards its own still reaches `publish.py`'s required-argument error, unchanged.
 #
 # Every rule in it lives in the module it calls — `measure.py` reads, `compose.py` splices,
 # `handoff.py` judges, `state.py` records. What is here is the ORDER and the PATHS: the order
