@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--task FILE] [--handoff FILE] [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID]
+#   pibar ask [--dry-run] [--task FILE] [--handoff FILE] [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure]
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
@@ -9,9 +9,13 @@
 #   pibar restore        the exit rule, by hand, now
 #   pibar main [--print] [PI FLAGS]  start a session on the engine pibar restored
 #   pibar handoff [--repo DIR] FILE|-|example   lint a handoff: shape only, no engine
-#   pibar handoff --body FILE|- [--measure L::CMD]... [--scope SHA] [--role R] [--repo DIR]
+#   pibar handoff --body FILE|- [--measure L::CMD]... [--no-measure] [--scope SHA] [--role R] [--repo DIR]
 #                 [--deadline S] [--timeout S] [--out FILE]   write one: measures, §0+§4,
 #                 self-lint, write, record — the measures run HERE, pre-swap, no engine verb
+#   §4's content is ONE ladder both verbs call: --measure, else the repo's gate file
+#   (.gate, else package.json scripts.test → §4 stamps `inherited: <path>` and the send
+#   checks the file exists), else nothing. --no-measure says the emptiness is MEANT: it
+#   waives the SEND for that request, never the write — the pen writes nothing it refuses
 #
 # Schema B (spike P3, Decided 11/13): BOTH legs are provider `Splash` on :8100 —
 # one server, weights swapped. EM is the main leg (…Flash-Next…), ED the delegate
@@ -895,8 +899,9 @@ cmd_run() {
   # reads. Asked here, before the first engine verb, because the box is still standing on
   # EM and a re-write costs a minute; after `stop EM` the same refusal costs a whole swap.
   local handoff handoff_ok handoff_rc handoff_why handoff_err="$HOME_DIR/handoff.err" hline
-  local sep=$'\x1f'
+  local sep=$'\x1f' waived_on
   handoff=$(st request.handoff_file)
+  waived_on=$(st request.no_measure)
   if [ -n "$handoff" ]; then
     mkdir -p "$HOME_DIR" 2>/dev/null || true
     handoff_ok=$("$PY" "$LIB/handoff.py" check "$handoff" \
@@ -907,6 +912,21 @@ cmd_run() {
       # quotes bash does not treat `$'…'` as an ANSI-C quote, so the literal would match
       # nothing and the log line would carry the raw 0x1f the checker prints.
       log "HANDOFF  ${handoff_ok//$sep/ } — $handoff"
+    elif [ "$handoff_rc" = 1 ] && [ "$waived_on" = "1" ] &&
+         "$PY" "$LIB/measure.py" waived "$handoff_err" >/dev/null 2>&1; then
+      # THE WAIVER IS ON THE RECORD, not in a flag nobody re-reads: `ask --no-measure` wrote
+      # `request.no_measure=1` on THIS request, and this is the only place it can reach.
+      # What it waives is one thing, and `measure.py waived` is the program that decides —
+      # it reads the checker's own reasons and answers whether EVERY one of them is the
+      # emptiness the caller said was meant (§4 empty, and no `gate:` to derive). A waiver
+      # that swallowed the whole check would send a broken §1 to a leg with the engine
+      # already stopped, and afterwards the emptiness and the breakage are
+      # indistinguishable. A waiver that is not on the record waives nothing: without the
+      # request's own `1` this branch does not open, whatever the operator typed elsewhere.
+      log "WAIVED  §4 empty by request (request.no_measure=1) — emptiness only, every other rule answered: $handoff"
+      while IFS= read -r hline; do
+        [ -n "$hline" ] && log "  ~ $hline"
+      done <"$handoff_err"
     else
       # Only exit 1 is a shape refusal. Exit 2 is the checker saying it could not read the
       # file (deleted between `ask` and `run`, a --repo that is gone, a file that is not
@@ -916,8 +936,16 @@ cmd_run() {
       # line and the record have to say WHICH happened, or the next reader goes hunting for
       # a malformed brief that was never there.
       if [ "$handoff_rc" = 1 ]; then
-        log "REFUSED  the handoff fails the shape check: $handoff"
-        handoff_why="handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+        if [ "$waived_on" = "1" ]; then
+          # Either a reason that is not the emptiness, or the classifier could not answer —
+          # and a waiver is never extended by a crash: the safe reading of "could not tell"
+          # is the one that keeps the check.
+          log "REFUSED  the handoff fails the shape check, and the request's --no-measure does not cover it (an empty §4 is all it waives): $handoff"
+          handoff_why="handoff refused (request.no_measure=1 covers an empty §4 only): $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+        else
+          log "REFUSED  the handoff fails the shape check: $handoff"
+          handoff_why="handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+        fi
       else
         log "REFUSED  the handoff could not be CHECKED (exit $handoff_rc, not a shape failure): $handoff"
         handoff_why="handoff could not be checked (exit $handoff_rc): $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
@@ -1334,7 +1362,7 @@ cmd_unhold() {
 cmd_ask() {
   WHO="ask"
   local dry=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}"
-  local mode=return handoff="" arg
+  local mode=return handoff="" no_measure="" arg
   while [ $# -gt 0 ]; do
     arg="$1"
     shift
@@ -1347,6 +1375,11 @@ cmd_ask() {
       --deadline) deadline="$1"; shift ;;
       --mode) mode="$1"; shift ;;
       --session) session="$1"; shift ;;
+      # "§4 is empty and that is meant." Recorded on the REQUEST, never assumed: the
+      # boundary check in `run` is waived for the request that carries it, and for no other
+      # (T4b.3b Q3). It is not a licence to write anything — the pen writes nothing the
+      # linter refuses — it is the difference between a waiver and a hole.
+      --no-measure) no_measure=1 ;;
       *) echo "pibar ask: unknown argument $arg" >&2; return 2 ;;
     esac
   done
@@ -1420,6 +1453,19 @@ cmd_ask() {
   log "  $(cmd_stop)                                  # ED down"
   log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg"
   log "  resume line, printed on every exit path"
+  # What §4 would hold, from the SAME resolver the pen calls (T4b.3b): two verbs, one
+  # ladder, and a preview that printed a different answer from the writer's is a preview
+  # nobody could trust. Read-only — rung 2 reads two files, and rung 1, the only rung that
+  # execs, is not reachable from here because `ask` declares no measures. With --handoff
+  # the section comes from that file, so there is nothing to preview.
+  if [ -z "$handoff" ]; then
+    local lad
+    # `-u` so the resolver's stdout is unbuffered: merged with its stderr, the rung line is
+    # then the FIRST line in the pipe, not whichever one flushed first.
+    lad=$("$PY" -u "$LIB/measure.py" ladder --repo "$repo" ${no_measure:+--no-measure} \
+          2>&1 | head -1)
+    log "§4  ${lad:-the resolver did not answer — ask it directly: measure.py ladder --repo $repo}"
+  fi
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
   local resume_preview
   if [ "$mode" = forward ]; then
@@ -1444,6 +1490,7 @@ cmd_ask() {
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
     "request.handoff_file=$handoff" \
     "request.deadline_s=$deadline" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
+    ${no_measure:+request.no_measure=1} \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
     "engine.em.provider=$PROVIDER" "engine.em.port=$PORT" "engine.em.model=$id" \
@@ -1925,7 +1972,7 @@ handoff_write() {
 }
 
 usage() {
-  sed -n '4,15p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,18p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

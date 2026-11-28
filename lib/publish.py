@@ -8,6 +8,15 @@ WRITER mode. It takes the brief SM wrote (§1 TASK, §2 REASONING, §3 JOB, §5 
 (`label::command`, repeatable) and produces a handoff the same frozen linter accepts, at
 a path, plus the four values the receipt is made of.
 
+WHAT GOES IN §4 is not this module's question to answer — `measure.ladder` answers it, the
+same resolver `pibar ask` calls, so the two verbs cannot disagree about the rung: declared
+measures, else the repo's gate file (which composes the single line
+`- inherited: <path>`), else nothing. The pen's own rule holds whatever the rung is: it
+writes nothing the linter refuses, so a ladder that answers NOTHING leaves the writer with
+a refusal, not with a handoff whose §4 is empty. `--no-measure` says the emptiness is
+meant, and the thing it waives is the SEND (`pibar ask --no-measure` records it on the
+request for `run` to read), never this write.
+
 WHY ONE PROCESS. The path — measures, compose, check, relocate, write — is one decision,
 not a pipeline. Handing it to bash would mean shipping the measure RECORDS through a JSON
 round-trip to reach compose, re-assembling a refusal out of three exit codes, and worst of
@@ -20,7 +29,8 @@ WHAT THIS MODULE OWNS, and the list is short on purpose:
 
   * §0, the front matter — the only front-matter WRITER in the repo. compose formats it,
     the linter judges it, and nobody else is allowed to type it;
-  * the GATE LINE, derived from the measurements that ran (`gate_line`);
+  * the GATE LINE, derived from what the ladder answered (`gate_line`): the commands that
+    ran and the statuses the kernel gave them, or the file the repo's gate lives in;
   * the refusal: which reasons, in whose numbering, at which exit code;
   * the pairing id -> path, so §0's `id:`, the `.md`, and the `.json` receipt are one
     thing named three ways. `bin/pibar` owns the directory, the id and the receipt — the
@@ -42,9 +52,11 @@ WHAT IT DELIBERATELY DOES NOT OWN:
   * the COMPOSITION — `compose.compose`, frozen, map included. A refusal from the linter
     names a line of the COMPOSED file and what SM has to fix is a line of the BODY, so
     every reason goes through `compose.relocate` before it is printed;
-  * the READING — `measure.run_measure`, frozen, the only thing in this repo that execs a
-    measured command and the only thing that refuses an engine verb before it execs. The
-    pen runs measures; it never pastes a §4 line a hand typed;
+  * the READING and the LADDER — `measure.run_measure` and `measure.ladder`, one
+    implementation each: the only thing in this repo that execs a measured command, the
+    only thing that refuses an engine verb before it execs, and the one answer to "what
+    goes in §4". The pen runs whatever rung 1 declared; it never pastes a §4 line a hand
+    typed, and it never runs an inherited gate it was not told to run;
   * the RECORD of the write — `state.py`, from `bin/pibar`, under the `handoff` writer.
     This module prints the four values and exits. A pen that also wrote its own receipt
     would be one process stamping both the artifact and the verdict on it.
@@ -53,7 +65,10 @@ A measure that CANNOT run is a refusal, not a skipped line. §4 is the section t
 what was measured, so a §4 that quietly lacks the measurement its own caller declared
 under-reports — which is the defect class the protocol's two dead numbers were. The same
 holds for a measure the runner marked `unsafe` (its own §4 line would be refused; exit 4,
-do not paste): compose names it by label and index, and nothing is pasted around it.
+do not paste): compose names it by label and index, and nothing is pasted around it. And
+the same holds one rung up: a ladder that found nothing to say is refused with the three
+ways to answer it, because "§4 is empty" is an answer the writer can only act on if it
+names what would have filled it.
 
 Exit codes follow `handoff.py`, because a caller must never read a crash as a verdict:
 
@@ -95,52 +110,8 @@ class Usage(Exception):
     """The call is bad before anything is decided: no body, no repo, no such file."""
 
 
-def split_measure(spec):
-    """`label::command` -> (label, command). A bare command keeps an empty label.
-
-    The split is on the FIRST `::` and only the first: a command may legally carry one
-    (`grep -n 'A::B' src.rs`), and a splitter that took the last would name half a program.
-    The label is the caller's name for the measurement and lives in the record, never in
-    the §4 line — `lib/measure.py` owns that rule and this does not re-derive it.
-    """
-    label, sep, command = spec.partition("::")
-    if not sep:
-        return "", spec.strip()
-    return label.strip(), command.strip()
-
-
-def run_measures(specs, repo, timeout):
-    """Take every declared measurement. -> (records, reasons).
-
-    `repo` is both where the command runs and where its output is linted: the gate belongs
-    to the repo under review, and a pointer in a gate's output resolves there or nowhere.
-    """
-    records, reasons = [], []
-    for index, spec in enumerate(specs, 1):
-        label, command = split_measure(spec)
-        name = f"measure #{index}" + (f" ({label})" if label else "")
-        try:
-            record = M.run_measure(label, command, cwd=repo, repo=repo, timeout=timeout)
-        except M.Refused as exc:
-            # An engine verb, refused before exec. The measurement does not exist, and a
-            # handoff cannot declare one that does not.
-            reasons.append(f"{name}: {exc}")
-            continue
-        except M.CannotRun as exc:
-            reasons.append(f"{name}: cannot measure: {exc}")
-            continue
-        records.append(record)
-        if record["dropped"]:
-            # Not a refusal: the reading stands, the QUOTE was the linter's objection, and
-            # the runner already decided to drop it whole. Said out loud because a §4 the
-            # writer did not know was shortened is a surprise at the worst time.
-            print(f"{name}: the output quote was dropped — {record['dropped']}",
-                  file=sys.stderr)
-    return records, reasons
-
-
-def gate_line(records):
-    """§0's `gate:` — the commands that ran and what they answered.
+def gate_line(records, inherited=None):
+    """§0's `gate:` — the commands that ran and what they answered, or where the gate lives.
 
     Derived, never typed. The protocol makes the declared measure the source of truth for
     the gate ("`ask --measure \"label::command\"`, repeatable, is the source of truth"), so
@@ -149,9 +120,14 @@ def gate_line(records):
     own status, which is the kernel's exit code or the timeout, never a number read out of
     the output. Past `GATE_MAX` the line points at §4, where every reading keeps its own
     line, stamp and wall time.
+
+    With nothing measured and a gate the repo declares, the line names the FILE and nothing
+    else: `inherited: .gate`, no arrow and no status, because rung 2 ran nothing here. A
+    `gate:` that read like a reading would be exactly the second claim the paragraph above
+    refuses, and §4's own line carries the same path with the linter's stamp on it.
     """
     if not records:
-        return None
+        return f"inherited: {inherited}" if inherited else None
     parts = [f"{one['command']} -> {one['status']}" for one in records[:GATE_MAX]]
     line = "; ".join(parts)
     if len(records) > GATE_MAX:
@@ -159,8 +135,8 @@ def gate_line(records):
     return line
 
 
-def front_matter(args, records):
-    """§0's keys, from the call and the measurements.
+def front_matter(args, records, inherited=None):
+    """§0's keys, from the call and what the ladder answered.
 
     A value that was not given is left as `None`, which compose skips, which makes the
     linter say `front matter has no X` — one owner for "required", and it is not this
@@ -175,7 +151,7 @@ def front_matter(args, records):
         "parent_session": args.session,
         "cwd": args.repo,
         "scope": scope or None,
-        "gate": gate_line(records),
+        "gate": gate_line(records, inherited),
         "deadline_s": args.deadline,
     }
 
@@ -201,7 +177,7 @@ def newest_stamp(text):
     # candidates split into stamps that carry a time (which is what `measure.state_line`
     # always writes) and dates that carry none, and the loose ones only answer when there
     # is nothing better.
-    precise, epoch, loose = [], [], []
+    precise, epoch, loose, markers = [], [], [], []
     for _lineno, line in state["body"]:
         # The stamp lives in STAMP POSITION, which is after the CLOSING backtick.
         # `measure.state_line` puts the whole reading — the command AND the quoted output —
@@ -222,6 +198,16 @@ def newest_stamp(text):
                 precise.append(token)
             else:
                 loose.append(token)
+        # The protocol's OTHER stamp, read the way the linter reads it: the bullet off,
+        # then the marker LEADING the line or standing in a parenthetical of its own. Rung
+        # 2 of the ladder composes exactly this line, and the marker IS its stamp — so the
+        # receipt of an inherited §4 says `inherited: <path>`, the marker as the file
+        # carries it, rather than a time that was never taken. It is asked LAST: a marker
+        # claims no moment, so any line that carries one outranks it.
+        stripped = H.LIST_START.sub("", line.strip(), count=1).strip()
+        marker = H.INHERITED_LEAD.match(stripped) or H.INHERITED_PAREN.search(stripped)
+        if marker and H.gate_path(marker):
+            markers.append(f"inherited: {H.gate_path(marker)}")
     # A stamp that carries a time beats an epoch, and either beats a bare date: a date is a
     # claim about a DAY and cannot be compared for "newest".
     if precise:
@@ -232,7 +218,12 @@ def newest_stamp(text):
         # reading out of two (R2-D4). Unreachable from the CLI — `run_measure` always writes
         # a `…Z` — but the function answers for whatever the linter accepted.
         return max(epoch, key=lambda token: int(token[1:]))
-    return max(loose) if loose else None
+    if loose:
+        return max(loose)
+    # First, not max: an inherited §4 is ONE line and one marker, and a marker is not a
+    # time, so "newest" has no meaning across two of them. Taking the first is the honest
+    # answer to a question that only makes sense once.
+    return markers[0] if markers else None
 
 
 def read_body(args):
@@ -263,15 +254,29 @@ def refuse(reasons):
 def write(args):
     """-> exit code. The whole path, and it writes nothing until the linter has said ok."""
     body = read_body(args)
-    records, reasons = run_measures(args.measure, args.repo, args.timeout)
-    if reasons:
-        # Before compose, because compose cannot know that a measurement the caller
-        # declared is missing from the list it was handed.
-        refuse(reasons)
+    # ONE resolver for "what goes in §4", the same one `pibar ask` calls (T4b.3b): the rung
+    # it answers on is what compose is handed, and rung 1 is the only rung that execs.
+    answer = M.ladder(args.measure, args.repo, no_measure=args.no_measure,
+                      timeout=args.timeout)
+    if answer["reasons"]:
+        # Either a declared measure that refused to run — the runner's reason, by label and
+        # index — or rung 3 saying there is nothing to put in §4 and naming the three ways
+        # to answer it. Both are refused BEFORE compose: compose cannot know that a
+        # measurement the caller declared is missing from the list it was handed, and it
+        # cannot invent one either.
+        refuse(answer["reasons"])
         return REFUSED
 
+    records = answer["records"]
+    inherited = answer["inherited"]
+    # Rung 1 hands compose the RECORDS, so one the runner called `unsafe` is named by label
+    # and index; rung 2 hands it the single line the protocol reserves for an inherited
+    # gate; rung 3 hands it nothing at all, and the linter's own empty-section rule is the
+    # refusal the writer then reads.
+    section = records if answer["rung"] == "declared" else answer["lines"]
+
     try:
-        data, mapping = C.compose(front_matter(args, records), records, body)
+        data, mapping = C.compose(front_matter(args, records, inherited), section, body)
     except C.ComposeError as exc:
         # Compose's reasons already name BODY lines — it never wrote the file, so there is
         # nothing to translate back from.
@@ -287,14 +292,24 @@ def write(args):
         return INTERNAL
     if not ok:
         refuse(C.relocate(mapping, lint_reasons))
+        if answer["rung"] == "waived":
+            # The emptiness is the one the caller meant, and the frozen linter still
+            # refuses an empty §4 — so say WHICH half of `--no-measure` this is, or the
+            # reader concludes the flag is broken. It was never a licence to write: the pen
+            # writes nothing the linter refuses, and the waiver lives on the REQUEST.
+            print("publish.py: that emptiness is what --no-measure meant, and the linter "
+                  "refuses an empty §4 whatever meant it — nothing is written. The waiver "
+                  "is the SEND's: `pibar ask --no-measure` records it on the request, and "
+                  "run waives the boundary check for that request alone.", file=sys.stderr)
         return REFUSED
 
     stamped = newest_stamp(text)
     if stamped is None:
-        # Unreachable by construction — every §4 line comes from `measure.state_line`,
-        # which always appends a stamp, and the linter has just refused any line without
-        # one. Reaching here means the two frozen modules stopped agreeing, and a receipt
-        # that says `stamped=` with nothing after it is a fiction.
+        # Unreachable by construction: every §4 line comes either from
+        # `measure.state_line`, which always appends a stamp, or from
+        # `measure.inherited_line`, whose marker IS the stamp and is read above. Reaching
+        # here means the two frozen modules stopped agreeing, and a receipt that says
+        # `stamped=` with nothing after it is a fiction.
         print("publish.py: the composed §4 carries no stamp; nothing was written",
               file=sys.stderr)
         return INTERNAL
@@ -347,6 +362,11 @@ def main(argv=None):
                      help="where the measures run and where their pointers resolve")
     pen.add_argument("--measure", action="append", default=None, metavar="LABEL::COMMAND",
                      help="a measurement to take; repeatable")
+    pen.add_argument("--no-measure", action="store_true",
+                     help="say §4 being EMPTY is meant. It does not make the pen writable: "
+                          "the frozen linter refuses an empty §4 and the pen writes nothing "
+                          "it refuses. The waiver belongs to the SEND — `pibar ask "
+                          "--no-measure` records it on the request for `run` to read.")
     pen.add_argument("--scope", action="append", default=None, metavar="SHA[,SHA]",
                      help="the commit range under review; repeatable")
     pen.add_argument("--role", default=None, help="§0 role: reviewer, worker, scout")
@@ -362,6 +382,14 @@ def main(argv=None):
 
     args.scope = args.scope or []
     args.measure = args.measure or []
+    # One question, two opposite answers. A pen that ran the declared measures AND recorded
+    # a waiver would leave a record saying both that something was measured and that the
+    # emptiness was meant, and the reader could not tell which happened.
+    if args.no_measure and args.measure:
+        print("publish.py: --measure and --no-measure answer one question with opposite "
+              "answers — declare the measurement, or say the emptiness is meant; not both",
+              file=sys.stderr)
+        return USAGE
     args.repo = os.path.abspath(os.path.expanduser(args.repo))
     if not os.path.isdir(args.repo):
         print(f"publish.py: --repo {args.repo} is not a directory — the measures run "
@@ -375,8 +403,10 @@ def main(argv=None):
     args.out = os.path.abspath(os.path.expanduser(args.out))
     # Asked HERE, beside the other bad-call checks, and not in `write`: a path that can
     # never hold a receipt must be refused BEFORE the gate it would have measured (R2-D3 —
-    # the check used to sit after `run_measures`, so a four-minute `npm test` ran, and then
-    # the path was rejected, and the reading was thrown away).
+    # the check used to sit after the measures ran, so a four-minute `npm test` ran, and
+    # then the path was rejected, and the reading was thrown away). The same order holds now
+    # that the measures sit behind `measure.ladder`: rung 1 is the only rung that execs, and
+    # nothing of it runs before the call itself is sound.
     #
     # The receipt line is ONE 0x1f-separated line and `read` stops at a newline, so a path
     # carrying either shifts every field after it — a record whose `bytes` holds the verdict

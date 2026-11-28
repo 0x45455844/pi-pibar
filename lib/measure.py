@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The §4 runner: run the command, stamp the line, and NEVER read the output.
+"""The §4 runner and the ladder: run the command, stamp the line, NEVER read the output.
 
 §4 STATE is the one section of a handoff the model does not write
 (`notes/handoff-protocol.md`): every line is a reading, and its authority is that a
@@ -56,14 +56,51 @@ finding in this file. It is a NAME check, not a sandbox: a caller who already ho
 engine's pid can `kill` it, and nothing here sees that coming. What it does guarantee is
 that no measurement this runner is asked to take reaches the engine controls by name.
 
+THE LADDER: WHAT GOES IN §4. `run` answers one command; `ladder` answers the question a
+writer actually asks — "what goes in §4" — and there is ONE resolver because TWO verbs ask
+it: `pibar handoff` writes the file, `pibar ask` records the request. Three rungs, in
+order, and the first that answers wins:
+
+  1. DECLARED — `--measure "label::command"`, repeatable: every spec runs through `run`
+     above and comes back stamped. The declaration is the source of truth
+     (`notes/handoff-protocol.md`, "Who declares the measurement").
+  2. INHERITED — the repo's own gate file, discovered in ONE order: `<repo>/.gate`, else a
+     non-empty `scripts.test` in `<repo>/package.json` (roadmap N3: the command lives in
+     `package.json`, not in prose). §4 then carries `- inherited: <path>`, the protocol's
+     own shape, where the MARKER is the stamp and the file named holds the command. This
+     rung RUNS NOTHING: it records where the gate lives, and the frozen linter is the one
+     that checks the file exists. A rung that ran the inherited command would be a ladder
+     running a command nobody declared, in a directory the caller did not choose.
+  3. NOTHING — neither, and §4 is empty, which `handoff.py` refuses; `--no-measure` says
+     the emptiness is MEANT. It does not make the pen writable — nothing does, while the
+     linter stands — it puts the waiver on the REQUEST (`request.no_measure=1`) so the
+     boundary check can be waived for that request and only that request. `waived` is the
+     other half of that: it reads the checker's own reasons and answers whether EVERY one
+     of them is the emptiness the waiver meant AND §4 itself is what refuses — so a broken
+     §1 is never waved through behind an empty §4, and neither is a thin §0 beside a §4
+     somebody typed out.
+
+Discovery is a name and a non-blank line, and it is a CONVENTION, not a search: the ladder
+never walks the tree, never reads a README, and never guesses a command. A gate file that
+exists but names no command is not a gate — an empty `.gate` is a placeholder, and
+inheriting it would record a gate that runs nothing, which is the quiet under-report §4
+exists to prevent. What discovery looked at comes back with the answer (`looked`), so a
+refusal can name the paths it tried instead of asserting that none existed.
+
 Usage:
   measure.py run [--label L] [--cwd DIR] [--timeout S] [--cap N] [--repo DIR]
                  [--no-lint] [--json] -- COMMAND
+  measure.py ladder [--repo DIR] [--measure L::CMD]... [--no-measure] [--timeout S]
+                    [--json]      what goes in §4, and which rung answered
+  measure.py waived [FILE]        are the checker's reasons ONLY the emptiness the
+                                  waiver meant? (FILE, or stdin: its stderr)
   measure.py example            the §4 lines the runner is told to match
 
 Exit codes (about the RECORD, never about the command's verdict — that is in the line):
-  0  the line was recorded and the linter accepts it
-  1  refused before exec, nothing ran (an engine verb)
+  0  the line was recorded and the linter accepts it; for the ladder, a rung answered;
+     for `waived`, every reason named was the emptiness the waiver meant
+  1  refused before exec, nothing ran (an engine verb); for the ladder, no rung answered;
+     for `waived`, a reason is something other than emptiness — or there were none
   2  usage, or the command cannot be run here (no cwd, empty command, bad cap)
   3  internal error, nothing was decided
   4  the command ran, but the line would be refused — do not paste it
@@ -521,6 +558,308 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
     }
 
 
+# ------------------------------------------------------------------ the ladder
+
+# The two names a repo may declare its gate under, in the order the ladder asks them
+# (T4b.3b Q1): `.gate` is the repo saying it in its own words, and `scripts.test` in
+# `package.json` is the convention every repo already has — roadmap N3 puts the command
+# there, not in a prose section nobody keeps current.
+GATE_DOTFILE = ".gate"
+GATE_PACKAGE = "package.json"
+
+
+def gate_file(path, name):
+    """One candidate gate file, read. -> (command|None, note|None).
+
+    A file earns rung 2 by NAMING a command: the first line that is neither blank nor a
+    comment. Existence is not enough — an empty `.gate` is a placeholder somebody made, and
+    inheriting it would put `- inherited: .gate` in §4 for a gate that runs nothing, which
+    is the quiet under-report §4 exists to prevent. The note says which of the two it was,
+    because "no `.gate`" and "a `.gate` that says nothing" want different fixes.
+
+    The command is READ and never run: rung 2 records where the gate lives, and whoever
+    wants it run declares it on rung 1.
+    """
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError as exc:
+        return None, f"{name} could not be read ({exc.strerror})"
+    for line in text.splitlines():
+        one = line.strip()
+        if one and not one.startswith("#"):
+            return one, None
+    return None, f"{name} holds no command line (blank or comments only)"
+
+
+def discover_gate(repo):
+    """The gate the repo declares. -> (name|None, command|None, looked:list[str]).
+
+    Two names, in one order, and no search: the ladder does not walk the tree, read a
+    README, or guess a command, because a gate found by guessing is a command the caller
+    never declared. `looked` is what was tried and why each one failed, so a refusal names
+    the paths instead of asserting that none existed.
+    """
+    looked = []
+    dot = os.path.join(repo, GATE_DOTFILE)
+    if os.path.lexists(dot):
+        if os.path.isfile(dot):
+            command, note = gate_file(dot, GATE_DOTFILE)
+            if command:
+                return GATE_DOTFILE, command, looked
+            looked.append(note)
+        else:
+            # A directory, a socket, a dangling link: not a file the leg can read a command
+            # out of, and saying `no .gate` would be a lie about what is sitting there.
+            looked.append(f"{GATE_DOTFILE} exists but is not a regular file")
+    else:
+        looked.append(f"no {GATE_DOTFILE} in the repo")
+
+    pkg = os.path.join(repo, GATE_PACKAGE)
+    if os.path.isfile(pkg):
+        try:
+            with open(pkg, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except OSError as exc:
+            looked.append(f"{GATE_PACKAGE} could not be read ({exc.strerror})")
+        except ValueError as exc:
+            # Not JSON: the file is the repo's problem, but the LADDER's answer is still
+            # "no gate here", and a crash would be read as the tool failing instead.
+            looked.append(f"{GATE_PACKAGE} is not JSON ({type(exc).__name__})")
+        else:
+            scripts = data.get("scripts") if isinstance(data, dict) else None
+            test = scripts.get("test") if isinstance(scripts, dict) else None
+            if isinstance(test, str) and test.strip():
+                return GATE_PACKAGE, test.strip(), looked
+            looked.append(f"{GATE_PACKAGE} declares no scripts.test")
+    else:
+        looked.append(f"no {GATE_PACKAGE} in the repo")
+    return None, None, looked
+
+
+def inherited_line(path):
+    """§4's line for an inherited gate — the protocol's shape, and the WHOLE line.
+
+    Nothing is added to it, not even the command the file names: `handoff.py` waives the
+    command rule only for a line that is NOTHING BUT the stamp, and a marker with a
+    sentence attached is prose about a gate — the bypass R3-D1 closed. The command the file
+    holds is reported to the human (`gate_command`), never pasted into the record.
+    """
+    return f"- inherited: {path}"
+
+
+def split_measure(spec):
+    """`label::command` -> (label, command). A bare command keeps an empty label.
+
+    The split is on the FIRST `::` and only the first: a command may legally carry one
+    (`grep -n 'A::B' src.rs`), and a splitter that took the last would name half a program.
+    The label is the caller's name for the measurement and lives in the record, never in
+    the §4 line — `run_measure` owns that rule and this does not re-derive it.
+    """
+    label, sep, command = spec.partition("::")
+    if not sep:
+        return "", spec.strip()
+    return label.strip(), command.strip()
+
+
+def run_specs(specs, repo, timeout=DEFAULT_TIMEOUT):
+    """Take every declared measurement. -> (records, reasons).
+
+    `repo` is both where the command runs and where its output is linted: the gate belongs
+    to the repo under review, and a pointer in a gate's output resolves there or nowhere.
+
+    A measure that CANNOT run is a reason, not a skipped line: §4 is the section that says
+    what was measured, and a §4 that quietly lacks the measurement its own caller declared
+    under-reports — the defect class the protocol's two dead numbers were.
+    """
+    records, reasons = [], []
+    for index, spec in enumerate(specs, 1):
+        label, command = split_measure(spec)
+        name = f"measure #{index}" + (f" ({label})" if label else "")
+        try:
+            record = run_measure(label, command, cwd=repo, repo=repo, timeout=timeout)
+        except Refused as exc:
+            # An engine verb, refused before exec. The measurement does not exist, and a
+            # handoff cannot declare one that does not.
+            reasons.append(f"{name}: {exc}")
+            continue
+        except CannotRun as exc:
+            reasons.append(f"{name}: cannot measure: {exc}")
+            continue
+        records.append(record)
+        if record["dropped"]:
+            # Not a refusal: the reading stands, the QUOTE was the linter's objection, and
+            # the runner already decided to drop it whole. Said out loud because a §4 the
+            # writer did not know was shortened is a surprise at the worst time.
+            print(f"{name}: the output quote was dropped — {record['dropped']}",
+                  file=sys.stderr)
+    return records, reasons
+
+
+def ladder(measures, repo, no_measure=False, timeout=DEFAULT_TIMEOUT):
+    """What goes in §4. -> the answer, and the only exec in it is rung 1's.
+
+    `measures` is the caller's declaration, a list of `label::command` specs (a bare string
+    is one declaration, not a bag of characters); `repo` is where they run and where their
+    pointers resolve. The answer names the RUNG so a caller can print what it decided,
+    carries the records (rung 1) or the file (rung 2) it decided from, and keeps `reasons`
+    for the refusal a caller has to print.
+
+    It does not raise for a repo with no gate: rung 3 IS the answer, and the caller decides
+    whether an empty §4 is a refusal (the pen) or a waiver (`ask`, which records it).
+    """
+    if isinstance(measures, (str, bytes)):
+        # One declaration typed as a bare string is ONE spec, not a bag of characters.
+        measures = [measures]
+    specs = [one for one in (measures or []) if one and one.strip()]
+    if specs:
+        records, reasons = run_specs(specs, repo, timeout)
+        return {"rung": "declared", "records": records, "reasons": reasons,
+                "inherited": None, "gate_command": None, "looked": [],
+                "lines": [one["line"] for one in records]}
+
+    gate, command, looked = discover_gate(repo)
+    if gate:
+        return {"rung": "inherited", "records": [], "reasons": [], "inherited": gate,
+                "gate_command": command, "looked": looked,
+                "lines": [inherited_line(gate)]}
+
+    if no_measure:
+        return {"rung": "waived", "records": [], "reasons": [], "inherited": None,
+                "gate_command": None, "looked": looked, "lines": []}
+
+    return {"rung": "none", "records": [], "inherited": None, "gate_command": None,
+            "looked": looked, "lines": [],
+            "reasons": [
+                "nothing was declared and the repo declares no gate, so §4 would be EMPTY "
+                "and handoff.py refuses an empty section — " + "; ".join(looked),
+                "answer it one of three ways: declare the reading "
+                "(--measure \"label::command\", repeatable — it runs and is stamped into "
+                "§4); let the repo declare it (`.gate`, or `scripts.test` in "
+                "`package.json` — §4 then stamps `inherited: <path>`, and the file's "
+                "existence is what the send checks); or say the emptiness is meant "
+                "(--no-measure), which waives the SEND and not this write: the pen writes "
+                "nothing the linter refuses"]}
+
+
+# What §4's ABSENCE looks like to the frozen linter, in the linter's own words. The set is
+# CLOSED and it is two things: an empty §4 refuses on the section, and a handoff with
+# nothing measured has no `gate:` to derive, so it refuses on the key too. `gate: is empty`
+# is the same fault written the other way (a §0 typed by hand that carries the key with no
+# value). Anything else is a DIFFERENT fault, and a waiver that swallowed it would send a
+# broken brief to a leg with the engine already stopped.
+#
+# The three are NOT equal, and the third field says which one is the CORE: §4 being empty
+# is what `--no-measure` says is meant, and the `gate:` reasons are consequences of the same
+# nothing. A waiver keyed on the consequences alone is a waiver of "the front matter is
+# thin", and a hand-typed §4 that never got a `gate:` — the exact artifact the section rule
+# exists to catch — would be waved through the boundary on the strength of a flag about
+# something else.
+EMPTINESS = (
+    ("§4 is empty", re.compile(r"^§4 STATE \(line \d+\) is empty\b"), True),
+    # No `\b` after the colon, and that is the whole pattern's story: `:` and the space that
+    # follows it are both non-word characters, so a boundary assertion there matches nothing
+    # and the reason the waiver exists for stops being recognised — which reads, to whoever
+    # is at the boundary, as "the waiver did not work".
+    ("no gate declared", re.compile(r"^front matter has no gate:"), False),
+    ("the gate key is empty", re.compile(r"^front matter gate: is empty\b"), False),
+)
+
+
+def emptiness(reasons):
+    """Split a checker's reasons into the emptiness a waiver means and everything else.
+
+    -> (only_emptiness, waived, other, core). `only_emptiness` is true when the CORE reason
+    — §4 itself refusing for being empty — is in the list and nothing else refused. An EMPTY
+    list is not waived either: a refusal with no reasons means the checker never answered,
+    and that is a crash to read rather than an emptiness to wave through.
+
+    `core` is returned because the CLI has to tell the two failures apart: "§4 is not what
+    refuses this handoff" and "§4 refuses this handoff, and so does something else" want
+    different advice.
+
+    These are the CHECKER's own reasons, read off `handoff.py check`'s stderr at the
+    boundary — not the pen's relocated ones. Each pattern anchors on the words that name
+    the FAULT, which are the same words in either numbering.
+    """
+    waived, other, core = [], [], False
+    for reason in reasons:
+        one = reason.strip()
+        if not one:
+            continue
+        named = next((entry for entry in EMPTINESS if entry[1].match(one)), None)
+        if named:
+            waived.append(one)
+            core = core or named[2]
+        else:
+            other.append(one)
+    return (core and not other), waived, other, core
+
+
+def ladder_report(answer, as_json=False):
+    """The ladder's answer, in the voice a caller reads in a terminal. -> exit code.
+
+    The rung is printed before the reasons because the rung is the decision and the reasons
+    only exist to explain the one rung that has no answer. Exit 1 means "§4 has nothing to
+    hold", which is the same fact whether the rung is `none` or a declared measure that
+    refused to run — and the reasons say which.
+    """
+    if as_json:
+        print(json.dumps(answer, ensure_ascii=False))
+        return 1 if (answer["rung"] == "none" or answer["reasons"]) else 0
+
+    rung = answer["rung"]
+    if rung == "declared":
+        print(f"rung: declared — {len(answer['records'])} measure(s) in §4")
+        for one in answer["lines"]:
+            print(f"  {one}")
+    elif rung == "inherited":
+        print(f"rung: inherited — §4 will carry `{inherited_line(answer['inherited'])}`")
+        print(f"  the gate lives in {answer['inherited']}, which names "
+              f"{answer['gate_command']!r} — rung 2 records the file, it does not run it")
+    elif rung == "waived":
+        print("rung: waived — §4 is empty on purpose (--no-measure). The waiver is the "
+              "send's (request.no_measure); the pen still writes nothing the linter refuses")
+    else:
+        print("rung: none — nothing to put in §4")
+    for reason in answer["reasons"]:
+        print(reason, file=sys.stderr)
+    return 1 if (rung == "none" or answer["reasons"]) else 0
+
+
+def waived_report(text):
+    """Answer the boundary's question: is this refusal ONLY the emptiness meant?
+
+    The reasons come off `handoff.py check`'s stderr, one per line, exactly as the checker
+    printed them. Exit 0 says every one of them was the emptiness the waiver meant; exit 1
+    says otherwise and names what did not match, because the advice a reader needs is the
+    OTHER fault, not the emptiness they already knew about.
+    """
+    only, waived, other, core = emptiness(text.splitlines())
+    if only:
+        print("waived: " + " | ".join(waived))
+        return 0
+    if not waived and not other:
+        print("not waived: the refusal came with no reasons at all, so the checker never "
+              "answered — an empty §4 refuses twice (§4 is empty, and no gate:), and an "
+              "empty list is a crash to read, not an emptiness to waive", file=sys.stderr)
+        return 1
+    if not core:
+        # The waiver is about §4, and §4 is not refusing. A handoff whose §4 was filled in
+        # by SOMEONE ELSE and whose §0 is thin is the artifact the section rules exist to
+        # catch, and it must not be waved through on the strength of a flag that says
+        # nothing was measured.
+        print(f"not waived: §4 is not what refuses this handoff, so --no-measure does not "
+              f"apply — {' | '.join(waived or other)}", file=sys.stderr)
+        return 1
+    print(f"not waived: {' | '.join(other)}", file=sys.stderr)
+    if waived:
+        print(f"  the emptiness in that list is waived on its own; what refuses the "
+              f"handoff is {len(other)} other reason(s), and --no-measure does not reach "
+              "them", file=sys.stderr)
+    return 1
+
+
 def example():
     """The §4 lines a writer is shown — and every one of them is a line the linter takes.
 
@@ -562,11 +901,74 @@ def main(argv=None):
                                                             "asked at the send)")
     run.add_argument("--json", action="store_true", help="print the whole record")
     run.add_argument("command", nargs="+", help="the command line, after --")
+    lad = sub.add_parser("ladder", help="answer 'what goes in §4': declared, inherited, "
+                                        "waived")
+    lad.add_argument("--repo", default=None, help="where the measures run, where their "
+                                                  "pointers resolve, and where the gate "
+                                                  "file is looked for (default: here)")
+    lad.add_argument("--measure", action="append", default=None, metavar="LABEL::COMMAND",
+                     help="a declared measurement; repeatable — rung 1, and it wins, so "
+                          "the rung printed is the answer even when --no-measure is also "
+                          "on the line")
+    lad.add_argument("--no-measure", action="store_true", help="say the emptiness is meant "
+                                                              "(rung 3, the waiver)")
+    lad.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    lad.add_argument("--json", action="store_true", help="print the whole answer")
+    wv = sub.add_parser("waived", help="are these refusal reasons ONLY the emptiness a "
+                                       "--no-measure waiver means?")
+    wv.add_argument("file", nargs="?", default="-",
+                    help="the checker's stderr: FILE, or - for stdin (default)")
     sub.add_parser("example", help="print the §4 lines the runner is told to match")
 
     args = parser.parse_args(argv)
     if args.cmd == "example":
         return example()
+
+    if args.cmd == "waived":
+        try:
+            if args.file == "-":
+                text = sys.stdin.read()
+            else:
+                with open(os.path.expanduser(args.file), encoding="utf-8",
+                          errors="replace") as handle:
+                    text = handle.read()
+        except OSError as exc:
+            print(f"measure.py: cannot read the reasons ({args.file}): {exc.strerror}",
+                  file=sys.stderr)
+            return 2
+        return waived_report(text)
+
+    if args.cmd == "ladder":
+        # A non-positive timeout is a bad CALL, and rung 1 is the only place it could bite:
+        # `run_measure` turns it into a per-measure reason, which would read as "the gate
+        # refused to run" when the caller typed `--timeout 0`.
+        if not args.timeout or args.timeout <= 0:
+            print(f"measure.py: --timeout wants a positive number of seconds, got "
+                  f"{args.timeout}", file=sys.stderr)
+            return 2
+        repo = os.path.abspath(os.path.expanduser(args.repo)) if args.repo else os.getcwd()
+        if not os.path.isdir(repo):
+            print(f"measure.py: --repo {repo} is not a directory — the gate file is looked "
+                  "for there and the declared measures run there", file=sys.stderr)
+            return 2
+        try:
+            answer = ladder(args.measure, repo, no_measure=args.no_measure,
+                            timeout=args.timeout)
+        except Refused as exc:
+            # rung 1 ran into the engine guard. The ladder itself never execs an engine
+            # verb; this is a declared measure, and `run_specs` normally turns it into a
+            # reason — reaching here means the guard fired outside a measure, which is a
+            # refusal to report, not a crash.
+            print(str(exc), file=sys.stderr)
+            return 1
+        except CannotRun as exc:
+            print(f"cannot measure: {exc}", file=sys.stderr)
+            return 2
+        except Exception as exc:               # noqa: BLE001 — a crash is not an answer
+            print(f"measure.py: internal error, nothing was decided: "
+                  f"{type(exc).__name__}: {exc}", file=sys.stderr)
+            return 3
+        return ladder_report(answer, args.json)
 
     command = " ".join(args.command)
     try:

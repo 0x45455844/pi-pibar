@@ -62,7 +62,7 @@ matter. The scope is the range there, and the gate ran before the send.
 
 - Read \`lib/publish.py\` against the pins, then the suite that names them.
 - The gate already ran: \`npm test\`.
-- Out of scope: the \`--measure\` ladder, and the engine.
+- Out of scope: the engine, and the leg itself.
 
 ## 5. RULINGS
 
@@ -302,19 +302,19 @@ test("an unsafe measure refuses, and nothing is pasted around it", () => {
   assert.ok(!existsSync(home), "the file was never written, so there is nothing to unpaste");
 });
 
-test("no measure composes an empty §4 and the linter refuses it", () => {
-  // There is no gate-file fallback in this commit, and the refusal is the evidence: the
-  // pen invents no §4 line of its own, so a handoff with no declared measurement fails on
-  // an empty section. The ladder — declared, inherited, waived — is T4b.3b.
-  const home = freshHome();
-  const r = penIn(home, ["--body", brief, "--scope", sha]);
-  assert.equal(r.status, 1, r.stdout);
-  assert.match(r.stderr, /§4 STATE \(line \d+ of the composed handoff[^)]*\) is empty/,
-    r.stderr);
-  // And §0's `gate:` is derived, so with nothing measured there is nothing to derive: the
-  // missing key is the linter's reason, not a line the pen typed to fill the hole.
-  assert.match(r.stderr, /front matter has no gate/);
-  assert.ok(!existsSync(home));
+test("no measure inherits this repo's gate: the pen's §4 line is the protocol's, not its own", () => {
+  // T4b.3b moved this case. A call that declares no measure is no longer an empty §4: it is
+  // rung 2, and the repo under review IS this one, which declares its gate the way roadmap
+  // N3 says every repo does — `scripts.test` in `package.json`. What the case still pins is
+  // the ruling behind the whole row: the pen invents no §4 line of its own. The one line it
+  // writes is the protocol's marker, §0's `gate:` names the same file and claims no verdict,
+  // and the frozen linter is what checks the file exists. Rung 3 — nothing declared and
+  // nothing to inherit — needs a repo with no gate at all, so it lives in
+  // `tests/measure-ladder.test.mjs`.
+  const { dir } = wrote(["--body", brief, "--scope", sha]);
+  const text = read(only(dir, ".md"));
+  assert.match(text, /^## 4\. STATE\n\n- inherited: package\.json$/m, text);
+  assert.match(text, /^gate: inherited: package\.json$/m, text);
 });
 
 test("an engine verb is refused before it execs, and nothing is written", () => {
@@ -533,9 +533,11 @@ test("a stale receipt is named as one, and clearing it unblocks the write", () =
 });
 
 test("a path that can never hold a receipt is refused BEFORE the gate runs", () => {
-  // R2-D3: the R1-F6 check sat after `run_measures`, so a four-minute gate ran, the path
-  // was rejected, and the reading was thrown away. This pins the ORDER, not the refusal:
-  // the measure leaves a file behind if it ran, and it must not be there.
+  // R2-D3: the R1-F6 check sat after the measures ran, so a four-minute gate ran, the
+  // path was rejected, and the reading was thrown away. This pins the ORDER, not the
+  // refusal: the measure leaves a file behind if it ran, and it must not be there — and
+  // the ladder did not change it, because rung 1 is the only rung that execs and the whole
+  // ladder is called after the call itself is checked.
   const home = freshHome();
   const ran = join(root, "gate-ran");
   const r = penIn(home, ["--body", brief, "--scope", sha,
