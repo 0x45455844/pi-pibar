@@ -23,6 +23,7 @@ import { join, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 
 import { startFakeEngine } from "./fake-engine.mjs";
+import { bodyAt, initRepo, withBrief } from "./brief.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
 const PIBAR = join(REPO, "bin", "pibar");
@@ -49,8 +50,11 @@ before(async () => {
   // cannot put the trial on the other machine.
   writeFileSync(join(root, "reviewer-prompt.md"), "You are the reviewer delegate.\n");
   writeFileSync(join(root, "worker-prompt.md"), "You are the worker delegate.\n");
-  taskFile = join(root, "TASK.md");
-  writeFileSync(taskFile, "Review the change. The gate ran: npm test.\n");
+  // The brief the suite asks with. Since T4b.3c2b-ii `--task` is the BODY a handoff is
+  // composed FROM, so it carries the five sections a body owns and nothing the linter has to
+  // resolve — no `file:line`, no §-reference into a file, no measurement-shaped number —
+  // because these cases ask over this repo AND over fixture repos with one file.
+  taskFile = bodyAt(root, "TASK.md");
   writeFileSync(join(root, "profiles.json"), JSON.stringify({
     background: true,
     profiles: {
@@ -193,10 +197,13 @@ function env(over = {}) {
 // Async on purpose. The fake engine is an in-process server, and spawnSync
 // blocks the event loop that answers it: a synchronous helper makes every case
 // hang until its HTTP timeout and read as "no engine answers".
+// `brief: false` opts out of the default body, for a case whose subject is a call that names
+// no brief or hands its own.
 function pibar(args, over = {}) {
-  const { env: extra, ...rest } = over;
+  const { env: extra, brief = true, ...rest } = over;
   return new Promise((resolve, reject) => {
-    const child = spawn(PIBAR, args, { stdio: ["ignore", "pipe", "pipe"], ...rest, env: env(extra || {}) });
+    const child = spawn(PIBAR, brief ? withBrief(args, taskFile) : args,
+                        { stdio: ["ignore", "pipe", "pipe"], ...rest, env: env(extra || {}) });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
@@ -437,10 +444,16 @@ test("the leg's argv is the profile's surface on the leg's model — never the p
   // The RESULT path travels on the command line: the pane's environment is whatever
   // this line carries, and nothing else.
   assert.match(callsText(), new RegExp(`send-keys -t pi:pibar-${id} -l env PIBAR_RESULT=`));
-  // The task is handed over as a path to READ, not pasted into a shell line: one argv
+  // The brief is handed over as a path to READ, not pasted into a shell line: one argv
   // value, and the recorded exec line is what carries it (it has spaces in it, so the
-  // split token is not where it shows up).
-  assert.match(callsText(), new RegExp(`arg=Read ${taskFile} and do the job it describes`));
+  // split token is not where it shows up). And since c2b-ii the path is the COMPOSED
+  // handoff, not the body the operator typed: the artifact the boundary asks the linter
+  // about is the artifact the leg reads, and the body is provenance on the record.
+  const handoff = readState(id).request.handoff_file;
+  assert.equal(handoff, join(home, "handoff", `${id}.md`),
+               "the leg was not pointed at the handoff ask composed");
+  assert.notEqual(handoff, taskFile, "the pane still reads the body, not the checked handoff");
+  assert.match(callsText(), new RegExp(`arg=Read ${handoff.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} and do the job it describes`));
 });
 
 test("a finished leg with a valid RESULT forwards a NEW session on the main leg", async () => {
@@ -711,7 +724,10 @@ test("the leg's record names the window, the launch line, and how the pane ended
 function gatelessRepo() {
   const dir = join(root, `repo-${(tick += 1)}`);
   mkdirSync(dir, { recursive: true });
-  return dir;
+  writeFileSync(join(dir, "README.md"), "# Fixture\n\nNo gate here.\n");
+  // A commit, because §0's `scope:` is the repo's HEAD and the linter refuses an empty one.
+  // GATELESS is still the point of the fixture: no `.gate`, so the ladder answers nothing.
+  return initRepo(dir);
 }
 
 /** A handoff whose §4 is empty and whose §0 has no `gate:` — the artifact the waiver is
@@ -1046,7 +1062,16 @@ test("a load in progress is evidence, not a wedge: the guard holds off while the
 });
 
 test("the resume line never comes out blank, and restore does not rewrite history", async () => {
-  const id = requestId((await pibar(["ask"], { env: { PI_SESSION_ID: "" } })).stdout);
+  const id = requestId((await pibar(["ask"])).stdout);
+  // A record with NO parent session, which is what an `ask` from a plain shell used to leave
+  // behind. Since c2b-ii such a CALL is refused — the handoff's §0 names the session that
+  // asked, and the case below pins that refusal — so the shape reaches `run` from an older
+  // record or a hand-edited one, and the resume line is `run`'s answer to the RECORD: with no
+  // session id it is `pi --continue`, and it never comes out blank.
+  const base = join(home, "state", `${id}.json`);
+  const rec = JSON.parse(readFileSync(base, "utf8"));
+  rec.parent.session_id = "";
+  writeFileSync(base, JSON.stringify(rec));
   assert.equal((await pibar(["run", id])).status, 0);
   assert.match(readLog(id), /RESUME  pi --continue/);
   assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --continue/);
@@ -1071,6 +1096,26 @@ test("the resume line never comes out blank, and restore does not rewrite histor
   assert.equal(rows().length, 1, "no timing row for an exit rule that changed nothing");
   assert.match(readState(id).result.exit, /^swap complete/, "the record is history");
   assert.match(readLog(id), /already typed at \d+ — showing it, not typing it twice/);
+});
+
+test("ask needs the session that is asking, and `--session` is the answer for a script", async () => {
+  // §0's `parent_session` is a protocol key and the linter refuses a handoff without it, so
+  // the verb that COMPOSES the handoff needs to know who asked. PI_SESSION_ID carries it
+  // inside pi; `--session` is the answer when the caller is a script, and the refusal names
+  // the key rather than blaming the body — because the body is fine and the record is not.
+  const noSession = await pibar(["ask"], { env: { PI_SESSION_ID: "" } });
+  assert.equal(noSession.status, 1, `${noSession.stdout}${noSession.stderr}`);
+  assert.match(noSession.stdout, /parent_session/);
+  assert.deepEqual(readdirSync(join(home, "state")), [],
+                   "a handoff with no parent session was written and recorded anyway");
+
+  resetHome();
+  const scripted = await pibar(["ask", "--session", "sess-script-1"], { env: { PI_SESSION_ID: "" } });
+  assert.equal(scripted.status, 0, `${scripted.stdout}${scripted.stderr}`);
+  const id = requestId(scripted.stdout);
+  assert.equal(readState(id).parent.session_id, "sess-script-1");
+  assert.match(readFileSync(readState(id).request.handoff_file, "utf8"),
+               /^parent_session: sess-script-1$/m, "§0 does not name the session that asked");
 });
 
 // ------------------------------------------- the invariant the guard leans on

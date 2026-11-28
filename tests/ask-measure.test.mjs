@@ -15,15 +15,25 @@
  *     only while `ask` could declare nothing — the only rung that execs was unreachable.
  *     Declare a measure and `ladder` runs it: a four-minute `npm test` inside the verb whose
  *     whole job is to say what would happen, in a directory the operator may not have
- *     chosen, before a swap that may not happen at all. So the preview calls `measure.py
+ *     chosen, before a swap that may not happen at all. So the PREVIEW calls `measure.py
  *     rung`, which walks the same three rungs in the same order and executes NONE of them.
  *     The pin is a declared measure whose command is `touch <file>`: the file is NOT there
- *     afterwards, in a dry run or a real one.
+ *     after a dry run.
+ *
+ * Since T4b.3c2b-ii the two halves of that sentence are different verbs. A dry run only
+ * previews, so the marker stays absent; a REAL `ask` composes the handoff it records, and the
+ * composition takes the readings — so the marker is THERE afterwards, with the stamp on it.
+ * "The preview runs nothing" and "`ask` measures nothing" are not the same claim, and only
+ * the first one is true.
  *
  * What the preview CANNOT say is what §4 would contain — a §4 line is a reading with a
  * stamp, and a stamp is the time a command finished — so it names the command and prints no
  * line. The contrast case is in the last test: the SAME measure through `ladder` DOES create
  * the file, because that is the verb the pen calls when a gate is meant to be run.
+ *
+ * The fixture repos carry a `.gate` and a commit (`tests/brief.mjs`): §4 has to be FILLABLE
+ * for a handoff to be written at all, and §0's `scope:` is the repo's HEAD. `mkRepo(null)`
+ * opts out of the gate for the cases whose subject IS rung 3.
  *
  * No engine is started and no engine verb runs: the declared measures are `printf` and
  * `touch`, and the one case that names `splash-ctl` is refused before the record is written.
@@ -36,6 +46,7 @@ import { join, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 
 import { startFakeEngine } from "./fake-engine.mjs";
+import { bodyAt, initRepo, withBrief } from "./brief.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
 const PIBAR = join(REPO, "bin", "pibar");
@@ -53,6 +64,7 @@ let root;
 let engineState;
 let home;
 let calls;
+let bodyFile;
 let tick = 0;
 
 before(async () => {
@@ -63,6 +75,7 @@ before(async () => {
   writeFileSync(join(root, "profiles.json"), JSON.stringify({
     profiles: { reviewer: { description: "review", deadlineMs: 9000000 } },
   }));
+  bodyFile = bodyAt(root, "BRIEF.md");
   server = startFakeEngine(engineState);
   await new Promise((done) => server.once("listening", done));
   port = server.address().port;
@@ -124,10 +137,12 @@ function env(over = {}) {
 
 // Async because the fake engine is an IN-PROCESS server: a synchronous spawn blocks the
 // event loop that answers it, and every case then reads "no engine answers".
+// `brief: false` opts out of the default body, for the cases whose subject is a call that
+// names no brief or names its own.
 function pibar(args, over = {}) {
-  const { env: extra, ...rest } = over;
+  const { env: extra, brief = true, ...rest } = over;
   return new Promise((done, fail) => {
-    const child = spawn(PIBAR, args, {
+    const child = spawn(PIBAR, brief ? withBrief(args, bodyFile) : args, {
       stdio: ["ignore", "pipe", "pipe"], ...rest, env: env(extra || {}),
     });
     let stdout = "";
@@ -165,15 +180,23 @@ const readLog = (id, dry = false) =>
 const recorded = () =>
   (existsSync(join(home, "state")) ? readdirSync(join(home, "state")) : []);
 
-/** A repo under review, built from nothing. A fixture that inherited THIS repo's
- *  `package.json` would answer rung 2 in every case here, which is the one thing a
- *  `--measure` case cannot have: rung 1 must be what answers. */
-function mkRepo(gate = null) {
+/**
+ * A repo `ask` can be asked over: a commit for §0's `scope:`, and a gate so §4 is FILLABLE —
+ * since c2b-ii every live `ask` writes a handoff, and a repo that answers no rung writes
+ * nothing, which is not what a `--measure` case is about.
+ *
+ * The gate does NOT answer rung 2 out from under a declaration: rung 1 wins whenever a
+ * measure is declared, and rung 2 runs nothing either way — it inherits the PATH. Pass
+ * `mkRepo(null)` for the fixture that is gateless ON PURPOSE, which is the case whose subject
+ * is rung 3 answering nothing.
+ */
+function mkRepo(gate = "printf ok\n") {
   tick += 1;
   const dir = join(root, `repo-${tick}`);
   mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "README.md"), "# Fixture\n\nThe repo under review.\n");
   if (gate !== null) writeFileSync(join(dir, ".gate"), gate);
-  return dir;
+  return initRepo(dir);
 }
 
 /** A handoff whose §4 is empty and whose §0 has no `gate:` — the artifact the --no-measure
@@ -273,10 +296,16 @@ test("the preview names the declared rung and the command it would run", async (
   assert.match(log, /would run \[gate\]: `npm test`/, log);
 });
 
-test("the preview does not run: a declared measure that would CREATE a file leaves it absent", async () => {
-  // The pin the whole commit is about. `touch` is the command, so the proof is the file: a
-  // preview that execs leaves it behind, in BOTH verbs — the dry run that only means to show
-  // the plan, and the real `ask` that means to record it and hand off to the pen.
+test("the preview does not run, and the write does: one measure, two verbs, one file between them", async () => {
+  // `touch` is the command, so the proof is the file, and the two verbs give opposite
+  // answers about it for opposite reasons:
+  //
+  //   * the DRY RUN previews. It names the command and executes nothing, so the marker is
+  //     absent — a preview that ran a four-minute gate is not a preview;
+  //   * the REAL `ask` composes the handoff it records, and §4 is a READING: the ladder runs
+  //     the declared measure, stamps it, and the file is THERE afterwards. Since c2b-ii the
+  //     live ask is a writer, and a handoff whose §4 names a reading no process took is the
+  //     fiction the whole write path exists to prevent.
   const repo = mkRepo();
   const dryMarker = join(root, "preview-dry-marker");
   const dry = await pibar(["ask", "--dry-run", "--repo", repo,
@@ -288,11 +317,20 @@ test("the preview does not run: a declared measure that would CREATE a file leav
   resetHome();
   const liveMarker = join(root, "preview-live-marker");
   const asked = await pibar(["ask", "--repo", repo, "--measure", `make::touch ${liveMarker}`]);
-  assert.equal(asked.status, 0, asked.stderr);
-  assert.equal(existsSync(liveMarker), false, "`ask` EXECUTED the declared measure");
+  assert.equal(asked.status, 0, `${asked.stdout}${asked.stderr}`);
+  assert.equal(existsSync(liveMarker), true,
+               "`ask` recorded a measure its handoff never took — §4 claims a reading nobody ran");
+  // The reading is in the handoff, with a stamp beside it — which is what the preview cannot
+  // print and this verb can, because by now the command has actually finished.
+  const id = requestId(asked.stdout);
+  const handoff = readFileSync(readState(id).request.handoff_file, "utf8");
+  const stateLine = `- \`touch ${liveMarker} -> exit 0\` at `;
+  const at = handoff.indexOf(stateLine);
+  assert.ok(at >= 0, `§4 has no line for the reading this ask took:\n${handoff}`);
+  assert.match(handoff.slice(at + stateLine.length), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/,
+               "the §4 line carries no stamp, so it is a claim about a reading, not one");
   // And the declaration is still on the record, because recording is what this verb does.
-  assert.equal(readState(requestId(asked.stdout)).request.measure["1"],
-               `make::touch ${liveMarker}`);
+  assert.equal(readState(id).request.measure["1"], `make::touch ${liveMarker}`);
 });
 
 test("the preview prints no §4 line, because no reading exists yet", async () => {
@@ -317,7 +355,7 @@ test("the preview still answers the rungs it shares with the writer, identically
   assert.match(readLog(requestId(inherited.stdout), true),
                /§4\s+rung: inherited — §4 will carry `- inherited: \.gate`/);
 
-  const gateless = mkRepo();
+  const gateless = mkRepo(null);
   const waived = await pibar(["ask", "--dry-run", "--repo", gateless, "--no-measure"]);
   assert.equal(waived.status, 0, waived.stderr);
   assert.match(readLog(requestId(waived.stdout), true), /§4\s+rung: waived/);
@@ -475,24 +513,34 @@ test("a spec that starts with a dash is a command, not an option of the resolver
   assert.doesNotMatch(log, /expected one argument/, log);
 });
 
-test("the resolver failing on the ground is not reported as a bad measure", async () => {
+test("the resolver failing on the ground is not a bad MEASURE — and it is still a bad CALL", async () => {
   // Exit 1 is the only code that is a verdict ABOUT a measure; 2 is a bad call and 3 an
-  // internal error. The declaration is still exactly what was typed, so the record is
-  // written and the log says it is UNPREVIEWED rather than accusing a measure of a missing
-  // directory.
+  // internal error, so the PREVIEW does not refuse the ask off a 2: the declaration is
+  // exactly what was typed, and the log says UNPREVIEWED rather than accusing a measure of a
+  // missing directory.
+  //
+  // What moved in c2b-ii is what happens NEXT. `ask` now composes the handoff it records, and
+  // the write path needs the same repo to measure in and resolve pointers against, so
+  // `publish.py` answers the missing `--repo` with its own 2 and the whole ask refuses. That
+  // is the honest order, not a regression: a request recorded against a repo that is not
+  // there is a request whose §4 can never be filled and whose pointers resolve nowhere.
   const missing = join(root, "no-such-repo");
   const asked = await pibar(["ask", "--repo", missing, "--measure", "unit::printf hi"]);
-  assert.equal(asked.status, 0, `${asked.stdout}${asked.stderr}`);
-  const log = readLog(requestId(asked.stdout));
+  assert.equal(asked.status, 2, `${asked.stdout}${asked.stderr}`);
+  const log = asked.stdout;
   assert.match(log, /is not a directory/, log);
   assert.match(log, /UNPREVIEWED/, log);
   assert.doesNotMatch(log, /REFUSED  a declared measure cannot be taken/, log);
-  assert.equal(readState(requestId(asked.stdout)).request.measure["1"], "unit::printf hi");
+  assert.match(log, /REFUSED  the handoff was refused \(exit 2\)/);
+  assert.deepEqual(recorded(), [], "a request was recorded against a repo that is not a directory");
 });
 
 test("--measure with no value is a bad call, not an empty declaration", async () => {
+  // The parser's own refusal, which lands before a brief is even asked about — so this case
+  // opts out of the default body: appending one would GIVE `--measure` a value and answer a
+  // different question than the one the case asks.
   const repo = mkRepo();
-  const asked = await pibar(["ask", "--repo", repo, "--measure"]);
+  const asked = await pibar(["ask", "--repo", repo, "--measure"], { brief: false });
   assert.equal(asked.status, 2);
   assert.match(asked.stderr, /wants LABEL::COMMAND/);
   assert.deepEqual(recorded(), []);

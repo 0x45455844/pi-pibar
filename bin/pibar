@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--task FILE] [--handoff FILE] [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure]
+#   pibar ask [--dry-run] (--task BODY | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure]
+#   ask WRITES the brief, and one of the two is required (`--dry-run` excepted): `--task` is
+#   the BODY (§1/§2/§3/§5/§6 — no §0, no §4) composed on the pen's ONE write path into
+#   $PIBAR_HOME/handoff/<request-id>.md plus its receipt, and `--handoff` ADOPTS a handoff a
+#   hand already wrote. Not both: one brief, one answer. Either way the leg's brief is the
+#   RESOLVED handoff — there is no task-file path and no brief to type into the pane.
+#   A refused compose writes NOTHING (no state file, no job) and is ask's exit code:
+#   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
@@ -563,22 +570,18 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # THE BRIEF IS THE ARTIFACT THAT WAS CHECKED. `run` asks the linter about
   # `request.handoff_file` at the boundary and refuses the swap when that file fails, so the
   # pane must be told to read THAT file: a leg pointed at the task file while the boundary
-  # checked the handoff is a leg working from a brief nobody checked. The task file stays the
-  # fallback for a request that recorded no handoff — the old path, alive here and
-  # unreachable once `ask` composes one for every request (T4b.3c2b), which deletes this
-  # branch with the case that pins it.
+  # checked the handoff is a leg working from a brief nobody checked. The task-file fallback
+  # is GONE: `run` refuses a request that names no handoff at the boundary, before its first
+  # engine verb, so there is nothing left to fall through to — and `request.task_file` is now
+  # the BODY a composed handoff was written FROM: provenance, printed by `pibar status` and
+  # read by no part of a running swap.
   #
   # ONE read out of the record into ONE variable, so the prompt and the boundary cannot
   # drift apart: both are `st request.handoff_file`, and a case pins that the path in the
-  # typed line is the path in the boundary's own log line.
-  #
-  # NOT fixed here, and named so it is not silently kept: the recorded path is RAW — `ask`
-  # stores `--handoff` as it was given — so a relative or `~` spelling means whatever cwd
-  # reads it later. T4b.3c2b owns it (its receipt names the RESOLVED path) and its fix moves
-  # a pinned assertion, which is a property change reviewed on its own.
+  # typed line is the path in the boundary's own log line. RESOLVED on both rungs: `ask`
+  # records the path `publish.py` wrote, or the adopted file resolved the same way, so the
+  # pane, the linter and the receipt name one file whatever cwd reads them from.
   brief=$(st request.handoff_file)
-  [ -n "$brief" ] || brief=$(st request.task_file)
-  [ -n "$brief" ] || return 0
   SD_LINE="$SD_LINE $(q "Read $brief and do the job it describes. Call finish with the RESULT when it is done.")"
 }
 
@@ -922,64 +925,73 @@ cmd_run() {
   local sep=$'\x1f' waived_on
   handoff=$(st request.handoff_file)
   waived_on=$(st request.no_measure)
-  if [ -n "$handoff" ]; then
-    mkdir -p "$HOME_DIR" 2>/dev/null || true
-    handoff_ok=$("$PY" "$LIB/handoff.py" check "$handoff" \
-      --repo "$(st request.repo)" 2>"$handoff_err")
-    handoff_rc=$?
-    if [ "$handoff_rc" = 0 ]; then
-      # The separator is a variable, not `$'\x1f'` inside the substitution: inside double
-      # quotes bash does not treat `$'…'` as an ANSI-C quote, so the literal would match
-      # nothing and the log line would carry the raw 0x1f the checker prints.
-      log "HANDOFF  ${handoff_ok//$sep/ } — $handoff"
-    elif [ "$handoff_rc" = 1 ] && [ "$waived_on" = "1" ] &&
-         "$PY" "$LIB/measure.py" waived "$handoff_err" >/dev/null 2>&1; then
-      # THE WAIVER IS ON THE RECORD, not in a flag nobody re-reads: `ask --no-measure` wrote
-      # `request.no_measure=1` on THIS request, and this is the only place it can reach.
-      # What it waives is one thing, and `measure.py waived` is the program that decides —
-      # it reads the checker's own reasons and answers whether EVERY one of them is the
-      # emptiness the caller said was meant (§4 empty, and no `gate:` to derive). A waiver
-      # that swallowed the whole check would send a broken §1 to a leg with the engine
-      # already stopped, and afterwards the emptiness and the breakage are
-      # indistinguishable. A waiver that is not on the record waives nothing: without the
-      # request's own `1` this branch does not open, whatever the operator typed elsewhere.
-      log "WAIVED  §4 empty by request (request.no_measure=1) — emptiness only, every other rule answered: $handoff"
-      while IFS= read -r hline; do
-        [ -n "$hline" ] && log "  ~ $hline"
-      done <"$handoff_err"
-    else
-      # Only exit 1 is a shape refusal. Exit 2 is the checker saying it could not read the
-      # file (deleted between `ask` and `run`, a --repo that is gone, a file that is not
-      # UTF-8), and any other code — 3 for an internal error, 127 for a python that never
-      # started — is the checker itself failing. The checker's own contract says not one of
-      # those is a handoff that is WRONG, and the second caller may not break it: the log
-      # line and the record have to say WHICH happened, or the next reader goes hunting for
-      # a malformed brief that was never there.
-      if [ "$handoff_rc" = 1 ]; then
-        if [ "$waived_on" = "1" ]; then
-          # Either a reason that is not the emptiness, or the classifier could not answer —
-          # and a waiver is never extended by a crash: the safe reading of "could not tell"
-          # is the one that keeps the check.
-          log "REFUSED  the handoff fails the shape check, and the request's --no-measure does not cover it (an empty §4 is all it waives): $handoff"
-          handoff_why="handoff refused (request.no_measure=1 covers an empty §4 only): $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
-        else
-          log "REFUSED  the handoff fails the shape check: $handoff"
-          handoff_why="handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
-        fi
-      else
-        log "REFUSED  the handoff could not be CHECKED (exit $handoff_rc, not a shape failure): $handoff"
-        handoff_why="handoff could not be checked (exit $handoff_rc): $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
-      fi
-      while IFS= read -r hline; do
-        [ -n "$hline" ] && log "  ! $hline"
-      done <"$handoff_err"
-      # No engine verb has run, so the exit rule only has to prove it: EM is still
-      # standing, and Decided 9 asks that the resume line print on EVERY exit path.
-      exit_rule "$handoff_why" failed
-      return 1
-    fi
+  # A REQUEST THAT NAMES NO HANDOFF IS REFUSED, and THIS verb owns that rule now: the
+  # task-file fallback is deleted, `ask` composes a handoff for every request it records, so
+  # an empty `request.handoff_file` is a record `ask` did not write — a hand-edited state
+  # file, or an `ask` from before this commit. It is not a leg to launch: the pane would be
+  # typed a `Read` of nothing and the boundary below would have no file to ask the linter
+  # about. Refused BEFORE the first engine verb, so EM keeps standing and the exit rule
+  # prints the resume line like it does for every other refusal.
+  if [ -z "$handoff" ]; then
+    log "REFUSED  the request names no handoff — there is no brief to check, and none to type by hand"
+    log "  every brief is a handoff now: pibar ask --task BODY composes one, --handoff FILE adopts one"
+    exit_rule "no handoff in the record" failed
+    return 1
+  fi
+  mkdir -p "$HOME_DIR" 2>/dev/null || true
+  handoff_ok=$("$PY" "$LIB/handoff.py" check "$handoff" \
+    --repo "$(st request.repo)" 2>"$handoff_err")
+  handoff_rc=$?
+  if [ "$handoff_rc" = 0 ]; then
+    # The separator is a variable, not `$'\x1f'` inside the substitution: inside double
+    # quotes bash does not treat `$'…'` as an ANSI-C quote, so the literal would match
+    # nothing and the log line would carry the raw 0x1f the checker prints.
+    log "HANDOFF  ${handoff_ok//$sep/ } — $handoff"
+  elif [ "$handoff_rc" = 1 ] && [ "$waived_on" = "1" ] &&
+       "$PY" "$LIB/measure.py" waived "$handoff_err" >/dev/null 2>&1; then
+    # THE WAIVER IS ON THE RECORD, not in a flag nobody re-reads: `ask --no-measure` wrote
+    # `request.no_measure=1` on THIS request, and this is the only place it can reach.
+    # What it waives is one thing, and `measure.py waived` is the program that decides —
+    # it reads the checker's own reasons and answers whether EVERY one of them is the
+    # emptiness the caller said was meant (§4 empty, and no `gate:` to derive). A waiver
+    # that swallowed the whole check would send a broken §1 to a leg with the engine
+    # already stopped, and afterwards the emptiness and the breakage are
+    # indistinguishable. A waiver that is not on the record waives nothing: without the
+    # request's own `1` this branch does not open, whatever the operator typed elsewhere.
+    log "WAIVED  §4 empty by request (request.no_measure=1) — emptiness only, every other rule answered: $handoff"
+    while IFS= read -r hline; do
+      [ -n "$hline" ] && log "  ~ $hline"
+    done <"$handoff_err"
   else
-    log "no handoff in the record — the leg runs on the task file alone (the old path)"
+    # Only exit 1 is a shape refusal. Exit 2 is the checker saying it could not read the
+    # file (deleted between `ask` and `run`, a --repo that is gone, a file that is not
+    # UTF-8), and any other code — 3 for an internal error, 127 for a python that never
+    # started — is the checker itself failing. The checker's own contract says not one of
+    # those is a handoff that is WRONG, and the second caller may not break it: the log
+    # line and the record have to say WHICH happened, or the next reader goes hunting for
+    # a malformed brief that was never there.
+    if [ "$handoff_rc" = 1 ]; then
+      if [ "$waived_on" = "1" ]; then
+        # Either a reason that is not the emptiness, or the classifier could not answer —
+        # and a waiver is never extended by a crash: the safe reading of "could not tell"
+        # is the one that keeps the check.
+        log "REFUSED  the handoff fails the shape check, and the request's --no-measure does not cover it (an empty §4 is all it waives): $handoff"
+        handoff_why="handoff refused (request.no_measure=1 covers an empty §4 only): $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+      else
+        log "REFUSED  the handoff fails the shape check: $handoff"
+        handoff_why="handoff refused: $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+      fi
+    else
+      log "REFUSED  the handoff could not be CHECKED (exit $handoff_rc, not a shape failure): $handoff"
+      handoff_why="handoff could not be checked (exit $handoff_rc): $(tr '\n' ' ' <"$handoff_err" | cut -c1-160)"
+    fi
+    while IFS= read -r hline; do
+      [ -n "$hline" ] && log "  ! $hline"
+    done <"$handoff_err"
+    # No engine verb has run, so the exit rule only has to prove it: EM is still
+    # standing, and Decided 9 asks that the resume line print on EVERY exit path.
+    exit_rule "$handoff_why" failed
+    return 1
   fi
 
   # The pre-flight ran in `ask`; the port may have changed hands since. `stop` is the
@@ -1445,6 +1457,29 @@ cmd_ask() {
       return 2
     fi
   fi
+  # ONE BRIEF, ONE ANSWER (T4b.3c2b-ii). `--task` is the BODY the write path composes into
+  # $PIBAR_HOME/handoff/<id>.md; `--handoff` ADOPTS a file a hand already wrote. Both at once
+  # is two claims about one brief, and since the task-file fallback died nothing reads
+  # `request.task_file` on the run side — so the second one would be recorded and never read.
+  # The same shape as the `--measure` + `--handoff` refusal above, for the same reason.
+  if [ -n "$task" ] && [ -n "$handoff" ]; then
+    echo "pibar ask: --task and --handoff are two answers to one question — the brief is" >&2
+    echo "  composed FROM a body (--task) or ADOPTED as written (--handoff), never both." >&2
+    echo "  Want your own §0 and §4? Write it with the pen: pibar handoff --body $task" >&2
+    return 2
+  fi
+  # A request with no brief has no job, and `ask` says so BEFORE stopping EM: `run` refuses
+  # an empty `request.handoff_file` at the boundary, so the alternative is a swap that dies
+  # after the first engine verb to answer an argument that was wrong at the keyboard.
+  # `--dry-run` is excepted — it touches nothing, and it is how you see what an ask WOULD
+  # compose.
+  if [ -z "$task" ] && [ -z "$handoff" ] && [ "$dry" != 1 ]; then
+    echo "pibar ask: wants --task BODY (the handoff is composed from it) or --handoff FILE" >&2
+    echo "  (adopt a handoff that is already written). The leg's brief is a handoff: there is" >&2
+    echo "  no task-file path and no brief to type into the pane any more. Nothing was" >&2
+    echo "  written and no job was submitted. The shape: pibar handoff example" >&2
+    return 2
+  fi
   local i=0
   for spec in ${measures[@]+"${measures[@]}"}; do
     i=$((i + 1))
@@ -1515,6 +1550,16 @@ cmd_ask() {
   accept_line ED "$ED_MODEL" "?" "planned — resolved for real only after ED is ready"
 
   log "plan:"
+  # The brief first, because it is the one artifact this verb WRITES: the leg reads this file
+  # and `run` asks the linter about it, so the path is worth naming before the engine verbs
+  # that follow it. A dry run says "compose" and writes nothing — the id is the same id, so
+  # the path a dry run prints is the path the real call would use.
+  if [ -n "$handoff" ]; then
+    log "  brief: adopt $handoff  # the leg reads it; \`run\` asks the linter about it again"
+  else
+    log "  brief: compose $HOME_DIR/handoff/$ID.md from $task, receipt beside it"
+    log "         # §0 from this call and the repo's HEAD, §4 from the rung below"
+  fi
   log "  $(cmd_stop)                                  # EM down"
   log "  wait for RAM to stop climbing"
   log "  $(cmd_up "$ED_MODEL")     # ED up"
@@ -1568,8 +1613,8 @@ cmd_ask() {
       return 2
     elif [ "${#measures[@]}" -gt 0 ] && [ "$rung_rc" != 0 ]; then
       log "  ! the resolver answered $rung_rc — not a verdict about a measure, so the "
-      log "    declaration is recorded UNPREVIEWED; the line above says what it could not "
-      log "    answer"
+      log "    declaration goes to the pen UNPREVIEWED, exactly as typed; the line above "
+      log "    says what it could not answer, and the pen answers for the write"
     fi
   fi
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
@@ -1588,8 +1633,73 @@ cmd_ask() {
   log "RESUME  $resume_preview   # cwd=$PWD  EM=$PROVIDER/$id@$HOST:$PORT"
 
   if [ "$dry" = 1 ]; then
-    log "DRY RUN — no state file, no launchd job, no engine was touched"
+    log "DRY RUN — no state file, no handoff written, no launchd job, no engine was touched"
     return 0
+  fi
+
+  # --- the brief, composed HERE on the pen's ONE write path --------------------
+  #
+  # `ask` is a writer now, and it writes through `handoff_commit` — the same path the pen
+  # takes, the same frozen linter in front of the byte, the same receipt after it. The
+  # alternative was a record naming a brief nobody wrote (PB5 wearing the ask's hat): the
+  # request would promise a handoff, `run` would ask the linter about it at the boundary, and
+  # the answer would arrive with EM already stopped. Composing here answers before the state
+  # file exists.
+  #
+  # BEFORE `state.py new`, and that is load-bearing rather than stylistic: `request.*` has no
+  # owner in `state.py`'s WRITERS, so `ask` cannot `set` this field once the base is written
+  # — the RESOLVED path has to ride in on the base. A refused compose therefore leaves no
+  # state file, no job, no handoff, and no receipt.
+  #
+  # The CALLER owns the id and the `--out` default, and here both are ask's: `r-<ts>` names
+  # §0, `$PIBAR_HOME/handoff/r-<ts>.md`, and the `.json` receipt beside it.
+  #
+  # What reaches `publish.py` is `--scope`, `--measure=…` and `--no-measure` and NOTHING
+  # else — never `--body`: `handoff_commit` puts its own `--body` BEFORE the args it forwards
+  # and argparse takes the LAST of a repeated flag, so a forwarded `--body` would outrank the
+  # body this call was handed as its positional.
+  local crc=0 hscope="" compose_err="$HOME_DIR/ask-compose.err"
+  if [ -z "$handoff" ]; then
+    # §0's `scope:` is the commit under review, `handoff.py` refuses an empty one, and `ask`
+    # has no `--scope` flag: HEAD is the answer, taken HERE and not in `compose.py` (frozen,
+    # and it would scope the pen's verb too). Nothing is invented for a repo with no commit:
+    # no scope, the linter refuses the empty `scope:`, and the refusal below says so. ONE
+    # line naming the command that failed — no second scope rule in bash.
+    hscope=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null) || hscope=""
+    [ -n "$hscope" ] || log "  ! scope: \`git -C $repo rev-parse --short HEAD' answered nothing — the handoff would carry no scope:, and the linter refuses that"
+    log "handoff: composing $HOME_DIR/handoff/$ID.md from the body $task"
+    handoff_commit "$ID" "$task" "$repo" "$role" "$session" "$deadline" \
+      "$HOME_DIR/handoff/$ID.md" \
+      ${hscope:+--scope=$hscope} \
+      ${margs[@]+"${margs[@]}"} ${no_measure:+--no-measure} 2>"$compose_err" || crc=$?
+    if [ "$crc" != 0 ]; then
+      # The reasons are publish.py's and handoff_commit's, in the BODY's numbering, and they
+      # came on stderr: re-logged, so the log file holds the whole story and not just the
+      # fact that something refused. The exit code is the write path's, unflattened — 1 says
+      # "fix the brief", 2 says "fix the call", 3 says "a handoff exists with no receipt",
+      # and folding the three would cost the operator exactly the sentence they need.
+      log "REFUSED  the handoff was refused (exit $crc) — nothing written: no state file, no job, no handoff, no receipt"
+      local cline
+      while IFS= read -r cline; do
+        [ -n "$cline" ] && log "  ! $cline"
+      done <"$compose_err"
+      return "$crc"
+    fi
+    # The RESOLVED path, from the writer that wrote it — the same string the receipt records,
+    # so the pane, the boundary and the receipt cannot name different files.
+    handoff="$HANDOFF_FILE"
+    # NOT `HANDOFF  …`: `run`'s boundary logs `HANDOFF  ok sections=…` into THIS SAME log
+    # file and the suites grep for it, so a same-shaped line here would make that pin pass
+    # vacuously — a leg that never reached the boundary would look like one that passed it.
+    log "wrote $HANDOFF_FILE ($HANDOFF_BYTES bytes)  $HANDOFF_VERDICT"
+    log "receipt $HANDOFF_RECEIPT  §4 stamped $HANDOFF_STAMP"
+  else
+    # The adopted rung: another hand wrote the file, so `ask` resolves the path with the same
+    # two calls `publish.py` makes on the value it writes (`abspath(expanduser(...))`) before
+    # recording it. `run` and the pane read THIS value, and a raw relative or `~` spelling
+    # means whatever cwd reads it later — the property c2a pinned as raw and this commit
+    # changes, moving the assertion that pinned it.
+    handoff=$("$PY" -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$handoff")
   fi
 
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
@@ -1640,7 +1750,7 @@ sd_target_preview() {
 }
 
 # The leg's own surface, checked while stopping EM is still a decision and not a fact.
-leg_preflight() { # role, task file, handoff file
+leg_preflight() { # role, body file, handoff file
   local role="$1" task="$2" handoff="${3:-}" err="$HOME_DIR/profile.err"
   if [ ! -f "$FINISH_EXT" ]; then
     log "PRECHECK FAIL  no finish extension at $FINISH_EXT"
@@ -1655,7 +1765,7 @@ leg_preflight() { # role, task file, handoff file
     return 8
   fi
   if [ -n "$task" ] && [ ! -r "$task" ]; then
-    log "PRECHECK FAIL  the task file is not readable: $task"
+    log "PRECHECK FAIL  the body (--task) is not readable: $task"
     return 8
   fi
   # The handoff is RECORDED here and CHECKED in `run`, at the boundary: the writer asked
@@ -1666,7 +1776,7 @@ leg_preflight() { # role, task file, handoff file
     log "  write it first, or ask without it: pibar handoff - writes nothing, it only checks"
     return 8
   fi
-  log "PRECHECK  leg ok — profile for $role, finish extension, task ${task:-none: the brief goes into the pane by hand}, handoff ${handoff:-none}"
+  log "PRECHECK  leg ok — profile for $role, finish extension, body ${task:-none: the handoff is adopted as written}, handoff ${handoff:-to be composed from the body}"
   return 0
 }
 
@@ -1878,6 +1988,7 @@ cmd_main() {
 # so a handoff that leaves the pen has already been answered by the program that will
 # answer for it at the swap.
 cmd_handoff() {
+  WHO="handoff"
   # Two modes, one verb, because they answer one question about one artifact: LINT (the
   # default) reads a file that exists, WRITE (--body) makes the file. `--body` is the
   # switch and nothing else is: a `--measure` with no body is a writer that forgot its
@@ -2032,18 +2143,19 @@ handoff_write() {
 
 # The ONE write path: the RESOLVED path, the held-receipt collision dance, `publish.py
 # write`, then the receipt record. Both verbs that send a handoff go through it — the pen
-# now, `ask` in the next commit — because a handoff composed by one verb and recorded by
-# another is PB5: a record that says a write happened when nothing wrote it. A composed
-# handoff with NO receipt is the same fiction wearing a different hat, so the receipt is not
-# a courtesy at the end of the pen, it is the last thing this function does.
+# (`handoff_write`) and `ask`, which composes the brief it records — because a handoff
+# composed by one verb and recorded by another is PB5: a record that says a write happened
+# when nothing wrote it. A composed handoff with NO receipt is the same fiction wearing a
+# different hat, so the receipt is not a courtesy at the end of the pen, it is the last thing
+# this function does.
 #
 #   handoff_commit <id> <body> <repo> <role> <session> <deadline> <out> [extra publish.py args]
 #     -> 0 wrote | 1 refused, nothing written | 2 bad call | 3 wrote the file, no receipt
 #     sets HANDOFF_FILE / HANDOFF_RECEIPT / HANDOFF_BYTES / HANDOFF_VERDICT / HANDOFF_STAMP
 #
 # The CALLER owns the id and the `--out` default — the pen's are `h-<ts>` and
-# `$PIBAR_HOME/handoff/<id>.md`, `ask`'s will be its own `r-<ts>` — because the id names §0,
-# the file and the receipt in one breath, and only the caller knows which triple it means.
+# `$PIBAR_HOME/handoff/<id>.md`, `ask`'s are its own `r-<ts>` triple — because the id names
+# §0, the file and the receipt in one breath, and only the caller knows which triple it means.
 # This function owns everything from the RESOLVED path to the receipt, and it writes the
 # FILE FIRST and the RECEIPT AFTER: the reverse order records a handoff that does not exist.
 #
@@ -2070,9 +2182,14 @@ handoff_write() {
 # and this runs none: the path writes two files under $PIBAR_HOME and execs nothing but the
 # runner, which refuses an engine verb before it execs (`measure.engine_verb`).
 #
-# The refusals still open with `pibar handoff:` because the pen is the only caller; the
-# second one moves them with it, in the commit that makes `ask` a writer.
+# A refusal names the VERB that is writing, not the pen: `ask` is a caller now, and a line
+# that opens `pibar handoff:` while the operator typed `pibar ask` sends them to the wrong
+# usage line. WHO is the verb's own name (`ask`, `handoff`), which every cmd_* that logs sets.
 handoff_commit() {
+  local who="pibar $WHO:"
+  # A caller that never named itself leaves WHO at the file default; blame the write path
+  # rather than printing `pibar pibar:`.
+  [ "$WHO" = pibar ] && who="pibar handoff:"
   # The contract is that the five HANDOFF_ names are SET, so a caller that returns early
   # still cannot trip `set -u` reading them — which is why they are set BEFORE the shape of
   # the call is checked (R1-F2: the arity guard used to return 2 with the names still unset).
@@ -2175,7 +2292,7 @@ handoff_commit() {
 }
 
 usage() {
-  sed -n '4,21p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,28p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

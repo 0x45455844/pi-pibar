@@ -811,13 +811,9 @@ test("run tells a handoff that cannot be CHECKED apart from one that is refused"
   assert.equal(served(), EM, "and the box still has its engine");
 });
 
-test("a request with no handoff still runs the old path, and says so", async () => {
-  // T4b writes handoffs; until then the leg runs on the task file. The boundary must not
-  // become a new precondition the old path cannot meet.
-  const asked = await pibar(["ask"]);
-  const id = requestId(asked.stdout);
-  const ran = await pibar(["run", id]);
-  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-  assert.match(readLog(id), /no handoff in the record/);
-  assert.equal(readState(id).phase, "done");
-});
+// The case that used to close this file pinned the OLD PATH: a request with no handoff
+// running the leg on the task file, and logging "the old path" while it did. `ask` composes a
+// handoff for every request it records now, so the branch is gone rather than unreachable,
+// and `run` refuses an empty `request.handoff_file` before its first engine verb — with EM
+// standing, the phase closed out, and the resume line printed, all of which is pinned in
+// `ask-handoff.test.mjs`, where a record that names no handoff is the subject of the case.

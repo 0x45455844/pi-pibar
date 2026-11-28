@@ -1,36 +1,44 @@
 /**
- * T4b.3c2a — the leg's brief is the RECORDED handoff.
+ * T4b.3c2b-ii — `ask` composes the brief, and the old path is dead.
  *
- * `run` asks the linter about `request.handoff_file` at the boundary and refuses the swap
- * before its first engine verb when that file fails. Until this commit the pane was still
- * told to read `request.task_file`, so the artifact that was CHECKED was not the artifact
- * the delegate READS: the check guarded one file and the leg worked from another.
+ * `ask` is a writer now. `--task` is the BODY (§1/§2/§3/§5/§6, no §0 and no §4) and the
+ * handoff the leg reads is composed from it on the pen's ONE write path (`handoff_commit`):
+ * file first, receipt after, and the RESOLVED path recorded on the request. `--handoff`
+ * still ADOPTS a file another hand wrote, and its path is resolved the same way before it is
+ * recorded — so the pane, the boundary's linter, and the receipt name one file whatever cwd
+ * reads them from.
  *
- * The pins are the two readings and the one string between them:
+ * What that makes impossible, and is pinned here:
  *
- *   * a request that recorded a handoff types THAT path, and the task file is nowhere in
- *     the pane — one brief, not two, or the leg has to guess which is authoritative;
- *   * a request with no handoff still types the task file, so the old path is alive in this
- *     commit (T4b.3c2b makes `ask` a writer, which makes the branch unreachable and deletes
- *     it with the case in `handoff.test.mjs` that pins it);
- *   * the path in the typed line is the SAME string the boundary put in its own log line,
- *     read once out of the record — and it is the RAW spelling that was recorded, not a
- *     resolved one. Rawness is a property, not an accident: a relative path means whatever
- *     cwd reads it later, and T4b.3c2b owns changing it (its receipt names the RESOLVED
- *     path), so it is pinned here as it stands and fixed there, where it moves an
- *     assertion.
+ *   * a record naming a handoff nobody wrote (PB5): a composed handoff comes with a RECEIPT
+ *     naming the same resolved path, and a refused compose leaves no state file, no job, no
+ *     handoff and no receipt;
+ *   * two briefs for one leg: `--task` and `--handoff` are two answers to one question and
+ *     the call is refused (the same shape as the `--measure` + `--handoff` refusal);
+ *   * a leg with no brief: `ask` refuses the call before it stops anything (`--dry-run`
+ *     excepted, because a dry run touches nothing), and `run` refuses a record that names no
+ *     handoff before its first engine verb — the task-file fallback is deleted, so an empty
+ *     `request.handoff_file` is a record `ask` did not write, not a leg to launch;
+ *   * a refusal with no address: the exit code is the write path's, unflattened — 1 says the
+ *     linter refused the BODY, 2 says the call is bad, and folding them would cost the
+ *     operator the sentence that says which one to fix.
  *
- * Nothing here is a ruling; the receipt ruling is c2b's. No engine is real: the fake engine
- * answers the port, the fake tmux records what was typed, and the fake `pi` is the leg.
+ * The ask line that reports the write is `wrote <path> (<n> bytes)`, NOT `HANDOFF  …`:
+ * `run`'s boundary logs `HANDOFF  ok sections=…` into the SAME log file and the suites grep
+ * for it, so a same-shaped ask line would make the boundary pin pass vacuously.
+ *
+ * No engine is real: the fake engine answers the port, the fake tmux records what was typed,
+ * and the fake `pi` is the leg.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, isAbsolute } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 
 import { startFakeEngine } from "./fake-engine.mjs";
+import { askableRepo, bodyAt, withBrief } from "./brief.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
 const PIBAR = join(REPO, "bin", "pibar");
@@ -47,7 +55,7 @@ let root;
 let engineState;
 let home;
 let calls;
-let taskFile;
+let bodyFile;
 let tick = 0;
 
 before(async () => {
@@ -66,8 +74,8 @@ before(async () => {
       },
     },
   }));
-  taskFile = join(root, "TASK.md");
-  writeFileSync(taskFile, "Review the change. The gate ran: npm test.\n");
+  // The brief the sites below ask with when they are not asking about the brief itself.
+  bodyFile = bodyAt(root, "BRIEF.md");
   server = startFakeEngine(engineState);
   await new Promise((done) => server.once("listening", done));
   port = server.address().port;
@@ -131,10 +139,14 @@ function env(over = {}) {
 
 // Async: the fake engine is an IN-PROCESS server, and a synchronous spawn blocks the event
 // loop that answers it.
+//
+// `brief: false` opts OUT of the default body, for the cases whose whole subject is a call
+// that names no brief — the helper provisions the suite's old body-less sites, and a case
+// that means to be body-less says so.
 function pibar(args, over = {}) {
-  const { env: extra, ...rest } = over;
+  const { env: extra, brief = true, ...rest } = over;
   return new Promise((done, fail) => {
-    const child = spawn(PIBAR, args, {
+    const child = spawn(PIBAR, brief ? withBrief(args, bodyFile) : args, {
       stdio: ["ignore", "pipe", "pipe"], ...rest, env: env(extra || {}),
     });
     let stdout = "";
@@ -166,8 +178,25 @@ const readState = (id) => {
   return JSON.parse(r.stdout);
 };
 
-const readLog = (id) => readFileSync(join(home, "log", `${id}.log`), "utf8");
+/** The receipt record of a handoff — the same `state.py` view, one directory over. */
+const readReceipt = (id) => {
+  const r = spawnSync(PY, [STATE_PY, "view", join(home, "handoff", `${id}.json`)],
+                      { encoding: "utf8" });
+  assert.equal(r.status, 0, `state.py view of the receipt failed: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+};
+
+const readLog = (id, dry = false) =>
+  readFileSync(join(home, "log", `${dry ? "dry-" : ""}${id}.log`), "utf8");
 const callsText = () => (existsSync(calls) ? readFileSync(calls, "utf8") : "");
+// "Did the box get touched" is the engine verbs, not the whole call log: `ask` writes files
+// and `run` types pane lines, and neither stops or starts an engine.
+const swapVerbs = () => [...callsText().matchAll(/cmd=(\w+)/g)].map((m) => m[1])
+  .filter((v) => ["up", "stop", "restart"].includes(v));
+const served = () => readFileSync(join(engineState, String(port)), "utf8").trim();
+// A refused call can return before the state dir has anything in it, so "what was recorded"
+// includes the answer "there is no state file".
+const recorded = () => (existsSync(join(home, "state")) ? readdirSync(join(home, "state")) : []);
 
 /**
  * Every brief the leg was handed, as one string each. The fake `pi` records its argv as
@@ -196,17 +225,20 @@ const briefedPath = (brief) => {
   return m[1];
 };
 
-/** A repo under review with no gate of its own — nothing outside the handoff is in play. */
+/**
+ * A repo `ask` can write a handoff about: a commit for §0's `scope:`, and a `.gate` so §4 is
+ * FILLABLE — rung 2 inherits the PATH and runs none of it, so nothing executes to get here.
+ * `ask` has no `--scope` flag: HEAD is the scope, and a repo with no commit gets no scope and
+ * no handoff, which is the other case below.
+ */
 function mkRepo() {
-  const dir = join(root, `repo-${(tick += 1)}`);
-  mkdirSync(dir, { recursive: true });
-  return dir;
+  return askableRepo(join(root, `repo-${(tick += 1)}`));
 }
 
 /**
- * A handoff that PASSES the boundary: §0–§6 present, §4 stamped, `cwd: .` and `scope:
- * [HEAD]` keep the checker out of git and out of any particular directory. Written to
- * `file` so a case can hand over a path of its own choosing — including a relative one.
+ * A handoff that PASSES the boundary, written by a hand: §0–§6 present, §4 stamped, `cwd: .`
+ * and `scope: [HEAD]` keep the checker out of git and out of any particular directory. This
+ * is the ADOPTED artifact — `ask` composes nothing when it is given one.
  */
 function goodHandoffAt(file) {
   writeFileSync(file, `---
@@ -222,7 +254,7 @@ deadline_s: 60
 
 ## 1. TASK
 
-Review the launch line in the repo named in the front matter.
+Review the brief the leg reads, in the repo named in the front matter.
 
 ## 2. REASONING
 
@@ -239,7 +271,7 @@ Review the launch line in the repo named in the front matter.
 
 ## 5. RULINGS
 
-- The receipt is c2b's; nothing here rules on it.
+- The receipt is the writer's; nothing here rules on it.
 
 ## 6. NEXT
 
@@ -250,61 +282,121 @@ Review the launch line in the repo named in the front matter.
 
 const goodHandoff = () => goodHandoffAt(join(root, `handoff-${(tick += 1)}.md`));
 
-// ------------------------------------------------------------------ the two readings
+/** The body a case writes for itself, when the default one is not the point. */
+function writeBody(name, text) {
+  const file = join(root, name);
+  writeFileSync(file, text);
+  return file;
+}
 
-test("a request that recorded a handoff types THAT file into the pane, not the task file", async () => {
+// ------------------------------------------------------------------ the composed rung
+
+test("a composed ask writes the handoff, its receipt, and records the same resolved path", async () => {
   const repo = mkRepo();
-  const handoff = goodHandoff();
-  const asked = await pibar(["ask", "--repo", repo, "--task", taskFile, "--handoff", handoff]);
+  const asked = await pibar(["ask", "--repo", repo]);
   assert.equal(asked.status, 0, asked.stdout + asked.stderr);
   const id = requestId(asked.stdout);
-  const state = readState(id);
-  assert.equal(state.request.handoff_file, handoff, "the record holds both paths");
-  assert.equal(state.request.task_file, taskFile);
+  const file = join(home, "handoff", `${id}.md`);
 
+  // The record names the RESOLVED path the writer wrote, which is ask's own default: the
+  // request id names §0, the file, and the receipt in one breath.
+  assert.equal(readState(id).request.handoff_file, file);
+  assert.ok(existsSync(file), "no handoff was written for a request that promises one");
+
+  // §0 from the call and the ground, §4 from rung 2 — the repo's own gate, PATH only.
+  const text = readFileSync(file, "utf8");
+  assert.match(text, new RegExp(`^id: ${id}$`, "m"), "§0's id is not the request's");
+  assert.match(text, /^scope: \[[0-9a-f]{7,}\]$/m, "§0 carries no scope from the repo's HEAD");
+  assert.match(text, /^- inherited: \.gate/m, "§4 did not come from the repo's gate:\n" + text);
+
+  // THE RECEIPT, which is the whole difference between a composed handoff and a record that
+  // names one: it is a record of its own, and it names the SAME resolved path.
+  const receipt = readReceipt(id);
+  assert.equal(receipt.handoff.path, file, "the receipt receipts a different file");
+  assert.equal(Number(receipt.handoff.bytes), readFileSync(file).length,
+               "the receipt's byte count is not the file's");
+  assert.match(receipt.handoff.verdict, /^ok sections=6 state=1 pointers=\d+$/);
+
+  // The write is logged, and NOT in the boundary's own words — see the header.
+  const ask = readLog(id);
+  assert.match(ask, new RegExp(`wrote ${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(`));
+  assert.doesNotMatch(ask, /^HANDOFF  /m,
+    "ask logged the write in the boundary's words, so the boundary pin could pass unread");
+
+  // And the leg reads that file, past a boundary that passed it.
   paneSeq("pi", "zsh");
   const ran = await pibar(["run", id], { env: sdEnv() });
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
   assert.match(readLog(id), /HANDOFF  ok /, "the boundary passed this file, so it IS the brief");
-
-  // ONE brief, and it is the checked one. Two lines would leave the leg choosing between a
-  // file that passed the linter and one nobody looked at.
-  assert.deepEqual(typedBriefs(), [briefOf(handoff)],
-    `the pane was not handed the recorded handoff:\n${callsText()}`);
+  assert.deepEqual(typedBriefs(), [briefOf(file)],
+    `the pane was not handed the composed handoff:\n${callsText()}`);
 });
 
-test("with no handoff in the record the prompt still names the task file", async () => {
-  // The old path, deliberately kept alive by THIS commit: c2a makes the handoff win when the
-  // record has one, and c2b is the commit that makes every request have one and deletes the
-  // branch. A case that pinned the task file as dead here would be pinning c2b's work.
+test("a refused compose writes NOTHING: no handoff, no receipt, no state file, no job", async () => {
+  // A body with §1 and nothing else. The linter names the missing sections in the BODY's
+  // numbering, the write path refuses, and `ask` refuses with it — and the half-state the
+  // commit exists to prevent is a record naming a handoff that was never written.
   const repo = mkRepo();
-  const asked = await pibar(["ask", "--repo", repo, "--task", taskFile]);
-  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
-  const id = requestId(asked.stdout);
-  assert.equal(readState(id).request.handoff_file, "", "no handoff was recorded");
+  const body = writeBody("thin-body.md", "## 1. TASK\n\nReview the change and say what is wrong.\n");
 
-  paneSeq("pi", "zsh");
-  const ran = await pibar(["run", id], { env: sdEnv() });
-  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-  assert.match(readLog(id), /no handoff in the record/);
-  assert.deepEqual(typedBriefs(), [briefOf(taskFile)],
-    `the task file stopped being the brief:\n${callsText()}`);
+  const asked = await pibar(["ask", "--repo", repo, "--task", body], { brief: false });
+  assert.equal(asked.status, 1, `1 is the linter's answer about a body:\n${asked.stdout}${asked.stderr}`);
+  assert.match(asked.stdout, /REFUSED  the handoff was refused \(exit 1\)/);
+  // The reasons are the write path's, re-logged rather than swallowed: a refusal that names
+  // no section leaves the operator guessing which half of the file to fix.
+  assert.match(asked.stdout, /no §2|§2 REASONING/, "the refusal does not name what is missing");
+
+  assert.deepEqual(recorded(), [], "a refused compose still wrote a request");
+  assert.equal(existsSync(join(home, "handoff")), false, "a refused compose still wrote a handoff");
+  assert.deepEqual(swapVerbs(), [], "a refused compose touched no engine");
 });
 
-test("the brief is the SAME string the boundary checked, and it is the raw one from the record", async () => {
-  // One read out of the record, used twice: the boundary hands the linter
-  // `st request.handoff_file` and the pane is told to read the same value. Recorded RAW, so
-  // from one cwd both readings land on one file — and the pin is the STRING, not the file:
-  // a resolved path here would mean c2a had already made c2b's property change.
+test("the write path's exit code is ask's, unflattened: 1 is a brief, 2 is a call", async () => {
+  // One refusal, two addresses. A repo that is not there is a BAD CALL (publish.py's 2) and a
+  // repo with no commit is a BODY the linter will not take (its 1: an empty `scope:`), and an
+  // operator who is told "2" for a missing commit goes looking for a typo in the flags.
+  const missing = join(root, "no-such-repo");
+  const bad = await pibar(["ask", "--repo", missing]);
+  assert.equal(bad.status, 2, `a bad call stays 2:\n${bad.stdout}${bad.stderr}`);
+  assert.match(bad.stdout, /REFUSED  the handoff was refused \(exit 2\)/);
+  assert.deepEqual(recorded(), []);
+
+  // A repo with a gate and no commit: §4 is fillable, so the refusal is the empty scope, and
+  // the line naming the failed command is in the log beside it.
+  const noHead = join(root, `repo-nohead-${(tick += 1)}`);
+  mkdirSync(noHead, { recursive: true });
+  writeFileSync(join(noHead, ".gate"), "printf ok\n");
+  const scoped = await pibar(["ask", "--repo", noHead]);
+  assert.equal(scoped.status, 1, `an empty scope is the linter's answer:\n${scoped.stdout}${scoped.stderr}`);
+  assert.match(scoped.stdout, /rev-parse --short HEAD/);
+  assert.match(scoped.stdout, /scope/);
+  assert.deepEqual(recorded(), [], "a scope-less compose still wrote a request");
+  assert.equal(existsSync(join(home, "handoff")), false);
+});
+
+// ------------------------------------------------------------------ the adopted rung
+
+test("an adopted handoff is recorded RESOLVED, and the pane and the boundary name that one file", async () => {
+  // The property c2a pinned as RAW and this commit changes: `ask` used to store `--handoff`
+  // as it was given, so a relative spelling meant whatever cwd read it later — the pane from
+  // one directory and the boundary from another. Both now read the resolved path, and the pin
+  // is that the two STRINGS agree, not that either one is short.
   const repo = mkRepo();
   const raw = "relative-brief.md";
   goodHandoffAt(join(root, raw));
 
-  const asked = await pibar(["ask", "--repo", repo, "--task", taskFile, "--handoff", raw],
-                            { cwd: root });
+  const asked = await pibar(["ask", "--repo", repo, "--handoff", raw], { cwd: root });
   assert.equal(asked.status, 0, asked.stdout + asked.stderr);
   const id = requestId(asked.stdout);
-  assert.equal(readState(id).request.handoff_file, raw, "the record keeps the spelling it got");
+  const recordedPath = readState(id).request.handoff_file;
+  // Pinned as properties, not as a string: the resolved spelling is the KERNEL's cwd, which
+  // under $TMPDIR on this box is `/private/var/…` where $PWD says `/var/…`. A test that
+  // spelled the answer would be a second implementation of "resolved" — and the property is
+  // the one the pane and the boundary need: an absolute path, not the raw one, and ONE string
+  // that all three readers hold.
+  assert.ok(isAbsolute(recordedPath), `the record kept a relative path: ${recordedPath}`);
+  assert.notEqual(recordedPath, raw, "the record kept the raw spelling it was handed");
+  assert.ok(existsSync(recordedPath), `the recorded path is not the file: ${recordedPath}`);
 
   paneSeq("pi", "zsh");
   const ran = await pibar(["run", id], { env: sdEnv(), cwd: root });
@@ -314,23 +406,66 @@ test("the brief is the SAME string the boundary checked, and it is the raw one f
   assert.equal(briefs.length, 1, `expected exactly one brief:\n${callsText()}`);
   assert.equal(briefedPath(briefs[0]), boundaryPath(readLog(id)),
     "the prompt and the boundary check named different files");
-  assert.equal(briefedPath(briefs[0]), raw,
-    "the path was rewritten between the record and the pane — resolving it is c2b's change");
+  assert.equal(briefedPath(briefs[0]), recordedPath,
+    "the pane read a different string than the one the record names");
 });
 
-test("a request with neither handoff nor task types no brief, and the leg still runs", async () => {
-  // The third reading is the operator typing the brief into the pane by hand. `sd_launch`
-  // appends nothing rather than a `Read ` with an empty path — a prompt naming "" is a leg
-  // told to read a file that does not exist.
+test("one brief, one answer: --task and --handoff together are refused, and nothing is recorded", async () => {
+  // `--task` is a body to compose and `--handoff` is a file as written; both at once is two
+  // claims about the brief, and since the task-file fallback died nothing reads
+  // `request.task_file` on the run side — the second one would be recorded and never read.
   const repo = mkRepo();
-  const asked = await pibar(["ask", "--repo", repo]);
-  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
-  const id = requestId(asked.stdout);
+  const asked = await pibar(["ask", "--repo", repo, "--task", bodyFile,
+                             "--handoff", goodHandoff()], { brief: false });
+  assert.equal(asked.status, 2, asked.stdout + asked.stderr);
+  assert.match(asked.stderr, /two answers to one question/);
+  assert.deepEqual(recorded(), []);
+  assert.equal(existsSync(join(home, "handoff")), false);
+});
 
-  paneSeq("pi", "zsh");
-  const ran = await pibar(["run", id], { env: sdEnv() });
-  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-  assert.deepEqual(typedBriefs(), [], `a brief was typed for a request that named no file:\n${callsText()}`);
-  assert.match(callsText(), /^pi arg=/m, "the leg ran — the absence below is not just a no-op");
-  assert.equal(readState(id).phase, "done");
+test("ask refuses a call that names no brief, and --dry-run stays available", async () => {
+  // The leg's brief is a handoff: there is no task-file path and nothing to type into the
+  // pane by hand, so a call with neither flag has no job. Refused BEFORE the swap, because
+  // `run` would only refuse it after the first engine verb.
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo], { brief: false });
+  assert.equal(asked.status, 2, asked.stdout + asked.stderr);
+  assert.match(asked.stderr, /wants --task BODY/);
+  assert.deepEqual(recorded(), [], "a body-less ask still recorded a request");
+  assert.deepEqual(swapVerbs(), [], "and still stopped the box to say no");
+
+  // A dry run touches nothing, so it stays available: it is how you find out what an ask
+  // WOULD compose before you commit to the swap.
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo], { brief: false });
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.match(readLog(requestId(dry.stdout), true), /DRY RUN/);
+  assert.deepEqual(recorded(), [], "a dry run wrote a state file");
+  assert.equal(existsSync(join(home, "handoff")), false, "a dry run wrote a handoff");
+});
+
+// ------------------------------------------------------------------- the dead path
+
+test("run refuses a record that names no handoff, before its first engine verb", async () => {
+  // The branch that used to fall through to the task file is gone, so an empty
+  // `request.handoff_file` is a record `ask` did not write: a hand-edited state file, or an
+  // `ask` from before this commit. It is not a leg — the pane would be typed a `Read` of
+  // nothing — and the refusal lands where every other boundary refusal lands: EM standing,
+  // the phase closed out, the resume line printed.
+  const repo = mkRepo();
+  const id = requestId((await pibar(["ask", "--repo", repo])).stdout);
+  const base = join(home, "state", `${id}.json`);
+  const rec = JSON.parse(readFileSync(base, "utf8"));
+  rec.request.handoff_file = "";
+  writeFileSync(base, JSON.stringify(rec));
+
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 1, ran.stdout + ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /REFUSED  the request names no handoff/);
+  assert.doesNotMatch(log, /the old path/, "the old path is deleted, not merely unreachable");
+  assert.deepEqual(typedBriefs(), [], "a leg was launched with no brief to read");
+  assert.deepEqual(swapVerbs(), [], "no engine verb runs behind a request with no brief");
+  assert.equal(readState(id).phase, "failed");
+  assert.equal(served(), EM, "Decided 9: the box still has its engine, untouched");
+  assert.match(log, /RESUME  pi --session sess-parent-1/, "and the resume line still prints");
 });
