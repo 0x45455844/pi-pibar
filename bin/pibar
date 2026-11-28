@@ -1372,12 +1372,6 @@ cmd_ask() {
   # form, which is the idiom rather than the exception (the rest of this file avoids arrays
   # because the naive form is a landmine, not because the guarded one is).
   local measures=() margs=() mrecord=()
-  # The three characters a spec may not contain. The record is JSON, so it could STORE them,
-  # and that is the trap: every reader of it is line-based (`state.py get` prints the value
-  # raw, the log prints one line per fact), and c2 hands these values to a command line, so a
-  # spec spanning lines would be read back as two measures nobody declared. `publish.py`
-  # refuses the same three in an output path for the same reason.
-  local NL=$'\n' CR=$'\r' US=$'\x1f'
   while [ $# -gt 0 ]; do
     arg="$1"
     shift
@@ -1403,12 +1397,12 @@ cmd_ask() {
       --measure)
         [ $# -gt 0 ] || { echo "pibar ask: --measure wants LABEL::COMMAND" >&2; return 2; }
         spec="$1"; shift
+        # Only the SHAPE of the argument is checked here: an empty flag is a bad call, and a
+        # blank spec is dropped by the resolver rather than refused, so the verb has to catch
+        # it or the record would hold a measure that names no command. What a spec may
+        # CONTAIN is the resolver's rule (`measure.split_measure` owns one-line-and-one-
+        # field), and a copy of that character list here is a second opinion about one line.
         case "$spec" in
-          *"$NL"* | *"$CR"* | *"$US"*)
-            echo "pibar ask: a --measure spec is one line — every reader of the record" >&2
-            echo "  reads it a line at a time, and the runner refuses a folded command:" >&2
-            echo "  split it, or put it in a script and measure the script" >&2
-            return 2 ;;
           *[![:space:]]*) ;;
           *) echo "pibar ask: --measure \"$spec\" names no command" >&2; return 2 ;;
         esac
@@ -1439,7 +1433,11 @@ cmd_ask() {
   local i=0
   for spec in ${measures[@]+"${measures[@]}"}; do
     i=$((i + 1))
-    margs+=(--measure "$spec")
+    # `--measure=VALUE`, never `--measure VALUE`: a spec may legitimately START with a dash
+    # (`--measure "-"`-ish commands, a flag-shaped gate), and the space form hands argparse a
+    # token it reads as its own option — "expected one argument", which blames the resolver
+    # for the shape of a command. The record takes the spec verbatim either way.
+    margs+=("--measure=$spec")
     mrecord+=("request.measure.$i=$spec")
   done
   case "$mode" in
@@ -1541,12 +1539,22 @@ cmd_ask() {
       done <<<"$rung_out"
     fi
     # A declaration the operator typed is a promise about the write, and the resolver just
-    # said it cannot be kept (an engine verb, a folded command): the pen would refuse the
-    # handoff for exactly this, and finding it out at the pen — after the brief is typed —
-    # is the expensive order. The rung's own reasons are already in the log above.
-    if [ "${#measures[@]}" -gt 0 ] && [ "$rung_rc" != 0 ]; then
+    # said it cannot be kept (an engine verb, a folded spec, a command that would not run):
+    # the pen would refuse the handoff for exactly this, and finding it out at the pen —
+    # after the brief is typed — is the expensive order. The rung's own reasons are already
+    # in the log above, and they are the sentence to read; this line only says the ask stops.
+    #
+    # Exit 1 is the ONLY code that is a verdict about a measure. 2 is a bad call (no such
+    # --repo) and 3 an internal error, and neither is a measure's fault: the declaration is
+    # still exactly what was typed, so the record stays true and is written UNPREVIEWED, with
+    # the resolver's own reason above this line saying why.
+    if [ "${#measures[@]}" -gt 0 ] && [ "$rung_rc" = 1 ]; then
       log "REFUSED  a declared measure cannot be taken; fix it before the swap"
       return 2
+    elif [ "${#measures[@]}" -gt 0 ] && [ "$rung_rc" != 0 ]; then
+      log "  ! the resolver answered $rung_rc — not a verdict about a measure, so the "
+      log "    declaration is recorded UNPREVIEWED; the line above says what it could not "
+      log "    answer"
     fi
   fi
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"

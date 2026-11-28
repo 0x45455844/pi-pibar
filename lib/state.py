@@ -51,12 +51,15 @@ Reads (no writer, no lock, no wait):
   state.py pids    FILE                     every pid the request names, one per line
   state.py stale   FILE                     exit 0 unless the phase is terminal
 
-Values are coerced to int/float/true/false when they parse as such, so a phase
-timestamp stays a number in JSON and not a string a later reader divides.
+Values are coerced to int or float when their OWN TEXT round-trips (`3600` yes; `007`, `1e5`,
+`true` no, because they print back as something else), so a phase timestamp stays a number in
+JSON and not a string a later reader divides, and no value is stored as a different word than
+the one that was typed.
 """
 
 import hashlib
 import json
+import math
 import os
 import sys
 import tempfile
@@ -136,13 +139,38 @@ def facts_dir(path):
 
 
 def coerce(raw):
+    """A value as the record stores it: a number ONLY when its own text says so.
+
+    Coercion exists so a phase timestamp stays a number in JSON and not a string a later
+    reader divides. The cost of coercing whatever parses is that a TEXTUAL value which
+    happens to parse comes back changed: a measure declared as `true` was stored as the JSON
+    boolean and read back as `True` (Python's text for it), so a later verb would run a
+    command nobody declared. A record that re-writes what the caller typed is the defect
+    class §4 exists to prevent, and it is silent because both sides print something.
+
+    So the rule is a round trip: coerce only when the value's own text is what a reader
+    prints back. `3600` -> 3600 -> "3600" stays a number; `007`, `1e5`, `+5`, `١٢٣` parse but
+    do not print back as themselves, so they stay the text that was typed. A boolean is never
+    what a caller typed — the words are `true`/`false` and Python's text for them is
+    `True`/`False` — so no bool survives its own round trip, and that branch is gone rather
+    than kept dead.
+    """
     for cast in (int, float):
         try:
-            return cast(raw)
+            value = cast(raw)
         except ValueError:
-            pass
-    if raw in ("true", "false"):
-        return raw == "true"
+            continue
+        # `inf`, `-inf`, `nan` and `Infinity` ARE floats in Python and print back as their own
+        # text, so the round trip alone would let them through — and JSON has no token for
+        # them: `json.dump` writes `Infinity`, which no reader parses, and the WHOLE record
+        # stops being readable, not just the field. A value the record cannot be read with is
+        # not a number for the record's purposes.
+        if isinstance(value, float) and not math.isfinite(value):
+            return raw
+        # `str(value) == raw` is the whole rule, and it is compared against the RAW text
+        # because that is what `get` prints back for a string: compare against a stripped or
+        # normalised copy and " 5 " would be stored as 5 and read back as "5".
+        return value if str(value) == raw else raw
     return raw
 
 

@@ -686,6 +686,15 @@ def inherited_line(path):
     return f"- inherited: {path}"
 
 
+# A SPEC is one line and one field. `BREAK` is the set the §4 line and the command are already
+# checked against — a record that is read a line at a time cannot hold two measures in one
+# value — plus 0x1f, the field separator `publish.py`'s receipt line is built from, where a
+# separator hidden in the value shifts every field after it. It is checked on the WHOLE spec
+# and not on the command alone: the label is recorded beside the command, so a separator in a
+# label breaks the same record in the same way.
+SPEC_BREAK = re.compile(rf"(?:{BREAK.pattern})|\x1f")
+
+
 def split_measure(spec):
     """`label::command` -> (label, command). A bare command keeps an empty label.
 
@@ -693,7 +702,18 @@ def split_measure(spec):
     (`grep -n 'A::B' src.rs`), and a splitter that took the last would name half a program.
     The label is the caller's name for the measurement and lives in the record, never in
     the §4 line — `run_measure` owns that rule and this does not re-derive it.
+
+    It also owns the rule that a spec is ONE spec, because this is the function every spec
+    passes through on its way into BOTH answers the resolver gives: the runner's record and
+    the preview's `would`. A verb that has to refuse such a spec refuses it off THIS reason —
+    `pibar ask` does not copy the character list, because a second list is a second opinion
+    about one line, and a list is the thing that goes stale.
     """
+    if SPEC_BREAK.search(spec):
+        raise CannotRun("a measure spec is one line and holds no field separator — the "
+                        "record stores one spec per line and a receipt line is "
+                        "0x1f-separated; split it, or put it in a script and measure the "
+                        "script")
     label, sep, command = spec.partition("::")
     if not sep:
         return "", spec.strip()
@@ -712,8 +732,16 @@ def run_specs(specs, repo, timeout=DEFAULT_TIMEOUT):
     """
     records, reasons = [], []
     for index, spec in enumerate(specs, 1):
-        label, command = split_measure(spec)
-        name = f"measure #{index}" + (f" ({label})" if label else "")
+        # `split_measure` is INSIDE the try: a spec that is not one spec is a reason about
+        # that measure, not an exception out of the resolver — a pen that answered "internal
+        # error" to a typo would be read as the tool failing rather than the call being wrong.
+        name = f"measure #{index}"
+        try:
+            label, command = split_measure(spec)
+        except CannotRun as exc:
+            reasons.append(f"{name}: {exc}")
+            continue
+        name += f" ({label})" if label else ""
         try:
             record = run_measure(label, command, cwd=repo, repo=repo, timeout=timeout)
         except Refused as exc:
@@ -748,8 +776,13 @@ def name_specs(specs, repo, timeout=DEFAULT_TIMEOUT):
     """
     would, reasons = [], []
     for index, spec in enumerate(specs, 1):
-        label, command = split_measure(spec)
-        name = f"measure #{index}" + (f" ({label})" if label else "")
+        name = f"measure #{index}"
+        try:
+            label, command = split_measure(spec)
+        except CannotRun as exc:
+            reasons.append(f"{name}: {exc}")
+            continue
+        name += f" ({label})" if label else ""
         try:
             precheck(command)
         except Refused as exc:

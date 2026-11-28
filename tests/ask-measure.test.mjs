@@ -4,9 +4,12 @@
  * Two properties, and the second is the one this commit exists for:
  *
  *   * THE RECORD. Every `--measure` is recorded on the request as `request.measure.N`, one
- *     key per flag, in the order typed, verbatim. `ask` is a recorder, not a runner: the
- *     reading is taken later by the pen (`pibar handoff`), and a request that does not carry
- *     what was declared is a request nobody can honour at any later verb.
+ *     key per flag, in the order typed, verbatim — and verbatim means the TEXT: a bare
+ *     `--measure true` is stored as the string `true`, not as a boolean that reads back as
+ *     `True` (`state.py`'s coercion only keeps its own text). `ask` is a recorder, not a
+ *     runner: the reading is taken later by the pen (`pibar handoff`), and a request that
+ *     does not carry what was declared — or carries a re-typed version of it — is a request
+ *     nobody can honour at any later verb.
  *
  *   * THE PREVIEW. `ask`'s §4 line used to come from `measure.py ladder`, which was honest
  *     only while `ask` could declare nothing — the only rung that execs was unreachable.
@@ -366,20 +369,87 @@ test("--measure with --handoff is refused: the adopted file already carries its 
   assert.deepEqual(recorded(), []);
 });
 
-test("a --measure spec that is not one line, or is not a command, is refused", async () => {
+test("a blank --measure is refused at the verb: a flag that names no command", async () => {
   const repo = mkRepo();
-  const cases = [
-    ["a::printf one\nprintf two", /one line/],
-    ["   ", /names no command/],
-    ["", /names no command/],
-  ];
-  for (const [spec, pattern] of cases) {
+  for (const spec of ["   ", "", "\t"]) {
     resetHome();
     const asked = await pibar(["ask", "--repo", repo, "--measure", spec]);
     assert.equal(asked.status, 2, `expected a refusal for ${JSON.stringify(spec)}`);
-    assert.match(asked.stderr, pattern);
+    assert.match(asked.stderr, /names no command/);
     assert.deepEqual(recorded(), [], `${JSON.stringify(spec)} was recorded`);
   }
+});
+
+test("a spec holding a line or field separator is refused, and nothing is recorded", async () => {
+  // The rule is the RESOLVER's (`measure.split_measure` owns one-line-and-one-field) and the
+  // verb refuses the ask off its reason, so there is one character list in the repo. Every
+  // separator `BREAK` counts is pinned, not just `\n`: U+2028 is a line break to the
+  // resolver's own regex and to `compose`, and it hides in the LABEL, where a command-only
+  // check never looks — which is exactly where the record would be split in two.
+  const repo = mkRepo();
+  const cases = [
+    "a::printf one\nprintf two",      // \n in the command
+    "a\u2028b::printf x",             // U+2028 in the label
+    "a\u2029b::printf x",             // U+2029 in the label
+    "a\rb::printf x",                 // CR anywhere
+    "a\u001fb::printf x",             // the 0x1f field separator
+    "a::printf\u001fx",               // …and in the command
+  ];
+  for (const spec of cases) {
+    resetHome();
+    const asked = await pibar(["ask", "--repo", repo, "--measure", spec]);
+    assert.equal(asked.status, 2, `expected a refusal for ${JSON.stringify(spec)}`);
+    assert.match(asked.stdout, /one line and holds no field separator/,
+                 `the resolver's reason is missing for ${JSON.stringify(spec)}`);
+    assert.match(asked.stdout, /REFUSED  a declared measure cannot be taken/);
+    assert.deepEqual(recorded(), [], `${JSON.stringify(spec)} was recorded`);
+  }
+});
+
+test("a spec is stored as TEXT even when it parses as a number or a bool", async () => {
+  // The verbatim claim, pinned on the shapes that used to break it. `state.py` coerces what
+  // parses, so a bare `--measure true` was stored as the JSON boolean and read back as
+  // `True` — a different command than the one declared, and silent until the pen (c2) reads
+  // the record and execs it. §4 stamps the command from the record, so a record that
+  // re-writes a command is the fiction the section exists to prevent.
+  const repo = mkRepo();
+  const specs = ["true", "false", "007", "1e5", "+5", "1_0"];
+  const asked = await pibar(["ask", "--repo", repo,
+                             ...specs.flatMap((spec) => ["--measure", spec])]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const measure = readState(requestId(asked.stdout)).request.measure;
+  assert.deepEqual(measure, { 1: "true", 2: "false", 3: "007", 4: "1e5", 5: "+5", 6: "1_0" },
+                   "the record holds a different value than the flag carried");
+  for (const [key, value] of Object.entries(measure)) {
+    assert.equal(typeof value, "string", `request.measure.${key} is a ${typeof value}`);
+  }
+});
+
+test("a spec that starts with a dash is a command, not an option of the resolver", async () => {
+  // `--measure VALUE` lets argparse read a `-…` spec as its own option and answer "expected
+  // one argument", which blames the resolver for the shape of a command. The `=` form takes
+  // it as a value, and the preview names it.
+  const repo = mkRepo();
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo, "--measure", "-printf x"]);
+  assert.equal(dry.status, 0, `${dry.stdout}${dry.stderr}`);
+  const log = readLog(requestId(dry.stdout), true);
+  assert.match(log, /would run: `-printf x`/, log);
+  assert.doesNotMatch(log, /expected one argument/, log);
+});
+
+test("the resolver failing on the ground is not reported as a bad measure", async () => {
+  // Exit 1 is the only code that is a verdict ABOUT a measure; 2 is a bad call and 3 an
+  // internal error. The declaration is still exactly what was typed, so the record is
+  // written and the log says it is UNPREVIEWED rather than accusing a measure of a missing
+  // directory.
+  const missing = join(root, "no-such-repo");
+  const asked = await pibar(["ask", "--repo", missing, "--measure", "unit::printf hi"]);
+  assert.equal(asked.status, 0, `${asked.stdout}${asked.stderr}`);
+  const log = readLog(requestId(asked.stdout));
+  assert.match(log, /is not a directory/, log);
+  assert.match(log, /UNPREVIEWED/, log);
+  assert.doesNotMatch(log, /REFUSED  a declared measure cannot be taken/, log);
+  assert.equal(readState(requestId(asked.stdout)).request.measure["1"], "unit::printf hi");
 });
 
 test("--measure with no value is a bad call, not an empty declaration", async () => {
@@ -455,7 +525,10 @@ test("rung refuses the same specs the runner would, with nothing run", async () 
 
   const folded = rung(["--repo", repo, "--measure", "a::printf one\nprintf two"]);
   assert.equal(folded.status, 1);
-  assert.match(folded.err, /a measure command is one line/);
+  // The SPEC rule answers first, because a spec is checked before it is split: the message
+  // names the spec, not the command. `measure.py run -- <command>` still hits the command
+  // rule (`precheck`), which is where a folded command arrives without a spec around it.
+  assert.match(folded.err, /a measure spec is one line and holds no field separator/);
 
   // And the rung is still `declared` with the reason beside it: the writer's answer to the
   // same call is the same refusal, not a silent drop.
