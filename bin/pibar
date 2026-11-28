@@ -536,7 +536,7 @@ pane_cmd() { # what is running IN the pane right now
 sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # Sets a global rather than printing: the failure path LOGS, and a function whose
   # return value travels through stdout would swallow its own error message.
-  local id="$1" provider prof role task
+  local id="$1" provider prof role brief
   SD_LINE=""
   provider=$(st engine.ed.provider)
   [ -n "$provider" ] || provider="$PROVIDER"
@@ -560,9 +560,26 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
     "$(q "PIBAR_RESULT=$RESULT_FILE")" "$(q "PIBAR_RESULT_CHECK=$LIB/result.py")" \
     "$(q "PIBAR_PY=$PY")" "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
     "$prof")
-  task=$(st request.task_file)
-  [ -n "$task" ] || return 0
-  SD_LINE="$SD_LINE $(q "Read $task and do the job it describes. Call finish with the RESULT when it is done.")"
+  # THE BRIEF IS THE ARTIFACT THAT WAS CHECKED. `run` asks the linter about
+  # `request.handoff_file` at the boundary and refuses the swap when that file fails, so the
+  # pane must be told to read THAT file: a leg pointed at the task file while the boundary
+  # checked the handoff is a leg working from a brief nobody checked. The task file stays the
+  # fallback for a request that recorded no handoff — the old path, alive here and
+  # unreachable once `ask` composes one for every request (T4b.3c2b), which deletes this
+  # branch with the case that pins it.
+  #
+  # ONE read out of the record into ONE variable, so the prompt and the boundary cannot
+  # drift apart: both are `st request.handoff_file`, and a case pins that the path in the
+  # typed line is the path in the boundary's own log line.
+  #
+  # NOT fixed here, and named so it is not silently kept: the recorded path is RAW — `ask`
+  # stores `--handoff` as it was given — so a relative or `~` spelling means whatever cwd
+  # reads it later. T4b.3c2b owns it (its receipt names the RESOLVED path) and its fix moves
+  # a pinned assertion, which is a property change reviewed on its own.
+  brief=$(st request.handoff_file)
+  [ -n "$brief" ] || brief=$(st request.task_file)
+  [ -n "$brief" ] || return 0
+  SD_LINE="$SD_LINE $(q "Read $brief and do the job it describes. Call finish with the RESULT when it is done.")"
 }
 
 sd_open() { # the resolved ED id -> 0 once the window is up and the line has been run
