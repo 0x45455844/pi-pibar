@@ -1932,31 +1932,27 @@ cmd_handoff() {
   exec "$PY" "$LIB/handoff.py" check "$file" --repo "$repo"
 }
 
-# The pen: measures, compose, self-lint, write, record. One commit's worth of wiring, and
-# every rule in it lives in the module it calls — `measure.py` reads, `compose.py` splices,
-# `handoff.py` judges, `state.py` records. What is here is the ORDER and the PATHS: the
-# order because a byte written before the linter answered is the defect, and the paths
-# because §0's `id:`, the `.md`, and the `.json` receipt have to be one thing named thrice.
+# The pen: the VERB, which is a parser standing in front of the one write path
+# (`handoff_commit` below). It owns what the verb owns — the id, the `--out` default, the
+# deadline the leg will run under — and the answers the suite pins: the LAST
+# `--role/--repo/--session/--out` wins, `--id` is refused, two stdout lines, and whatever
+# exit code the write path returns. It holds no rule of its own and writes no byte.
 #
-# The measures run HERE, in this shell, pre-swap, while EM is still resident — which is the
-# only moment a gate can be run at all. `pibar hold` stops the engine verbs and this runs
-# none: the pen writes two files under $PIBAR_HOME and execs nothing but the runner, which
-# refuses an engine verb before it execs (`measure.engine_verb`).
-#
-# Exit codes: 0 wrote it; 1 refused, nothing written; 2 the call is bad; 3 the handoff is
-# written and the receipt is not — the half-state, which is the only one worth a number of
-# its own, because the file is sendable and only the record of the write is missing. The
-# receipt is asked for BEFORE the measures run, so the common way into that half-state (a
-# receipt already taken, R1-F2) never reaches the write at all.
+# The measures run pre-swap, in this shell, while EM is still resident — which is the only
+# moment a gate can be run at all. `pibar hold` stops the engine verbs and this runs none:
+# the pen writes two files under $PIBAR_HOME and execs nothing but the runner, which refuses
+# an engine verb before it execs (`measure.engine_verb`).
 handoff_write() {
   local id="h-$(date +%Y-%m-%d-%H%M%S)"
-  local role=reviewer repo="$PWD" session="${PI_SESSION_ID:-}" deadline prof_dl out=""
+  local role=reviewer repo="$PWD" session="${PI_SESSION_ID:-}" deadline prof_dl out="" body=""
   local key val left=$#
-  # A scan, not a parse: it reads the caller's LAST --role, --repo, --session and --out so
-  # the paths and the defaults can be RESOLVED before anything runs. `--out` is in the scan
-  # because the receipt is named after the file it receipts, and R1-F2 is what that pays
-  # for: with a per-second id and one receipt path, a second call in the same second to a
-  # DIFFERENT --out wrote a linted handoff and then failed to record it.
+  # A scan, not a parse: it reads the caller's LAST --role, --repo, --session, --out and
+  # --body so the paths and the defaults can be RESOLVED before anything runs. `--out` is in
+  # the scan because the receipt is named after the file it receipts, and R1-F2 is what that
+  # pays for: with a per-second id and one receipt path, a second call in the same second to
+  # a DIFFERENT --out wrote a linted handoff and then failed to record it. `--body` is read
+  # only to hand the write path its positional; the token itself is rotated back like every
+  # other, so the argv that reaches `publish.py` is the one that was typed.
   #
   # The scan consumes nothing: every token it looks at is rotated back onto the end of the
   # list, so the list arrives at publish.py in the order it was typed. The defaults go
@@ -1981,6 +1977,17 @@ handoff_write() {
           --session) session="$val" ;;
           *) out="$val" ;;
         esac ;;
+      --body)
+        # Captured for the write path, and STILL rotated back: the verb's argv is forwarded
+        # untouched, so a `--body` with nothing after it still reaches `publish.py` and is
+        # answered there as the bad call it is, exactly as it was before the factor.
+        if [ "$left" -gt 0 ]; then
+          val="$1"; shift; left=$((left - 1))
+          set -- "$@" "$key" "$val"
+          body="$val"
+        else
+          set -- "$@" "$key"
+        fi ;;
       *)
         set -- "$@" "$key"
         case "$key" in
@@ -1988,13 +1995,88 @@ handoff_write() {
           --repo=*) repo="${key#*=}" ;;
           --session=*) session="${key#*=}" ;;
           --out=*) out="${key#*=}" ;;
+          --body=*) body="${key#*=}" ;;
         esac ;;
     esac
   done
-  # The file first, then the receipt named after it in the pen's own directory — so two
+  # The deadline §0 declares is the deadline the LEG will run under, so it is resolved the
+  # same way `ask` resolves it: the call's own, else the role profile's, else the box
+  # default. A §0 that said 3600 while the leg ran 9000 would be a number in the handoff
+  # that describes a different run. The CALLER resolves it, because the request `ask` records
+  # reads the same profile and the two must not disagree about one leg.
+  prof_dl=$("$PY" "$LIB/profile.py" deadline --file "$DELEGATOR" --role "$role" 2>/dev/null)
+  case "$prof_dl" in "" | *[!0-9]*) prof_dl="" ;; esac
+  deadline="${prof_dl:-$DEADLINE_S}"
+
+  # The id and the `--out` default are the verb's: `h-<ts>`, and the `<id>.md` that has the
+  # `<id>.json` beside it. From the resolved path to the receipt is the shared path's.
+  handoff_commit "$id" "$body" "$repo" "$role" "$session" "$deadline" \
+                 "${out:-$HOME_DIR/handoff/$id.md}" "$@" || return $?
+  printf 'wrote %s (%s bytes)  %s\n' "$HANDOFF_FILE" "$HANDOFF_BYTES" "$HANDOFF_VERDICT"
+  printf 'receipt %s  §4 stamped %s\n' "$HANDOFF_RECEIPT" "$HANDOFF_STAMP"
+  return 0
+}
+
+# The ONE write path: the RESOLVED path, the held-receipt collision dance, `publish.py
+# write`, then the receipt record. Both verbs that send a handoff go through it — the pen
+# now, `ask` in the next commit — because a handoff composed by one verb and recorded by
+# another is PB5: a record that says a write happened when nothing wrote it. A composed
+# handoff with NO receipt is the same fiction wearing a different hat, so the receipt is not
+# a courtesy at the end of the pen, it is the last thing this function does.
+#
+#   handoff_commit <id> <body> <repo> <role> <session> <deadline> <out> [extra publish.py args]
+#     -> 0 wrote | 1 refused, nothing written | 2 bad call | 3 wrote the file, no receipt
+#     sets HANDOFF_FILE / HANDOFF_RECEIPT / HANDOFF_BYTES / HANDOFF_VERDICT / HANDOFF_STAMP
+#
+# The CALLER owns the id and the `--out` default — the pen's are `h-<ts>` and
+# `$PIBAR_HOME/handoff/<id>.md`, `ask`'s will be its own `r-<ts>` — because the id names §0,
+# the file and the receipt in one breath, and only the caller knows which triple it means.
+# This function owns everything from the RESOLVED path to the receipt, and it writes the
+# FILE FIRST and the RECEIPT AFTER: the reverse order records a handoff that does not exist.
+#
+# Exit 3 is the half-state and the only one worth a number of its own: the file is sendable
+# and only the record of the write is missing. The receipt is asked for BEFORE the measures
+# run, so the common way into that half-state (a receipt already taken, R1-F2) never reaches
+# the write at all.
+#
+# The extra args go to `publish.py` AFTER this function's own flags, so a caller that repeats
+# `--role`, `--repo`, `--session`, `--deadline` or `--out` wins: argparse takes the LAST of a
+# repeated flag, and that is how the pen's own argv still says what the call typed. `--body`
+# is passed when the caller named one; a caller that hands none and forwards its own still
+# reaches `publish.py`'s required-argument error, unchanged.
+#
+# Every rule in it lives in the module it calls — `measure.py` reads, `compose.py` splices,
+# `handoff.py` judges, `state.py` records. What is here is the ORDER and the PATHS: the order
+# because a byte written before the linter answered is the defect, and the paths because §0's
+# `id:`, the `.md`, and the `.json` receipt have to be one thing named thrice.
+#
+# The measures run HERE, in this shell, pre-swap, while EM is still resident — which is the
+# only moment a gate can be run at all, and the reason `pibar hold` stops the engine verbs
+# and this runs none: the path writes two files under $PIBAR_HOME and execs nothing but the
+# runner, which refuses an engine verb before it execs (`measure.engine_verb`).
+#
+# The refusals still open with `pibar handoff:` because the pen is the only caller; the
+# second one moves them with it, in the commit that makes `ask` a writer.
+handoff_commit() {
+  if [ "$#" -lt 7 ]; then
+    echo "pibar handoff: handoff_commit wants <id> <body> <repo> <role> <session>" \
+         "<deadline> <out> [publish.py args]" >&2
+    return 2
+  fi
+  local id="$1" body="$2" repo="$3" role="$4" session="$5" deadline="$6" out="$7"
+  shift 7
+  # The contract is that the five HANDOFF_ names are SET, so a caller that returns early
+  # still cannot trip `set -u` reading them.
+  HANDOFF_FILE="" HANDOFF_RECEIPT="" HANDOFF_BYTES="" HANDOFF_VERDICT="" HANDOFF_STAMP=""
+  # Both defaults belong to the CALLER, so an empty one here is a caller that forgot its own
+  # job: a bad call, said as one, rather than a write to `$PIBAR_HOME/handoff/.md`.
+  [ -n "$id" ] || { echo "pibar handoff: no id — the caller owns it" >&2; return 2; }
+  [ -n "$out" ] || { echo "pibar handoff: no --out — the caller owns the default" >&2; return 2; }
+
+  # The receipt is named after the FILE it receipts, in the pen's own directory — so two
   # writes in the same second to two different --out get two receipts, and the default path
   # still gets the `<id>.json` beside the `<id>.md` the task ruled.
-  local file="${out:-$HOME_DIR/handoff/$id.md}"
+  local file="$out"
   # Resolved with the SAME two calls `publish.py` makes on the value it writes and records
   # (`os.path.abspath(os.path.expanduser(...))`), so both sides of every comparison below
   # are the same kind of thing. R3-D1 is what the raw value cost: the receipt records the
@@ -2038,19 +2120,12 @@ handoff_write() {
       return 1
     fi
   fi
-  # The deadline §0 declares is the deadline the LEG will run under, so it is resolved the
-  # same way `ask` resolves it: the call's own, else the role profile's, else the box
-  # default. A §0 that said 3600 while the leg ran 9000 would be a number in the handoff
-  # that describes a different run.
-  prof_dl=$("$PY" "$LIB/profile.py" deadline --file "$DELEGATOR" --role "$role" 2>/dev/null)
-  case "$prof_dl" in "" | *[!0-9]*) prof_dl="" ;; esac
-  deadline="${prof_dl:-$DEADLINE_S}"
-
   local summary rc
   summary=$("$PY" "$LIB/publish.py" write \
               --repo "$repo" --out "$file" --id "$id" --engine "ED/$PROVIDER:$PORT" \
               --role "$role" --deadline "$deadline" \
-              ${session:+--session} ${session:+"$session"} "$@")
+              ${session:+--session} ${session:+"$session"} \
+              ${body:+--body} ${body:+"$body"} "$@")
   rc=$?
   # The reasons are publish.py's, on stderr, already in the BODY's numbering
   # (`compose.relocate`), and the exit code is its own: 1 refused, 2 bad call, 3 internal.
@@ -2058,6 +2133,13 @@ handoff_write() {
 
   local hpath hbytes hverdict hstamped
   IFS=$'\x1f' read -r hpath hbytes hverdict hstamped <<<"$summary"
+  # The answer the caller prints, in the names the contract sets. `HANDOFF_FILE` is the path
+  # `publish.py` wrote — the resolved one, which is also what the receipt records.
+  HANDOFF_FILE="$hpath"
+  HANDOFF_RECEIPT="$receipt"
+  HANDOFF_BYTES="$hbytes"
+  HANDOFF_VERDICT="$hverdict"
+  HANDOFF_STAMP="$hstamped"
   # The receipt is a record of its own, under the `handoff` writer (PB5): `new` creates the
   # base by O_EXCL and `set` appends the four facts. It comes AFTER the write because the
   # file is the artifact and the receipt is its evidence; the reverse order would record a
@@ -2073,8 +2155,6 @@ handoff_write() {
     echo "pibar handoff: wrote $hpath but the receipt stayed empty: $receipt" >&2
     return 3
   fi
-  printf 'wrote %s (%s bytes)  %s\n' "$hpath" "$hbytes" "$hverdict"
-  printf 'receipt %s  §4 stamped %s\n' "$receipt" "$hstamped"
   return 0
 }
 
