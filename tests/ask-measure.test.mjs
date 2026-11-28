@@ -405,6 +405,17 @@ test("a bad spec outranks a bad repo, so a bad spec is never recorded", async ()
   const blank = rung(["--repo", missing, "--measure", ""]);
   assert.equal(blank.status, 1, `expected the spec verdict, got ${blank.status}`);
   assert.match(blank.err, /a measure command is empty/);
+
+  // A MIX is answered in full: the spec that is fine still gets its `would` line, and the rung
+  // line names WHICH spec was refused rather than sweeping the declaration away.
+  const mixed = rung(["--repo", missing, "--measure", "good::printf x",
+                      "--measure", "bad::printf a\nprintf b"]);
+  assert.equal(mixed.status, 1, `${mixed.out}${mixed.err}`);
+  assert.match(mixed.err, /measure #2/, `the refused spec is not the one the caller typed:\n${mixed.err}`);
+  assert.match(mixed.out, /a declared spec was refused before the repo was read/);
+  assert.match(mixed.out, /would run \[good\]: `printf x`/,
+               `the good spec lost its would line:\n${mixed.out}`);
+  assert.doesNotMatch(mixed.out, /printf a/, "a refused spec was reported as a would-run");
 });
 
 test("a spec holding a line or field separator is refused, and nothing is recorded", async () => {

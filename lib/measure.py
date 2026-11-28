@@ -688,11 +688,11 @@ def inherited_line(path):
 
 # A SPEC is one line and one field. `BREAK` is the set the §4 line and the command are already
 # checked against — a record that is read a line at a time cannot hold two measures in one
-# value. 0x1f is added because this tool already reserves it as a field separator
-# (`publish.py`'s US): a value carrying one cannot survive a round trip through any line-
-# record the tool joins with it, and it is invisible in a log. It is checked on the WHOLE spec
-# and not on the command alone: the label is recorded beside the command, so a separator in a
-# label breaks the same record in the same way.
+# value. 0x1f is added because this tool already reserves it as the field separator it joins
+# its records with (`publish.py`'s US): a value carrying one cannot survive a round trip
+# through any line-record the tool joins with it, and it is invisible in a log. It is checked
+# on the WHOLE spec and not on the command alone: the label is recorded beside the command, so
+# a separator in a label breaks the same record in the same way.
 SPEC_BREAK = re.compile(rf"(?:{BREAK.pattern})|\x1f")
 
 
@@ -710,10 +710,10 @@ def split_measure(spec):
     `pibar ask` does not copy the character list, because a second list is a second opinion
     about one line, and a list is the thing that goes stale.
     """
-    if SPEC_BREAK.search(spec):        raise CannotRun("a measure spec is one line and holds no field separator — the "
-                        "record stores one spec per line and a receipt line is "
-                        "0x1f-separated; split it, or put it in a script and measure the "
-                        "script")
+    if SPEC_BREAK.search(spec):
+        raise CannotRun("a measure spec is one line and holds no field separator — the record "
+                        "stores one spec per line, and 0x1f is the byte this tool joins its "
+                        "records with; split it, or put it in a script and measure the script")
     label, sep, command = spec.partition("::")
     if not sep:
         return "", spec.strip()
@@ -955,6 +955,19 @@ def emptiness(reasons):
     return (core and not other), waived, other, core
 
 
+def print_would(would):
+    """The preview's list of declared commands, in the ONE format both preview paths print.
+
+    The entries are `name_specs`' dicts — label and command, nothing else, because a preview
+    has no reading to show. The command goes through `quote` for the reason the record quotes
+    it: it is the caller's text, and a terminal is not the place to discover that it contained
+    a control character.
+    """
+    for one in would:
+        label = f" [{one['label']}]" if one["label"] else ""
+        print(f"  would run{label}: `{quote(one['command'])}`")
+
+
 def report(answer, as_json=False):
     """The resolver's answer in the voice a caller reads in a terminal. -> exit code.
 
@@ -980,14 +993,10 @@ def report(answer, as_json=False):
         else:
             # The preview's voice: the commands, and the words that say no reading exists.
             # NOT the §4 lines — there are none, and a stamped line printed here would be the
-            # fiction `rung`'s docstring is about. The command is shown through `quote` for
-            # the same reason the record shows it that way: it is the caller's text, and a
-            # terminal is not a place to discover that it contained a control character.
+            # fiction `rung`'s docstring is about.
             print(f"rung: declared — {len(answer['would'])} measure(s) WOULD run; a preview "
                   "names them and runs nothing")
-            for one in answer["would"]:
-                label = f" [{one['label']}]" if one["label"] else ""
-                print(f"  would run{label}: `{quote(one['command'])}`")
+            print_would(answer["would"])
     elif which == "inherited":
         print(f"rung: inherited — §4 will carry `{inherited_line(answer['inherited'])}`")
         print(f"  the gate lives in {answer['inherited']}, which names "
@@ -1150,12 +1159,18 @@ def main(argv=None):
         # rung 1 is answered with, so there is no second rule that could disagree with it. With
         # a readable repo the report below already carries these reasons and exits 1; this
         # branch exists only for the case where the ground would have hidden them.
-        bad = name_specs(args.measure or [])[1]
+        would, bad = name_specs(args.measure or [])
         if bad and not os.path.isdir(repo):
             for reason in bad:
                 print(reason, file=sys.stderr)
-            print("rung: declared — the specs were refused before the repo was read, and "
+            # The good specs still get their line: one good spec beside one bad one is not
+            # answered as though nothing was declared, and it is printed in the same format the
+            # normal preview prints so the two answers cannot look like two different tools.
+            # The wording says WHICH specs were refused and why no higher rung is claimed: the
+            # repo was never read.
+            print("rung: declared — a declared spec was refused before the repo was read, and "
                   "nothing ran")
+            print_would(would)
             return 1
         if not os.path.isdir(repo):
             print(f"measure.py: --repo {repo} is not a directory — the gate file is looked "
