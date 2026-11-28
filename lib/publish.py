@@ -9,7 +9,8 @@ WRITER mode. It takes the brief SM wrote (§1 TASK, §2 REASONING, §3 JOB, §5 
 a path, plus the four values the receipt is made of.
 
 WHAT GOES IN §4 is not this module's question to answer — `measure.ladder` answers it, the
-same resolver `pibar ask` calls, so the two verbs cannot disagree about the rung: declared
+same resolver whose rungs `pibar ask` PREVIEWS with `measure.rung` (same rungs, same order,
+nothing executed), so the two verbs cannot disagree about the rung: declared
 measures, else the repo's gate file (which composes the single line
 `- inherited: <path>`), else nothing. The pen's own rule holds whatever the rung is: it
 writes nothing the linter refuses, so a ladder that answers NOTHING leaves the writer with

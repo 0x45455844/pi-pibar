@@ -56,13 +56,14 @@ finding in this file. It is a NAME check, not a sandbox: a caller who already ho
 engine's pid can `kill` it, and nothing here sees that coming. What it does guarantee is
 that no measurement this runner is asked to take reaches the engine controls by name.
 
-THE LADDER: WHAT GOES IN §4. `run` answers one command; `ladder` answers the question a
+THE LADDER: WHAT GOES IN §4. `run` answers one command; `resolve` answers the question a
 writer actually asks — "what goes in §4" — and there is ONE resolver because TWO verbs ask
-it: `pibar handoff` writes the file, `pibar ask` records the request. Three rungs, in
-order, and the first that answers wins:
+it: `pibar handoff` writes the file from its answer (`ladder`), `pibar ask` previews it
+(`rung`). Three rungs, in order, and the first that answers wins:
 
   1. DECLARED — `--measure "label::command"`, repeatable: every spec runs through `run`
-     above and comes back stamped. The declaration is the source of truth
+     above and comes back stamped — or, under `rung`, is checked and NAMED, which is the
+     only difference between the two callers. The declaration is the source of truth
      (`notes/handoff-protocol.md`, "Who declares the measurement").
   2. INHERITED — the repo's own gate file, discovered in ONE order: `<repo>/.gate`, else a
      non-empty `scripts.test` in `<repo>/package.json` (roadmap N3: the command lives in
@@ -87,20 +88,40 @@ inheriting it would record a gate that runs nothing, which is the quiet under-re
 exists to prevent. What discovery looked at comes back with the answer (`looked`), so a
 refusal can name the paths it tried instead of asserting that none existed.
 
+THE PREVIEW: THE SAME RUNGS, NOTHING RUN. `rung` asks the same question, walks the same
+three rungs in the same order, and EXECUTES NONE OF THEM, because its caller is `pibar ask`
+standing in front of a swap: rung 1 is somebody's `npm test`, and a preview that ran it has
+spent four minutes to answer "what would happen". So rung 1 is answered by CHECKING each spec
+the way the runner checks it before exec (`precheck` — the one-line rule and the engine guard
+are both checks on the STRING) and naming the commands instead of taking them. That is the
+whole of the difference, and it is why there is ONE resolver: a second ordering of the rungs
+is a preview and a writer holding different opinions about one §4, which is the defect the
+resolver exists to close.
+
+What `rung` CANNOT say is what §4 would CONTAIN. A §4 line is a reading with a stamp, and a
+stamp is the time a command finished; naming a command invents neither, so the answer carries
+`would` — label and command, nothing else — and its `lines` are EMPTY. A preview that printed
+a stamped §4 line would be a tool writing down a measurement that did not happen, which is
+the one thing this module exists to make impossible.
+
 Usage:
   measure.py run [--label L] [--cwd DIR] [--timeout S] [--cap N] [--repo DIR]
                  [--no-lint] [--json] -- COMMAND
   measure.py ladder [--repo DIR] [--measure L::CMD]... [--no-measure] [--timeout S]
                     [--json]      what goes in §4, and which rung answered
+  measure.py rung [--repo DIR] [--measure L::CMD]... [--no-measure] [--json]
+                    the rung the SAME ladder would take, and NOTHING RUNS — no --timeout,
+                    because a preview has no command left to time
   measure.py waived [FILE]        are the checker's reasons ONLY the emptiness the
                                   waiver meant? (FILE, or stdin: its stderr)
   measure.py example            the §4 lines the runner is told to match
 
 Exit codes (about the RECORD, never about the command's verdict — that is in the line):
-  0  the line was recorded and the linter accepts it; for the ladder, a rung answered;
-     for `waived`, every reason named was the emptiness the waiver meant
-  1  refused before exec, nothing ran (an engine verb); for the ladder, no rung answered;
-     for `waived`, a reason is something other than emptiness — or there were none
+  0  the line was recorded and the linter accepts it; for the ladder and the rung, a rung
+     answered; for `waived`, every reason named was the emptiness the waiver meant
+  1  refused before exec, nothing ran (an engine verb); for the ladder and the rung, no rung
+     answered or a declared measure would not run; for `waived`, a reason is something other
+     than emptiness — or there were none
   2  usage, or the command cannot be run here (no cwd, empty command, bad cap)
   3  internal error, nothing was decided
   4  the command ran, but the line would be refused — do not paste it
@@ -436,19 +457,19 @@ def lint_line(line, repo):
     return ok, [unposition(one) for one in reasons]
 
 
-def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_CAP,
-                repo=None, lint=True):
-    """Take one measurement. -> the record, and the §4 line that carries it.
+def precheck(command):
+    """Every check that needs no exec, in the order the runner applies them. Raises.
 
-    `repo` is where the line will be linted — the repo the handoff is sent from, which is
-    the repo the pointers in the output resolve against. It defaults to `cwd`, which is
-    the same directory for every gate named in a handoff so far; a caller that runs the
-    command somewhere else and sends from somewhere else says so here.
+    ONE implementation on purpose: `run_measure` raises these before it spawns anything, and
+    `rung` — the preview, which must never spawn — asks the SAME questions, so a preview
+    cannot promise a rung the writer would refuse. A copy of these rules is a preview that
+    says "declared" about a measure the pen will bounce, and the operator finds that out
+    after typing the brief.
 
-    `label` is the caller's name for the measurement — the protocol's `label::command`
-    measure form — and it lives in the RECORD, never in the line: the line has to be
-    reproducible from the command alone, and a second name for one command is a second
-    source of truth about what was run.
+    All four are checks on the STRING: the engine guard is a name match by construction (the
+    runner does not pretend to know what the shell will run), and the three shape rules are
+    about what would land in the line. Nothing here touches the filesystem, the clock, or a
+    process, which is exactly what makes it safe to call from a preview.
     """
     if command is None or not command.strip():
         raise CannotRun("a measure command is empty — §4 records the command that ran")
@@ -469,6 +490,23 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
         raise Refused(f"refused before exec: the command names {kind} ({token!r}). One "
                       "engine is resident and a measurement must not be able to stop it. "
                       "Name a command that only reads, or run the engine act yourself.")
+
+
+def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_CAP,
+                repo=None, lint=True):
+    """Take one measurement. -> the record, and the §4 line that carries it.
+
+    `repo` is where the line will be linted — the repo the handoff is sent from, which is
+    the repo the pointers in the output resolve against. It defaults to `cwd`, which is
+    the same directory for every gate named in a handoff so far; a caller that runs the
+    command somewhere else and sends from somewhere else says so here.
+
+    `label` is the caller's name for the measurement — the protocol's `label::command`
+    measure form — and it lives in the RECORD, never in the line: the line has to be
+    reproducible from the command alone, and a second name for one command is a second
+    source of truth about what was run.
+    """
+    precheck(command)
     where = os.path.abspath(os.path.expanduser(cwd)) if cwd else os.getcwd()
     if not os.path.isdir(where):
         raise CannotRun(f"no such directory to measure in: {where}")
@@ -696,40 +734,93 @@ def run_specs(specs, repo, timeout=DEFAULT_TIMEOUT):
     return records, reasons
 
 
-def ladder(measures, repo, no_measure=False, timeout=DEFAULT_TIMEOUT):
-    """What goes in §4. -> the answer, and the only exec in it is rung 1's.
+def name_specs(specs, repo, timeout=DEFAULT_TIMEOUT):
+    """Rung 1 answered with NOTHING RUN. -> (would:list, reasons:list).
+
+    `repo` and `timeout` are accepted so this is interchangeable with `run_specs` as the
+    rung-1 strategy; neither can be needed, because nothing runs — which is the whole
+    contract of this function, and the reason it calls `precheck` and never `run_measure`.
+
+    A spec that would be refused becomes a reason here exactly as `run_specs` makes one
+    there, in the same words: the preview earns its keep by naming that refusal BEFORE the
+    swap, and a preview that quietly dropped the unrunnable measure would be advertising a §4
+    the pen refuses to write.
+    """
+    would, reasons = [], []
+    for index, spec in enumerate(specs, 1):
+        label, command = split_measure(spec)
+        name = f"measure #{index}" + (f" ({label})" if label else "")
+        try:
+            precheck(command)
+        except Refused as exc:
+            reasons.append(f"{name}: {exc}")
+            continue
+        except CannotRun as exc:
+            reasons.append(f"{name}: cannot measure: {exc}")
+            continue
+        would.append({"label": label, "command": command})
+    return would, reasons
+
+
+# The two ways to answer rung 1, and the ONLY thing that differs between the resolver's two
+# callers. A name rather than a callable, so a CLI cannot hand the resolver a strategy of its
+# own and `rung` cannot be talked into running something.
+RUNG_ONE = {"run": run_specs, "name": name_specs}
+
+
+def resolve(measures, repo, no_measure=False, timeout=DEFAULT_TIMEOUT, take="run"):
+    """What goes in §4 — ONE ordering of the rungs, two ways to answer rung 1.
+
+    `take` is that way: "run" execs every declared measure through `run_specs` (that is
+    `ladder`, what the pen calls before it writes a byte), "name" checks each spec and runs
+    NOTHING (that is `rung`, what a preview calls). Anything else raises — a strategy nobody
+    meant defaulting to "run" is a preview that execs.
 
     `measures` is the caller's declaration, a list of `label::command` specs (a bare string
     is one declaration, not a bag of characters); `repo` is where they run and where their
-    pointers resolve. The answer names the RUNG so a caller can print what it decided,
-    carries the records (rung 1) or the file (rung 2) it decided from, and keeps `reasons`
-    for the refusal a caller has to print.
+    pointers resolve. The answer names the RUNG so a caller can print what it decided, says
+    whether rung 1 was RUN (`ran`), carries the records it ran or the commands it would have
+    run (`records` / `would`, never both), and keeps `reasons` for what the caller has to
+    print.
 
     It does not raise for a repo with no gate: rung 3 IS the answer, and the caller decides
     whether an empty §4 is a refusal (the pen) or a waiver (`ask`, which records it).
     """
+    rung_one = RUNG_ONE.get(take)
+    if rung_one is None:
+        raise ValueError(f"unknown rung-1 strategy {take!r} "
+                         f"(one of: {', '.join(sorted(RUNG_ONE))})")
     if isinstance(measures, (str, bytes)):
         # One declaration typed as a bare string is ONE spec, not a bag of characters.
         measures = [measures]
     specs = [one for one in (measures or []) if one and one.strip()]
     if specs:
-        records, reasons = run_specs(specs, repo, timeout)
-        return {"rung": "declared", "records": records, "reasons": reasons,
+        items, reasons = rung_one(specs, repo, timeout)
+        ran = take == "run"
+        # `records` and `would` are exclusive by construction, and `lines` is the pen's: a
+        # preview holds no readings, so it holds no lines, and a caller that pastes the empty
+        # list gets an empty §4 rather than a fabricated one.
+        records = items if ran else []
+        return {"rung": "declared", "ran": ran, "records": records,
+                "would": [] if ran else items, "reasons": reasons,
                 "inherited": None, "gate_command": None, "looked": [],
                 "lines": [one["line"] for one in records]}
 
     gate, command, looked = discover_gate(repo)
     if gate:
-        return {"rung": "inherited", "records": [], "reasons": [], "inherited": gate,
-                "gate_command": command, "looked": looked,
-                "lines": [inherited_line(gate)]}
+        # Nothing runs on this rung for either caller — rung 2 records where the gate lives —
+        # so the preview's answer is the writer's answer, byte for byte.
+        return {"rung": "inherited", "ran": False, "records": [], "would": [],
+                "reasons": [], "inherited": gate, "gate_command": command,
+                "looked": looked, "lines": [inherited_line(gate)]}
 
     if no_measure:
-        return {"rung": "waived", "records": [], "reasons": [], "inherited": None,
-                "gate_command": None, "looked": looked, "lines": []}
+        return {"rung": "waived", "ran": False, "records": [], "would": [],
+                "reasons": [], "inherited": None, "gate_command": None,
+                "looked": looked, "lines": []}
 
-    return {"rung": "none", "records": [], "inherited": None, "gate_command": None,
-            "looked": looked, "lines": [],
+    return {"rung": "none", "ran": False, "records": [], "would": [],
+            "inherited": None, "gate_command": None, "looked": looked, "lines": [],
             "reasons": [
                 "nothing was declared and the repo declares no gate, so §4 would be EMPTY "
                 "and handoff.py refuses an empty section — " + "; ".join(looked),
@@ -740,6 +831,35 @@ def ladder(measures, repo, no_measure=False, timeout=DEFAULT_TIMEOUT):
                 "existence is what the send checks); or say the emptiness is meant "
                 "(--no-measure), which waives the SEND and not this write: the pen writes "
                 "nothing the linter refuses"]}
+
+
+def ladder(measures, repo, no_measure=False, timeout=DEFAULT_TIMEOUT):
+    """What goes in §4. -> the answer, and the only exec in it is rung 1's.
+
+    The resolver the PEN calls: it takes the declared measurements for real, because it is
+    called in the moment a gate can still be run — before the swap, while the main engine is
+    still resident. `rung` is the same resolver with rung 1 answered by name; the two verbs
+    cannot hold different opinions about one §4 because there is one ordering here.
+    """
+    return resolve(measures, repo, no_measure=no_measure, timeout=timeout, take="run")
+
+
+def rung(measures, repo, no_measure=False):
+    """Which rung §4 WOULD take. Runs nothing — not one command, not one gate file.
+
+    The resolver the PREVIEW calls. A preview that execs is not a preview: rung 1 is
+    somebody's four-minute `npm test`, run in a directory they may not have chosen, on the
+    way to a question that was only "what would go in §4". So this walks the same three rungs
+    and, for rung 1, checks each spec (`precheck`) and names it.
+
+    It therefore cannot report what §4 would CONTAIN — a §4 line is a reading with a stamp,
+    and a stamp is the time a command finished — so `lines` is empty and `would` carries the
+    label and the command and nothing else. Anyone who wants the lines runs `ladder`.
+
+    No `timeout`: nothing runs, so there is nothing to bound. A caller that passes one is
+    asking a question this function does not have.
+    """
+    return resolve(measures, repo, no_measure=no_measure, take="name")
 
 
 # What §4's ABSENCE looks like to the frozen linter, in the linter's own words. The set is
@@ -796,35 +916,51 @@ def emptiness(reasons):
     return (core and not other), waived, other, core
 
 
-def ladder_report(answer, as_json=False):
-    """The ladder's answer, in the voice a caller reads in a terminal. -> exit code.
+def report(answer, as_json=False):
+    """The resolver's answer in the voice a caller reads in a terminal. -> exit code.
+
+    ONE printer for `ladder` and `rung`, because the rungs are one decision and two printers
+    is two opinions about one answer. They differ in exactly one place: rung 1, where the
+    writer prints the readings it took and the preview prints the commands it did NOT run.
 
     The rung is printed before the reasons because the rung is the decision and the reasons
     only exist to explain the one rung that has no answer. Exit 1 means "§4 has nothing to
     hold", which is the same fact whether the rung is `none` or a declared measure that
-    refused to run — and the reasons say which.
+    refused (or, in a preview, WOULD refuse) to run — and the reasons say which.
     """
     if as_json:
         print(json.dumps(answer, ensure_ascii=False))
         return 1 if (answer["rung"] == "none" or answer["reasons"]) else 0
 
-    rung = answer["rung"]
-    if rung == "declared":
-        print(f"rung: declared — {len(answer['records'])} measure(s) in §4")
-        for one in answer["lines"]:
-            print(f"  {one}")
-    elif rung == "inherited":
+    which = answer["rung"]
+    if which == "declared":
+        if answer["ran"]:
+            print(f"rung: declared — {len(answer['records'])} measure(s) in §4")
+            for one in answer["lines"]:
+                print(f"  {one}")
+        else:
+            # The preview's voice: the commands, and the words that say no reading exists.
+            # NOT the §4 lines — there are none, and a stamped line printed here would be the
+            # fiction `rung`'s docstring is about. The command is shown through `quote` for
+            # the same reason the record shows it that way: it is the caller's text, and a
+            # terminal is not a place to discover that it contained a control character.
+            print(f"rung: declared — {len(answer['would'])} measure(s) WOULD run; a preview "
+                  "names them and runs nothing")
+            for one in answer["would"]:
+                label = f" [{one['label']}]" if one["label"] else ""
+                print(f"  would run{label}: `{quote(one['command'])}`")
+    elif which == "inherited":
         print(f"rung: inherited — §4 will carry `{inherited_line(answer['inherited'])}`")
         print(f"  the gate lives in {answer['inherited']}, which names "
               f"{answer['gate_command']!r} — rung 2 records the file, it does not run it")
-    elif rung == "waived":
+    elif which == "waived":
         print("rung: waived — §4 is empty on purpose (--no-measure). The waiver is the "
               "send's (request.no_measure); the pen still writes nothing the linter refuses")
     else:
         print("rung: none — nothing to put in §4")
     for reason in answer["reasons"]:
         print(reason, file=sys.stderr)
-    return 1 if (rung == "none" or answer["reasons"]) else 0
+    return 1 if (which == "none" or answer["reasons"]) else 0
 
 
 def waived_report(text):
@@ -876,6 +1012,29 @@ def example():
     return 0
 
 
+def _ladder_args(parser, ran):
+    """The arguments `ladder` and `rung` share, declared ONCE.
+
+    `ran` says whether this verb executes rung 1, and it changes exactly one thing on the
+    surface: only the verb that runs gets a `--timeout`, because a preview has no command
+    left to time. Two argument blocks would be two places to add a flag and forget the other.
+    """
+    parser.add_argument("--repo", default=None,
+                        help="where the gate file is looked for, where the declared measures "
+                             + ("run" if ran else "WOULD run")
+                             + ", and where their pointers resolve (default: here)")
+    parser.add_argument("--measure", action="append", default=None,
+                        metavar="LABEL::COMMAND",
+                        help="a declared measurement; repeatable — rung 1, and it wins, so "
+                             "the rung printed is the answer even when --no-measure is also "
+                             "on the line")
+    parser.add_argument("--no-measure", action="store_true",
+                        help="say the emptiness is meant (rung 3, the waiver)")
+    if ran:
+        parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--json", action="store_true", help="print the whole answer")
+
+
 def main(argv=None):
     # A launchd one-shot starts with no locale, and this program prints `⏎` and `ˋ` in the
     # line: the record is UTF-8 whatever the job's environment says, or a measurement of a
@@ -903,17 +1062,10 @@ def main(argv=None):
     run.add_argument("command", nargs="+", help="the command line, after --")
     lad = sub.add_parser("ladder", help="answer 'what goes in §4': declared, inherited, "
                                         "waived")
-    lad.add_argument("--repo", default=None, help="where the measures run, where their "
-                                                  "pointers resolve, and where the gate "
-                                                  "file is looked for (default: here)")
-    lad.add_argument("--measure", action="append", default=None, metavar="LABEL::COMMAND",
-                     help="a declared measurement; repeatable — rung 1, and it wins, so "
-                          "the rung printed is the answer even when --no-measure is also "
-                          "on the line")
-    lad.add_argument("--no-measure", action="store_true", help="say the emptiness is meant "
-                                                              "(rung 3, the waiver)")
-    lad.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
-    lad.add_argument("--json", action="store_true", help="print the whole answer")
+    _ladder_args(lad, ran=True)
+    run_ = sub.add_parser("rung", help="the rung a PREVIEW would take: the same answer, "
+                                       "and nothing is executed")
+    _ladder_args(run_, ran=False)
     wv = sub.add_parser("waived", help="are these refusal reasons ONLY the emptiness a "
                                        "--no-measure waiver means?")
     wv.add_argument("file", nargs="?", default="-",
@@ -938,13 +1090,17 @@ def main(argv=None):
             return 2
         return waived_report(text)
 
-    if args.cmd == "ladder":
+    if args.cmd in ("ladder", "rung"):
+        # ONE dispatch for the two verbs: the rungs are one decision, and a second block is
+        # a second place to get the argument checks wrong. `rung` has no --timeout because
+        # nothing runs, hence the getattr rather than a second copy of this branch.
+        timeout = getattr(args, "timeout", DEFAULT_TIMEOUT)
         # A non-positive timeout is a bad CALL, and rung 1 is the only place it could bite:
         # `run_measure` turns it into a per-measure reason, which would read as "the gate
         # refused to run" when the caller typed `--timeout 0`.
-        if not args.timeout or args.timeout <= 0:
+        if not timeout or timeout <= 0:
             print(f"measure.py: --timeout wants a positive number of seconds, got "
-                  f"{args.timeout}", file=sys.stderr)
+                  f"{timeout}", file=sys.stderr)
             return 2
         repo = os.path.abspath(os.path.expanduser(args.repo)) if args.repo else os.getcwd()
         if not os.path.isdir(repo):
@@ -952,13 +1108,16 @@ def main(argv=None):
                   "for there and the declared measures run there", file=sys.stderr)
             return 2
         try:
-            answer = ladder(args.measure, repo, no_measure=args.no_measure,
-                            timeout=args.timeout)
+            if args.cmd == "rung":
+                answer = rung(args.measure, repo, no_measure=args.no_measure)
+            else:
+                answer = ladder(args.measure, repo, no_measure=args.no_measure,
+                                timeout=timeout)
         except Refused as exc:
-            # rung 1 ran into the engine guard. The ladder itself never execs an engine
-            # verb; this is a declared measure, and `run_specs` normally turns it into a
-            # reason — reaching here means the guard fired outside a measure, which is a
-            # refusal to report, not a crash.
+            # rung 1 ran into the engine guard. The resolver itself never execs an engine
+            # verb; this is a declared measure, and `run_specs`/`name_specs` normally turn it
+            # into a reason — reaching here means the guard fired outside a measure, which is
+            # a refusal to report, not a crash.
             print(str(exc), file=sys.stderr)
             return 1
         except CannotRun as exc:
@@ -968,7 +1127,7 @@ def main(argv=None):
             print(f"measure.py: internal error, nothing was decided: "
                   f"{type(exc).__name__}: {exc}", file=sys.stderr)
             return 3
-        return ladder_report(answer, args.json)
+        return report(answer, args.json)
 
     command = " ".join(args.command)
     try:

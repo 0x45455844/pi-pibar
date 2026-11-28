@@ -1,0 +1,463 @@
+/**
+ * T4b.3c1 — `ask --measure`: the declaration on the record, and a preview that NAMES.
+ *
+ * Two properties, and the second is the one this commit exists for:
+ *
+ *   * THE RECORD. Every `--measure` is recorded on the request as `request.measure.N`, one
+ *     key per flag, in the order typed, verbatim. `ask` is a recorder, not a runner: the
+ *     reading is taken later by the pen (`pibar handoff`), and a request that does not carry
+ *     what was declared is a request nobody can honour at any later verb.
+ *
+ *   * THE PREVIEW. `ask`'s §4 line used to come from `measure.py ladder`, which was honest
+ *     only while `ask` could declare nothing — the only rung that execs was unreachable.
+ *     Declare a measure and `ladder` runs it: a four-minute `npm test` inside the verb whose
+ *     whole job is to say what would happen, in a directory the operator may not have
+ *     chosen, before a swap that may not happen at all. So the preview calls `measure.py
+ *     rung`, which walks the same three rungs in the same order and executes NONE of them.
+ *     The pin is a declared measure whose command is `touch <file>`: the file is NOT there
+ *     afterwards, in a dry run or a real one.
+ *
+ * What the preview CANNOT say is what §4 would contain — a §4 line is a reading with a
+ * stamp, and a stamp is the time a command finished — so it names the command and prints no
+ * line. The contrast case is in the last test: the SAME measure through `ladder` DOES create
+ * the file, because that is the verb the pen calls when a gate is meant to be run.
+ *
+ * No engine is started and no engine verb runs: the declared measures are `printf` and
+ * `touch`, and the one case that names `splash-ctl` is refused before the record is written.
+ */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+
+import { startFakeEngine } from "./fake-engine.mjs";
+
+const REPO = resolve(import.meta.dirname, "..");
+const PIBAR = join(REPO, "bin", "pibar");
+const FAKE_BIN = join(REPO, "tests", "fake-bin");
+const MEASURE = join(REPO, "lib", "measure.py");
+const STATE_PY = join(REPO, "lib", "state.py");
+const PY = process.env.PY || "python3";
+
+const EM = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
+const ED = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL";
+
+let server;
+let port;
+let root;
+let engineState;
+let home;
+let calls;
+let tick = 0;
+
+before(async () => {
+  root = mkdtempSync(join(tmpdir(), "pibar-ask-measure-"));
+  engineState = join(root, "engine");
+  mkdirSync(engineState);
+  writeFileSync(join(root, "reviewer-prompt.md"), "You are the reviewer delegate.\n");
+  writeFileSync(join(root, "profiles.json"), JSON.stringify({
+    profiles: { reviewer: { description: "review", deadlineMs: 9000000 } },
+  }));
+  server = startFakeEngine(engineState);
+  await new Promise((done) => server.once("listening", done));
+  port = server.address().port;
+});
+
+after(() => {
+  server.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+function resetHome() {
+  tick += 1;
+  home = join(root, `home-${tick}`);
+  mkdirSync(join(home, "state"), { recursive: true });
+  mkdirSync(join(home, "log"), { recursive: true });
+  calls = join(root, `calls-${tick}`);
+}
+
+beforeEach(() => {
+  resetHome();
+  for (const junk of ["busy", `dies-${port}`, "pane-seq", "pane-line"])
+    rmSync(join(engineState, junk), { force: true });
+  writeFileSync(join(engineState, String(port)), EM);
+});
+
+function env(over = {}) {
+  return {
+    PATH: `${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,
+    HOME: process.env.HOME,
+    PIBAR_HOME: home,
+    PIBAR_CTL: FAKE_BIN,
+    PIBAR_PORT: String(port),
+    PIBAR_HOST: "127.0.0.1",
+    PIBAR_EM_MODEL: EM,
+    PIBAR_ED_MODEL: ED,
+    PIBAR_POLL_S: "1",
+    PIBAR_SETTLE_MAX: "3",
+    PIBAR_LEASE_S: "30",
+    PIBAR_READY_S: "4",
+    PIBAR_SETTLE_S: "0",
+    PIBAR_VERIFY_S: "0",
+    PIBAR_SUBMIT: "none",
+    PIBAR_LAUNCHCTL: join(FAKE_BIN, "launchctl"),
+    PIBAR_PI: join(FAKE_BIN, "pi"),
+    PI_SESSION_ID: "sess-parent-1",
+    PI_SESSION_FILE: join(root, "parent.jsonl"),
+    PIBAR_DELEGATOR: join(root, "profiles.json"),
+    PIBAR_SD_START_S: "0",
+    FAKE_STATE: engineState,
+    FAKE_CALLS: calls,
+    FAKE_EM_MODEL: EM,
+    FAKE_DEFAULT_MODEL: ED,
+    FAKE_PI_PIDS: "4242",
+    FAKE_PANE_SEQ: join(engineState, "pane-seq"),
+    FAKE_PANE_LINE: join(engineState, "pane-line"),
+    ...over,
+  };
+}
+
+// Async because the fake engine is an IN-PROCESS server: a synchronous spawn blocks the
+// event loop that answers it, and every case then reads "no engine answers".
+function pibar(args, over = {}) {
+  const { env: extra, ...rest } = over;
+  return new Promise((done, fail) => {
+    const child = spawn(PIBAR, args, {
+      stdio: ["ignore", "pipe", "pipe"], ...rest, env: env(extra || {}),
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.on("error", fail);
+    child.on("close", (status) => done({ status, stdout, stderr }));
+  });
+}
+
+const run = (id) => pibar(["run", id]);
+
+const requestId = (text) => {
+  const match = /r-\d{4}-\d{2}-\d{2}-\d{6}/.exec(text);
+  assert.ok(match, `no request id in:\n${text}`);
+  return match[0];
+};
+
+// "What does the record say" is a question for `state.py`: the merge of base + facts + lease
+// is the one place the layout is known, and a test that re-implemented it would be reading
+// its own logic instead of the product's.
+const readState = (id) => {
+  const r = spawnSync(PY, [STATE_PY, "view", join(home, "state", `${id}.json`)],
+                      { encoding: "utf8" });
+  assert.equal(r.status, 0, `state.py view failed: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+};
+
+const readLog = (id, dry = false) =>
+  readFileSync(join(home, "log", `${dry ? "dry-" : ""}${id}.log`), "utf8");
+
+// A refused call can return before the state dir is ever created, so "what was recorded"
+// includes the answer "there is no state dir".
+const recorded = () =>
+  (existsSync(join(home, "state")) ? readdirSync(join(home, "state")) : []);
+
+/** A repo under review, built from nothing. A fixture that inherited THIS repo's
+ *  `package.json` would answer rung 2 in every case here, which is the one thing a
+ *  `--measure` case cannot have: rung 1 must be what answers. */
+function mkRepo(gate = null) {
+  tick += 1;
+  const dir = join(root, `repo-${tick}`);
+  mkdirSync(dir, { recursive: true });
+  if (gate !== null) writeFileSync(join(dir, ".gate"), gate);
+  return dir;
+}
+
+/** A handoff whose §4 is empty and whose §0 has no `gate:` — the artifact the --no-measure
+ *  waiver is for, used here to prove the waiver still reaches `run` through the record now
+ *  that the same verb records measures beside it. */
+function emptyHandoffFile() {
+  tick += 1;
+  const file = join(root, `handoff-${tick}.md`);
+  writeFileSync(file, `---
+id: r-boundary
+role: reviewer
+engine: ED/Splash:8100
+parent_session: sess-parent-1
+cwd: .
+scope: [HEAD]
+deadline_s: 60
+---
+
+## 1. TASK
+
+Review the conductor in the repo named in the front matter.
+
+## 2. REASONING
+
+- One implementation per rule, and the drift is invisible until one side decides differently.
+
+## 3. JOB
+
+- Read the boundary against the pins.
+
+## 4. STATE
+
+## 5. RULINGS
+
+- A hand-typed §4 stays refused.
+
+## 6. NEXT
+
+1. Fix every finding and re-run the gate named in §3.
+`);
+  return file;
+}
+
+/** Ask the resolver directly — the same CLI `ask` calls, so a case can pin the two verbs
+ *  disagree in exactly one place and nowhere else. */
+function rung(args, over = {}) {
+  const r = spawnSync(PY, [MEASURE, "rung", ...args], {
+    cwd: REPO, encoding: "utf8", env: process.env, ...over,
+  });
+  return { status: r.status, out: r.stdout, err: r.stderr };
+}
+
+// ------------------------------------------------------------------ the record
+
+test("every --measure is recorded as request.measure.N, one per flag, in the order typed", async () => {
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo,
+                             "--measure", "unit::printf unit",
+                             "--measure", "lint::printf lint",
+                             "--measure", "printf bare"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const state = readState(requestId(asked.stdout));
+  assert.deepEqual(state.request.measure, {
+    1: "unit::printf unit",
+    2: "lint::printf lint",
+    3: "printf bare",
+  }, "the declaration is on the request or nowhere — a later verb has no other source");
+});
+
+test("a spec is recorded verbatim, including a `::` that belongs to the command", async () => {
+  // The split is the resolver's (`measure.split_measure`, FIRST `::` only) and `ask` must
+  // not re-do it: a record that stored half a command would have the pen run something else.
+  const repo = mkRepo();
+  const spec = "grep::grep -n 'A::B' src.rs";
+  const asked = await pibar(["ask", "--repo", repo, "--measure", spec]);
+  assert.equal(asked.status, 0, asked.stderr);
+  assert.equal(readState(requestId(asked.stdout)).request.measure["1"], spec);
+});
+
+test("a request with no --measure records no measure keys at all", async () => {
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo]);
+  assert.equal(asked.status, 0, asked.stderr);
+  assert.equal(readState(requestId(asked.stdout)).request.measure, undefined,
+               "an empty subtree is not the same as a measure nobody declared");
+});
+
+// ------------------------------------------------------------------ the preview
+
+test("the preview names the declared rung and the command it would run", async () => {
+  const repo = mkRepo("npm test\n");
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo,
+                           "--measure", "gate::npm test"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  const log = readLog(requestId(dry.stdout), true);
+  assert.match(log, /§4\s+rung: declared/, `rung 1 must win over the repo's own gate:\n${log}`);
+  assert.match(log, /would run \[gate\]: `npm test`/, log);
+});
+
+test("the preview does not run: a declared measure that would CREATE a file leaves it absent", async () => {
+  // The pin the whole commit is about. `touch` is the command, so the proof is the file: a
+  // preview that execs leaves it behind, in BOTH verbs — the dry run that only means to show
+  // the plan, and the real `ask` that means to record it and hand off to the pen.
+  const repo = mkRepo();
+  const dryMarker = join(root, "preview-dry-marker");
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo,
+                           "--measure", `make::touch ${dryMarker}`]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.ok(/rung: declared/.test(readLog(requestId(dry.stdout), true)));
+  assert.equal(existsSync(dryMarker), false, "the dry run EXECUTED the declared measure");
+
+  resetHome();
+  const liveMarker = join(root, "preview-live-marker");
+  const asked = await pibar(["ask", "--repo", repo, "--measure", `make::touch ${liveMarker}`]);
+  assert.equal(asked.status, 0, asked.stderr);
+  assert.equal(existsSync(liveMarker), false, "`ask` EXECUTED the declared measure");
+  // And the declaration is still on the record, because recording is what this verb does.
+  assert.equal(readState(requestId(asked.stdout)).request.measure["1"],
+               `make::touch ${liveMarker}`);
+});
+
+test("the preview prints no §4 line, because no reading exists yet", async () => {
+  // A §4 line is a reading with a stamp, and a stamp is the time a command finished. A
+  // preview that printed one would be the tool writing down a measurement that did not
+  // happen — the exact fiction §4's stamp rule exists to make impossible.
+  const repo = mkRepo();
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo,
+                           "--measure", "unit::printf hello"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  const log = readLog(requestId(dry.stdout), true);
+  assert.doesNotMatch(log, /at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/,
+                      `a preview printed a stamped §4 line:\n${log}`);
+  assert.doesNotMatch(log, /-> exit /, `a preview printed a reading:\n${log}`);
+});
+
+test("the preview still answers the rungs it shares with the writer, identically", async () => {
+  // Rungs 2 and 3 run nothing either way, so the preview's answer IS the writer's answer.
+  const gated = mkRepo("npm test\n");
+  const inherited = await pibar(["ask", "--dry-run", "--repo", gated]);
+  assert.equal(inherited.status, 0, inherited.stderr);
+  assert.match(readLog(requestId(inherited.stdout), true),
+               /§4\s+rung: inherited — §4 will carry `- inherited: \.gate`/);
+
+  const gateless = mkRepo();
+  const waived = await pibar(["ask", "--dry-run", "--repo", gateless, "--no-measure"]);
+  assert.equal(waived.status, 0, waived.stderr);
+  assert.match(readLog(requestId(waived.stdout), true), /§4\s+rung: waived/);
+});
+
+// ------------------------------------------------- a declaration that cannot be taken
+
+test("a measure naming an engine verb is refused before the record is written", async () => {
+  // The runner refuses it before exec, so the preview knows without running (`precheck` is
+  // the same four checks), and `ask` refuses the WHOLE ask: a record holding a measure no
+  // process can ever take is the fiction the record exists to avoid, and the pen would
+  // bounce it after the brief was typed.
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo, "--measure", "gate::splash-ctl up 8100"]);
+  assert.equal(asked.status, 2, `expected a refusal:\n${asked.stdout}${asked.stderr}`);
+  const log = readLog(requestId(asked.stdout), false);
+  assert.match(log, /refused before exec: the command names engine control/, log);
+  assert.match(log, /REFUSED  a declared measure cannot be taken/, log);
+  assert.deepEqual(recorded(), [], "a refused ask leaves nothing to reconcile");
+});
+
+test("a dry run with measures writes no state file", async () => {
+  const repo = mkRepo();
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo, "--measure", "unit::true"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.deepEqual(recorded(), [], "a dry run leaves nothing behind");
+});
+
+// ------------------------------------------------------------------ bad calls
+
+test("--measure and --no-measure are refused together, and nothing is recorded", async () => {
+  // One question, two opposite answers: a record carrying both says a reading was taken AND
+  // that the emptiness was meant, and the reader at the boundary cannot tell which happened.
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo, "--measure", "unit::true", "--no-measure"]);
+  assert.equal(asked.status, 2);
+  assert.match(asked.stderr, /opposite answers/);
+  assert.deepEqual(recorded(), []);
+});
+
+test("--measure with --handoff is refused: the adopted file already carries its §4", async () => {
+  // §4 is not mutable after the send, so a measure recorded beside an adopted handoff is a
+  // reading the record claims and nothing ever took.
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo, "--handoff", emptyHandoffFile(),
+                             "--measure", "unit::true"]);
+  assert.equal(asked.status, 2);
+  assert.match(asked.stderr, /records a reading that never runs/);
+  assert.deepEqual(recorded(), []);
+});
+
+test("a --measure spec that is not one line, or is not a command, is refused", async () => {
+  const repo = mkRepo();
+  const cases = [
+    ["a::printf one\nprintf two", /one line/],
+    ["   ", /names no command/],
+    ["", /names no command/],
+  ];
+  for (const [spec, pattern] of cases) {
+    resetHome();
+    const asked = await pibar(["ask", "--repo", repo, "--measure", spec]);
+    assert.equal(asked.status, 2, `expected a refusal for ${JSON.stringify(spec)}`);
+    assert.match(asked.stderr, pattern);
+    assert.deepEqual(recorded(), [], `${JSON.stringify(spec)} was recorded`);
+  }
+});
+
+test("--measure with no value is a bad call, not an empty declaration", async () => {
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo, "--measure"]);
+  assert.equal(asked.status, 2);
+  assert.match(asked.stderr, /wants LABEL::COMMAND/);
+  assert.deepEqual(recorded(), []);
+});
+
+// ------------------------------------------------- the waiver still reaches `run`
+
+test("--no-measure still reaches `run` through the record, unchanged", async () => {
+  // The other half of the verb's record, pinned so this commit cannot be the one that quietly
+  // moved the waiver off the request: `run` reads `request.no_measure` at the boundary and
+  // waives the emptiness for THAT request alone.
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo, "--no-measure",
+                             "--handoff", emptyHandoffFile()]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  const state = readState(id);
+  assert.equal(state.request.no_measure, 1);
+  assert.equal(state.request.measure, undefined);
+
+  const ran = await run(id);
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /WAIVED  §4 empty by request \(request\.no_measure=1\)/, log);
+  assert.equal(readState(id).phase, "done");
+});
+
+// ------------------------------------------------------ the resolver's two verbs
+
+test("rung names what ladder runs: the same measure, one file, one difference", async () => {
+  // The pair the whole split is for, at the resolver itself. Same repo, same spec:
+  //   * `rung` (the preview's) leaves the file ABSENT and prints the command;
+  //   * `ladder` (the pen's) creates it, because that is the verb a gate is meant to run.
+  // If these two ever agree on more than the rung name, the preview is lying or the writer
+  // is not measuring.
+  const repo = mkRepo();
+  const marker = join(repo, "rung-marker");
+  const spec = `make::touch ${marker}`;
+
+  const preview = rung(["--repo", repo, "--measure", spec, "--json"]);
+  assert.equal(preview.status, 0, preview.err);
+  const answer = JSON.parse(preview.out);
+  assert.equal(answer.rung, "declared");
+  assert.equal(answer.ran, false);
+  assert.deepEqual(answer.would, [{ label: "make", command: `touch ${marker}` }]);
+  assert.deepEqual(answer.lines, [], "a preview holds no §4 lines");
+  assert.equal(existsSync(marker), false, "`rung` EXECUTED the measure it was naming");
+
+  const text = rung(["--repo", repo, "--measure", spec]);
+  assert.match(text.out, /rung: declared — 1 measure\(s\) WOULD run/);
+  assert.match(text.out, new RegExp(`would run \\[make\\]: \`touch ${marker}\``));
+
+  const pen = spawnSync(PY, [MEASURE, "ladder", "--repo", repo, "--measure", spec],
+                        { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(pen.status, 0, pen.stderr);
+  assert.match(pen.stdout, /rung: declared — 1 measure\(s\) in §4/);
+  assert.equal(existsSync(marker), true, "`ladder` did not run the declared measure");
+});
+
+test("rung refuses the same specs the runner would, with nothing run", async () => {
+  // The engine guard and the one-line rule are checks on the STRING, so the preview can say
+  // "this would be refused" without executing it — and it must say it with the SAME words,
+  // because `precheck` is one implementation for both verbs.
+  const repo = mkRepo();
+  const engine = rung(["--repo", repo, "--measure", "gate::splash-ctl status 8100"]);
+  assert.equal(engine.status, 1);
+  assert.match(engine.err, /refused before exec: the command names engine control/);
+
+  const folded = rung(["--repo", repo, "--measure", "a::printf one\nprintf two"]);
+  assert.equal(folded.status, 1);
+  assert.match(folded.err, /a measure command is one line/);
+
+  // And the rung is still `declared` with the reason beside it: the writer's answer to the
+  // same call is the same refusal, not a silent drop.
+  assert.match(engine.out, /rung: declared/);
+});

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--task FILE] [--handoff FILE] [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure]
+#   pibar ask [--dry-run] [--task FILE] [--handoff FILE] [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure]
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
@@ -16,6 +16,9 @@
 #   (.gate, else package.json scripts.test → §4 stamps `inherited: <path>` and the send
 #   checks the file exists), else nothing. --no-measure says the emptiness is MEANT: it
 #   waives the SEND for that request, never the write — the pen writes nothing it refuses
+#   ask RECORDS every --measure as request.measure.N (one key per flag, in the order typed)
+#   and PREVIEWS the rung with `measure.py rung`, which names the commands it WOULD run and
+#   EXECUTES NOTHING: a preview that ran the gate is not a preview
 #
 # Schema B (spike P3, Decided 11/13): BOTH legs are provider `Splash` on :8100 —
 # one server, weights swapped. EM is the main leg (…Flash-Next…), ED the delegate
@@ -1362,7 +1365,19 @@ cmd_unhold() {
 cmd_ask() {
   WHO="ask"
   local dry=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}"
-  local mode=return handoff="" no_measure="" arg
+  local mode=return handoff="" no_measure="" arg spec
+  # The declared measurements, in the order typed, and the two argument lists built from
+  # them: `--measure` for the resolver, `request.measure.N=` for the record. Bash 3.2 with
+  # `set -u` has no safe empty-array expansion, so every expansion below is the `${a[@]+…}`
+  # form, which is the idiom rather than the exception (the rest of this file avoids arrays
+  # because the naive form is a landmine, not because the guarded one is).
+  local measures=() margs=() mrecord=()
+  # The three characters a spec may not contain. The record is JSON, so it could STORE them,
+  # and that is the trap: every reader of it is line-based (`state.py get` prints the value
+  # raw, the log prints one line per fact), and c2 hands these values to a command line, so a
+  # spec spanning lines would be read back as two measures nobody declared. `publish.py`
+  # refuses the same three in an output path for the same reason.
+  local NL=$'\n' CR=$'\r' US=$'\x1f'
   while [ $# -gt 0 ]; do
     arg="$1"
     shift
@@ -1380,8 +1395,52 @@ cmd_ask() {
       # (T4b.3b Q3). It is not a licence to write anything — the pen writes nothing the
       # linter refuses — it is the difference between a waiver and a hole.
       --no-measure) no_measure=1 ;;
+      # A declared measurement, recorded on the request as `request.measure.N` in the order
+      # typed (T4b.3c1). `ask` RECORDS a declaration and PREVIEWS it; it does not take the
+      # reading — the pen (`pibar handoff`) does, in the one moment before the swap when a
+      # gate can still run. No `WRITERS` entry: the base is written once by `state.py new`,
+      # which is `ask`'s by construction and never passes `check_write`.
+      --measure)
+        [ $# -gt 0 ] || { echo "pibar ask: --measure wants LABEL::COMMAND" >&2; return 2; }
+        spec="$1"; shift
+        case "$spec" in
+          *"$NL"* | *"$CR"* | *"$US"*)
+            echo "pibar ask: a --measure spec is one line — every reader of the record" >&2
+            echo "  reads it a line at a time, and the runner refuses a folded command:" >&2
+            echo "  split it, or put it in a script and measure the script" >&2
+            return 2 ;;
+          *[![:space:]]*) ;;
+          *) echo "pibar ask: --measure \"$spec\" names no command" >&2; return 2 ;;
+        esac
+        measures+=("$spec") ;;
       *) echo "pibar ask: unknown argument $arg" >&2; return 2 ;;
     esac
+  done
+  if [ "${#measures[@]}" -gt 0 ]; then
+    # One question, two opposite answers, and `publish.py` refuses the pair for the same
+    # reason: a record carrying both `request.measure.1` and `request.no_measure=1` says both
+    # that a reading was taken and that the emptiness was meant, and the reader at the
+    # boundary cannot tell which happened.
+    if [ -n "$no_measure" ]; then
+      echo "pibar ask: --measure and --no-measure answer one question with opposite answers" >&2
+      echo "  — declare the reading, or say the emptiness is meant; not both" >&2
+      return 2
+    fi
+    # With --handoff the §4 is already IN the file the pen wrote, and §4 is not mutable after
+    # the send (notes/handoff-protocol.md). A measure recorded beside it would be a reading
+    # the record claims and no process ever took.
+    if [ -n "$handoff" ]; then
+      echo "pibar ask: --measure with --handoff records a reading that never runs — the" >&2
+      echo "  handoff already carries its §4. Declare measures with --task, or adopt the" >&2
+      echo "  file as it was written: pibar handoff --body FILE --measure L::CMD" >&2
+      return 2
+    fi
+  fi
+  local i=0
+  for spec in ${measures[@]+"${measures[@]}"}; do
+    i=$((i + 1))
+    margs+=(--measure "$spec")
+    mrecord+=("request.measure.$i=$spec")
   done
   case "$mode" in
     return | forward) ;;
@@ -1453,18 +1512,42 @@ cmd_ask() {
   log "  $(cmd_stop)                                  # ED down"
   log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg"
   log "  resume line, printed on every exit path"
-  # What §4 would hold, from the SAME resolver the pen calls (T4b.3b): two verbs, one
-  # ladder, and a preview that printed a different answer from the writer's is a preview
-  # nobody could trust. Read-only — rung 2 reads two files, and rung 1, the only rung that
-  # execs, is not reachable from here because `ask` declares no measures. With --handoff
-  # the section comes from that file, so there is nothing to preview.
+  # What §4 would hold, from the SAME resolver the pen calls and in the SAME order — and
+  # RUNG ONLY: `measure.py rung` names the rung and the commands, and EXECUTES NOTHING
+  # (T4b.3c1). The preview used to call `ladder`, which was honest only while `ask` could
+  # declare nothing: with `--measure` on the line, `ladder` would have RUN the gate — a
+  # four-minute `npm test` inside the verb whose whole job is to say what would happen. A
+  # preview names; it does not measure.
+  #
+  # It cannot print §4's lines and that is not a gap: a §4 line is a reading with a stamp,
+  # and a stamp is the time a command finished, so naming a command invents neither. With
+  # --handoff the section comes from that file, so there is nothing to preview.
   if [ -z "$handoff" ]; then
-    local lad
+    local rung_out rung_rc=0 rung_first=1 rung_line
     # `-u` so the resolver's stdout is unbuffered: merged with its stderr, the rung line is
     # then the FIRST line in the pipe, not whichever one flushed first.
-    lad=$("$PY" -u "$LIB/measure.py" ladder --repo "$repo" ${no_measure:+--no-measure} \
-          2>&1 | head -1)
-    log "§4  ${lad:-the resolver did not answer — ask it directly: measure.py ladder --repo $repo}"
+    rung_out=$("$PY" -u "$LIB/measure.py" rung --repo "$repo" ${no_measure:+--no-measure} \
+               ${margs[@]+"${margs[@]}"} 2>&1) || rung_rc=$?
+    if [ -z "$rung_out" ]; then
+      log "§4  the resolver did not answer — ask it directly: measure.py rung --repo $repo"
+    else
+      while IFS= read -r rung_line; do
+        if [ "$rung_first" = 1 ]; then
+          log "§4  $rung_line"
+          rung_first=0
+        else
+          log "    $rung_line"
+        fi
+      done <<<"$rung_out"
+    fi
+    # A declaration the operator typed is a promise about the write, and the resolver just
+    # said it cannot be kept (an engine verb, a folded command): the pen would refuse the
+    # handoff for exactly this, and finding it out at the pen — after the brief is typed —
+    # is the expensive order. The rung's own reasons are already in the log above.
+    if [ "${#measures[@]}" -gt 0 ] && [ "$rung_rc" != 0 ]; then
+      log "REFUSED  a declared measure cannot be taken; fix it before the swap"
+      return 2
+    fi
   fi
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
   local resume_preview
@@ -1491,6 +1574,7 @@ cmd_ask() {
     "request.handoff_file=$handoff" \
     "request.deadline_s=$deadline" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
     ${no_measure:+request.no_measure=1} \
+    ${mrecord[@]+"${mrecord[@]}"} \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
     "engine.em.provider=$PROVIDER" "engine.em.port=$PORT" "engine.em.model=$id" \
@@ -1972,7 +2056,7 @@ handoff_write() {
 }
 
 usage() {
-  sed -n '4,18p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,21p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:
