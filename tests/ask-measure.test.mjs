@@ -369,15 +369,42 @@ test("--measure with --handoff is refused: the adopted file already carries its 
   assert.deepEqual(recorded(), []);
 });
 
-test("a blank --measure is refused at the verb: a flag that names no command", async () => {
+test("a blank --measure is refused: a flag that names no command", async () => {
+  // One rule, one home. The resolver owns what a spec may contain (`precheck` answers an
+  // empty command), so the verb carries no blank check of its own — and U+00A0 and U+2003 are
+  // pinned because bash's `[:space:]` in the C locale does not know them while Python's
+  // `strip()` does: a verb-side check would have let those through to a record holding a
+  // measure that names no command.
   const repo = mkRepo();
-  for (const spec of ["   ", "", "\t"]) {
+  for (const spec of ["   ", "", "\t", "\u00a0", " \u2003 "]) {
     resetHome();
     const asked = await pibar(["ask", "--repo", repo, "--measure", spec]);
     assert.equal(asked.status, 2, `expected a refusal for ${JSON.stringify(spec)}`);
-    assert.match(asked.stderr, /names no command/);
+    assert.match(asked.stdout, /a measure command is empty/,
+                 `the resolver's reason is missing for ${JSON.stringify(spec)}`);
+    assert.match(asked.stdout, /REFUSED  a declared measure cannot be taken/);
     assert.deepEqual(recorded(), [], `${JSON.stringify(spec)} was recorded`);
   }
+});
+
+test("a bad spec outranks a bad repo, so a bad spec is never recorded", async () => {
+  // The order is the caller's contract: a spec verdict is exit 1, which refuses the ask, and a
+  // missing --repo is exit 2, which does not. Answer 2 for a folded spec and the request is
+  // recorded with a spec the record cannot hold — `state.py get` would read it back as two
+  // lines, and c2 would hand two measures to a verb that asked for one.
+  const missing = join(root, "no-such-repo-either");
+  const asked = await pibar(["ask", "--repo", missing, "--measure", "a::printf x\nprintf y"]);
+  assert.equal(asked.status, 2, `${asked.stdout}${asked.stderr}`);
+  assert.match(asked.stdout, /a measure spec is one line and holds no field separator/);
+  assert.match(asked.stdout, /REFUSED  a declared measure cannot be taken/);
+  assert.deepEqual(recorded(), [], "a folded spec was recorded beside a bad --repo");
+
+  // Same order at the resolver itself: the spec reason answers 1, not the ground's 2.
+  const bad = rung(["--repo", missing, "--measure", "a::printf x\nprintf y"]);
+  assert.equal(bad.status, 1, `expected the spec verdict, got ${bad.status}: ${bad.err}`);
+  const blank = rung(["--repo", missing, "--measure", ""]);
+  assert.equal(blank.status, 1, `expected the spec verdict, got ${blank.status}`);
+  assert.match(blank.err, /a measure command is empty/);
 });
 
 test("a spec holding a line or field separator is refused, and nothing is recorded", async () => {

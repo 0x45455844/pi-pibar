@@ -1396,16 +1396,14 @@ cmd_ask() {
       # which is `ask`'s by construction and never passes `check_write`.
       --measure)
         [ $# -gt 0 ] || { echo "pibar ask: --measure wants LABEL::COMMAND" >&2; return 2; }
+        # Nothing else is checked here, on purpose. What a spec may CONTAIN — one line, one
+        # field, and a command in it — is the resolver's rule (`measure.split_measure` and
+        # `measure.precheck`), and it is ONE rule for the pen and the preview alike; a copy of
+        # it in bash is a second opinion about one line, and a character list is the thing
+        # that goes stale. `ask` refuses the request off the resolver's reason, below, before
+        # the record is written — and the resolver checks the specs before it looks at the
+        # repo, so a bad spec is never recorded on the path where the ground is also wrong.
         spec="$1"; shift
-        # Only the SHAPE of the argument is checked here: an empty flag is a bad call, and a
-        # blank spec is dropped by the resolver rather than refused, so the verb has to catch
-        # it or the record would hold a measure that names no command. What a spec may
-        # CONTAIN is the resolver's rule (`measure.split_measure` owns one-line-and-one-
-        # field), and a copy of that character list here is a second opinion about one line.
-        case "$spec" in
-          *[![:space:]]*) ;;
-          *) echo "pibar ask: --measure \"$spec\" names no command" >&2; return 2 ;;
-        esac
         measures+=("$spec") ;;
       *) echo "pibar ask: unknown argument $arg" >&2; return 2 ;;
     esac

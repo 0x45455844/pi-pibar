@@ -688,8 +688,9 @@ def inherited_line(path):
 
 # A SPEC is one line and one field. `BREAK` is the set the §4 line and the command are already
 # checked against — a record that is read a line at a time cannot hold two measures in one
-# value — plus 0x1f, the field separator `publish.py`'s receipt line is built from, where a
-# separator hidden in the value shifts every field after it. It is checked on the WHOLE spec
+# value. 0x1f is added because this tool already reserves it as a field separator
+# (`publish.py`'s US): a value carrying one cannot survive a round trip through any line-
+# record the tool joins with it, and it is invisible in a log. It is checked on the WHOLE spec
 # and not on the command alone: the label is recorded beside the command, so a separator in a
 # label breaks the same record in the same way.
 SPEC_BREAK = re.compile(rf"(?:{BREAK.pattern})|\x1f")
@@ -709,8 +710,7 @@ def split_measure(spec):
     `pibar ask` does not copy the character list, because a second list is a second opinion
     about one line, and a list is the thing that goes stale.
     """
-    if SPEC_BREAK.search(spec):
-        raise CannotRun("a measure spec is one line and holds no field separator — the "
+    if SPEC_BREAK.search(spec):        raise CannotRun("a measure spec is one line and holds no field separator — the "
                         "record stores one spec per line and a receipt line is "
                         "0x1f-separated; split it, or put it in a script and measure the "
                         "script")
@@ -762,12 +762,14 @@ def run_specs(specs, repo, timeout=DEFAULT_TIMEOUT):
     return records, reasons
 
 
-def name_specs(specs, repo, timeout=DEFAULT_TIMEOUT):
+def name_specs(specs, repo=None, timeout=DEFAULT_TIMEOUT):
     """Rung 1 answered with NOTHING RUN. -> (would:list, reasons:list).
 
     `repo` and `timeout` are accepted so this is interchangeable with `run_specs` as the
     rung-1 strategy; neither can be needed, because nothing runs — which is the whole
     contract of this function, and the reason it calls `precheck` and never `run_measure`.
+    It is also why the CLI can call it with NO repo to check the specs before the ground: it
+    reads nothing outside the strings it was handed.
 
     A spec that would be refused becomes a reason here exactly as `run_specs` makes one
     there, in the same words: the preview earns its keep by naming that refusal BEFORE the
@@ -826,7 +828,11 @@ def resolve(measures, repo, no_measure=False, timeout=DEFAULT_TIMEOUT, take="run
     if isinstance(measures, (str, bytes)):
         # One declaration typed as a bare string is ONE spec, not a bag of characters.
         measures = [measures]
-    specs = [one for one in (measures or []) if one and one.strip()]
+    # A blank spec is NOT filtered out. It is a spec the caller declared, and `split_measure`
+    # and `precheck` answer it with a reason ("a measure command is empty"); a resolver that
+    # dropped it would leave the caller holding a declaration that produced nothing, in a
+    # record that says nothing about it — the quiet under-report §4 exists to prevent.
+    specs = list(measures or [])
     if specs:
         items, reasons = rung_one(specs, repo, timeout)
         ran = take == "run"
@@ -1136,6 +1142,21 @@ def main(argv=None):
                   f"{timeout}", file=sys.stderr)
             return 2
         repo = os.path.abspath(os.path.expanduser(args.repo)) if args.repo else os.getcwd()
+        # The SPECS are answered before the GROUND, and the order is the caller's contract: a
+        # bad spec is a verdict about a measure (exit 1) while a missing --repo is about the
+        # ground (exit 2), and `pibar ask` refuses its request only on the first. Answer 2 for
+        # a folded or empty spec and the caller records a spec the record cannot hold. The
+        # check IS the preview strategy — it reads no repo, runs nothing, and is the same code
+        # rung 1 is answered with, so there is no second rule that could disagree with it. With
+        # a readable repo the report below already carries these reasons and exits 1; this
+        # branch exists only for the case where the ground would have hidden them.
+        bad = name_specs(args.measure or [])[1]
+        if bad and not os.path.isdir(repo):
+            for reason in bad:
+                print(reason, file=sys.stderr)
+            print("rung: declared — the specs were refused before the repo was read, and "
+                  "nothing ran")
+            return 1
         if not os.path.isdir(repo):
             print(f"measure.py: --repo {repo} is not a directory — the gate file is looked "
                   "for there and the declared measures run there", file=sys.stderr)
