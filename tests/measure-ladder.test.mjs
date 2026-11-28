@@ -245,6 +245,36 @@ test("a declared measure is the first rung, and it wins over a gate the repo dec
   assert.doesNotMatch(r.out + r.err, /inherited/, "rung 1 must not also inherit a gate");
 });
 
+test("a declared measure splits on the FIRST `::`, because a command may legally carry one",
+     () => {
+  // R1-F4, the pin the row's round named as missing (untested before the move too, so this
+  // is not new surface — it is surface that finally has a case). `grep -n 'A::B'` is a real
+  // command with a real `::` inside it, and a splitter that took the LAST separator would
+  // name half a program: the label would swallow the pipeline and the command would start
+  // mid-string, so the reading recorded would be of a command nobody typed.
+  const repo = mkRepo();
+  const spec = "count::printf 'A::B\\n' | grep -c 'A::B'";
+  const r = ladder(["--repo", repo, "--measure", spec, "--json"]);
+  assert.equal(r.status, 0, r.stderr);
+  const [record] = r.json.records;
+  assert.equal(record.label, "count", r.stdout);
+  assert.equal(record.command, "printf 'A::B\\n' | grep -c 'A::B'", r.stdout);
+  // And the label stays OUT of the line — §4 is reproducible from the command alone, and a
+  // second name for one command is a second source of truth about what ran.
+  assert.deepEqual(r.json.lines, [record.line]);
+  assert.match(record.line, /^- `printf 'A::B\\n' \| grep -c 'A::B' -> exit 0: 1` at /, record.line);
+  assert.doesNotMatch(record.line, /count/, "the label is the caller's, not the record's");
+});
+
+test("a measure with no `::` is one command with no label, not a command missing half its name", () => {
+  const repo = mkRepo();
+  const r = ladder(["--repo", repo, "--measure", "printf 'bare\\n'", "--json"]);
+  assert.equal(r.status, 0, r.stderr);
+  const [record] = r.json.records;
+  assert.equal(record.label, "", r.stdout);
+  assert.equal(record.command, "printf 'bare\\n'", r.stdout);
+});
+
 test("with nothing declared, `.gate` is the second rung and §4 carries the marker line", () => {
   const repo = mkRepo({ gate: "npm test\n" });
   const r = ladder(["--repo", repo, "--json"]);
