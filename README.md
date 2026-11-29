@@ -42,8 +42,8 @@ lease stops a conductor mid-swap rather than letting it fight the guard.
 invariants of the record: `state.py`'s docstring and `job_prune` say what each forbids,
 where it is enforced, and the defect class that put it there.
 
-The human keeps the switches: **`pibar hold "why"`** makes every verb refuse, `ask --dry-run`
-included (it runs the gate), and **`pibar stop-jobs`** boots out every job, and the
+The human keeps the switches: **`pibar hold "why"`** makes every engine verb refuse (`ask
+--dry-run` too: it runs the gate), and **`pibar stop-jobs`** boots out every job, and the
 exit rule spends a **bound declared on the request** (`request.attempts_max`,
 `PIBAR_ATTEMPTS` 3) before it logs `GIVE UP` for good. An engine on neither leg is
 `NOT MINE TO STOP`, reported rather than replaced.
