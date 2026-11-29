@@ -162,13 +162,16 @@ case "$PHASE_TIMEOUT" in '' | *[!0-9]*) die "--timeout wants seconds" ;; esac
 case "$LEG_DEADLINE" in '' | *[!0-9]*) die "--leg-deadline wants seconds" ;; esac
 # A --body that is not a readable regular file is a swap paid for and a leg that opens on
 # nothing, so it is checked with the other arguments rather than at the ask. `-r` alone is true
-# for a directory, and the ask's body reader answers that with a bare rc 2 and no reason.
+# for a directory. The ask's body reader DOES answer that with a reason (`cannot read the body
+# …: Is a directory`, rc 2, re-logged into the request log), but that reason is the PEN's and it
+# arrives after the yes-prompt -- this one fires before anyone is asked to stop their engine.
 [ -z "$BRIEF" ] || { [ -f "$BRIEF" ] && [ -r "$BRIEF" ]; } \
   || die "--body $BRIEF is not a readable regular file"
-# The L::CMD shape, with BOTH a label and a command. `measure.py` admits a bare command under
-# an empty label; this script refuses one, because the label is what names the reading in
-# `request.measure.N` and an unlabelled record is a reading nobody can point at later.
-case "$MEASURE" in *::?*) ;; *) die "--measure wants LABEL::COMMAND with a command (got '$MEASURE')" ;; esac
+# The L::CMD shape with BOTH halves filled. `measure.py` admits a bare command under an empty
+# label, and a spec whose label is empty (`::CMD`); this script refuses both, because the label
+# is what names the reading in `request.measure.N` and an unlabelled record is a reading nobody
+# can point at later.
+case "$MEASURE" in *?*::*?*) ;; *) die "--measure wants a LABEL and a COMMAND around :: (got '$MEASURE')" ;; esac
 # The command half is what §4 stamps (the label lives only in the record), and it is what the
 # dry verdict looks for in the written handoff — so it is stripped the way `measure.py`'s own
 # `split_measure` strips it, or a spec typed with a space after `::` greps for text the stamped
