@@ -50,7 +50,11 @@
 #                                        below reads both of those back.
 #   tests/live/pibar-l1l2.sh             L1 then L2 (asks for `yes` first)
 #   tests/live/pibar-l1l2.sh --only L1   one gate
-#   options: --repo DIR (default ~/.tools/webuicat)  --session ID (the resume line)
+#   options: --session ID — REQUIRED for any leg. §0's `parent_session:` is one of the
+#                front-matter keys the frozen linter requires, and `ask` takes it from
+#                --session or $PI_SESSION_ID — which a plain tmux window does NOT have. In SM's
+#                pane: `echo $PI_SESSION_ID`.
+#            --repo DIR (default ~/.tools/webuicat)
 #            --body FILE (the leg's BODY: §1/§2/§3/§5/§6. Default: the machinery brief this
 #                script writes beside its log. Pass your own for a real review round.)
 #            --measure L::CMD (the reading §4 carries. Default live-gate::printf ok: the pen
@@ -156,15 +160,35 @@ done
 case "$ONLY" in "" | L1 | L2) ;; *) die "--only takes L1 or L2" ;; esac
 case "$PHASE_TIMEOUT" in '' | *[!0-9]*) die "--timeout wants seconds" ;; esac
 case "$LEG_DEADLINE" in '' | *[!0-9]*) die "--leg-deadline wants seconds" ;; esac
-# A --body that does not exist is a swap paid for and a leg that opens on nothing, so it is
-# checked with the other arguments rather than at the ask. The measure is checked for the one
-# shape `measure.py` splits on: a spec with no `::` is legal there (an empty label) but leaves
-# the dry verdict with nothing to grep for, so this script wants its label.
-[ -z "$BRIEF" ] || [ -r "$BRIEF" ] || die "--body $BRIEF is not readable"
+# A --body that is not a readable regular file is a swap paid for and a leg that opens on
+# nothing, so it is checked with the other arguments rather than at the ask. `-r` alone is true
+# for a directory, and the ask's body reader answers that with a bare rc 2 and no reason.
+[ -z "$BRIEF" ] || { [ -f "$BRIEF" ] && [ -r "$BRIEF" ]; } \
+  || die "--body $BRIEF is not a readable regular file"
+# The L::CMD shape, with BOTH a label and a command. `measure.py` admits a bare command under
+# an empty label; this script refuses one, because the label is what names the reading in
+# `request.measure.N` and an unlabelled record is a reading nobody can point at later.
 case "$MEASURE" in *::?*) ;; *) die "--measure wants LABEL::COMMAND with a command (got '$MEASURE')" ;; esac
-# The command half is what §4 stamps (the label lives only in `request.measure.N`), and it is
-# what the dry verdict looks for in the written handoff.
-MEASURE_CMD="${MEASURE#*::}"
+# The command half is what §4 stamps (the label lives only in the record), and it is what the
+# dry verdict looks for in the written handoff — so it is stripped the way `measure.py`'s own
+# `split_measure` strips it, or a spec typed with a space after `::` greps for text the stamped
+# line does not carry. A command whose text `measure.py`'s `quote()` rewrites (a backtick, a
+# control character) is not what this gate declares, and the grep fails SAFE on it: a FAIL on a
+# handoff that is fine, never a PASS on one that is not.
+MEASURE_CMD=$(printf '%s' "${MEASURE#*::}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+[ -n "$MEASURE_CMD" ] || die "--measure $MEASURE has no command left once the blanks are stripped"
+# A compose needs a parent session, and this gate ALWAYS composes: §0's `parent_session:` is
+# required by the frozen linter (`lib/handoff.py` FM_KEYS), `compose.py` SKIPS a key with no
+# value rather than inventing one, and `ask` takes the value from --session or $PI_SESSION_ID.
+# A plain tmux window — the environment this script's own header documents — has no
+# PI_SESSION_ID, so every leg was refused exit 1 ("the linter refused the body") before an
+# engine verb ran: the same dead gate T12 was filed for, one exit code over from the one it
+# fixed. Measured: `env -u PI_SESSION_ID pibar handoff --body <this brief> --repo R --scope S`
+# answers `front matter has no parent_session`, rc 1; the same call with --session writes.
+# Refused HERE, not after the yes-prompt, and not on the read-only modes that compose nothing.
+if [ "$CHECK" != 1 ] && [ "$SELFTEST" != 1 ] && [ "$SC1_REPORT" != 1 ] && [ "$SC1_PROBE" != 1 ]; then
+  [ -n "$SESSION" ] || die "no session for the brief's parent_session: run this in a window of SM's tmux session from a shell that has PI_SESSION_ID, or pass --session <SM session id> (in SM's pane: echo \$PI_SESSION_ID)"
+fi
 
 mkdir -p "$RUN_DIR" || die "cannot write $RUN_DIR"
 # Keep the real terminal on 3/4: `--try-main` hands them back to pi, because a TUI
@@ -736,6 +760,25 @@ BRIEF_BODY
   say "brief          $BRIEF (the machinery brief; --body FILE overrides)"
 }
 
+# §4's lines, ASKED OF THE LINTER rather than cut out of the file with a range: where §4 starts
+# and ends is `handoff.py`'s rule, and a `sed` range here would be a second copy of it. The same
+# two calls `bin/pibar`'s `handoff_state_lines` makes, from the other side of the boundary.
+state_lines() { # file -> §4's lines
+  python3 - "$(dirname "$STATE_PY")" "$1" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import handoff as H
+
+lines = open(sys.argv[2], encoding="utf-8").read().splitlines()
+_fields, start = H.parse_front_matter(lines)
+sections, _extras = H.parse_sections(lines, start)
+for _n, line in (sections.get(4) or {"body": []})["body"]:
+    if line.strip():
+        print(line)
+PY
+}
+
 # The dry leg is the WRITE PATH, not a picture of it. Since T4b.3c3 `ask --dry-run` runs the
 # declared measures (§4 is a reading, and a stamp is a time a command finished) and writes
 # handoff/dry-<id>.md with its receipt — so a dry run earns the compose and the rung, and the
@@ -753,8 +796,22 @@ verdict_dry() { # name id
   # directory refuses a handoff the pen wrote clean.
   "$PIBAR" handoff --repo "$REPO" "$h" >/dev/null 2>&1
   check "the frozen linter accepts the composed handoff" $?
-  grep -qF -- "$MEASURE_CMD" "$h" 2>/dev/null
+  # §4 ONLY, through the linter's own section parse. Grepping the whole file is a false PASS
+  # waiting to happen and was one: §0's `gate:` line carries the same command text, so a grep
+  # over the file could report a stamped reading from a handoff whose §4 was empty. And the
+  # STAMP is checked apart from the command, because a §4 line is a reading with a time on it --
+  # a line naming a command with no stamp is a claim that it ran.
+  local s4
+  s4=$(state_lines "$h" 2>/dev/null)
+  grep -qF -- "$MEASURE_CMD" <<<"$s4"
   check "§4 carries the declared reading (\`$MEASURE_CMD\`)" $?
+  grep -q ' at [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T' <<<"$s4"
+  check "§4's line is a READING: it carries the stamp, not just a command" $?
+  # The key that made this verdict exist: a leg whose §0 names no parent is refused before an
+  # engine verb, and the refusal reads "the linter refused the body" — so the gate checks the
+  # key itself instead of trusting the shell it was started from.
+  grep -q "parent_session:[[:space:]]*$SESSION" "$h" 2>/dev/null
+  check "§0 names the session the leg resumes ($SESSION)" $?
   grep -q 'DRY RUN — wrote' "$(req_log "dry-$id")" 2>/dev/null
   check "the dry log names what it wrote, in those words" $?
 }
