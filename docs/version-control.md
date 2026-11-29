@@ -32,13 +32,13 @@ git -C ~/.pi switch -c p3-t4-handoff      # or -C ~/.pi-pkgs/pibar
 
 commit → review the commit → commit the addressing → dykzei's approval → `git rebase
 main` → `git merge --ff-only` → delete the branch. Before the push, `git range-diff
-<old base>..<reviewed head> <new base>..<landed head>`: every line `=`, or the landed
-tree owes a round of its own.
+<old base>..<reviewed head> <new base>..<head after the merge>`: every line `=`, or the
+tree that reaches `main` owes a round of its own.
 
 Backing out, sorted by how far the change got:
 
-- **branch only** — `git -C ~/.pi switch main`, delete the branch; nothing landed.
-- **landed on `main`** — `git -C ~/.pi revert <sha>`; the M2's next merge takes the
+- **branch only** — `git -C ~/.pi switch main`, delete the branch; `main` never saw it.
+- **on `main`** — `git -C ~/.pi revert <sha>`; the M2's next merge takes the
   revert as readily as the change it undoes.
 - **the resident engine** — not in git: a switch reverts files, not weights.
   `pibar status` → what is loaded; `pibar restore` → EM back; `pibar main` → a session.

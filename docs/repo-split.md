@@ -27,7 +27,7 @@ M2 and nothing M2-local can leak back — but every trial edit on `main`
 lands in the M2's tree, safe only while it sits inert behind a declaration
 the M2 does not make.
 
-**Ruled (T5): accepted, not split.** The trial's code lives in the conductor's
+**Accepted, not split** — dykzei's call (T5). The trial's code lives in the conductor's
 own repo, which the M2 never clones, so `main` carries none of it — the merge
 is clean by absence, not by vigilance. SD's role is a new file there, not an
 edit to per-box config here (`agent/pi-delegator.json`, `agent/settings.json`);
