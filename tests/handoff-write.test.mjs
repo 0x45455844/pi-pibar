@@ -730,12 +730,17 @@ test("pibar help still prints the whole verb list, both handoff modes included",
   assert.equal(h.status, 0, h.stderr);
   assert.match(h.stdout, /^  pibar ask \[--dry-run\] \[--print\]/m,
                "ask's usage line, or a new flag is not in help");
+  // The leg flags (PM1.b) are in the same line: a flag that exists but is not in help is a
+  // flag nobody finds at 2 a.m.
+  assert.match(h.stdout, /\[--em-provider P\] \[--ed-provider P\] \[--ed-model M\]/,
+               "the leg flags are not in ask's usage line");
   assert.match(h.stdout, /^  pibar handoff \[--repo DIR\] FILE\|-\|example/m);
   assert.match(h.stdout, /^  pibar handoff --body FILE\|-/m);
   assert.match(h.stdout, /self-lint, write, record — the measures run HERE/);
   // The LAST line of the block, restated whenever the block grows: this is the pin that fails
   // when `usage()`'s `sed` range stops short of the header it is printing.
-  assert.match(h.stdout, /EXECUTES NOTHING: the READINGS come from the write path/);
+  assert.match(h.stdout, /the id the engine actually served, beside/);
+  assert.match(h.stdout, /A LEG NAMES ITS PROVIDER \(PM1\.b\)/);
 });
 
 test("a flag with no value is a bad call, not a crash", () => {

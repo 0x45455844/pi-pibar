@@ -1,0 +1,15 @@
+#!/bin/sh
+# Fake omlx-ctl for the pibar suite, so the OMLX row in tests/fixtures/models.json
+# resolves to a key command that EXISTS here (PM1.b records a leg that names OMLX).
+# Same shape as fake-bin/strata-ctl: the key is the `fakekey` tests/fake-engine.mjs
+# answers to, and the whole argv is recorded under its own prefix so a case that has
+# to prove WHICH ctl was asked reads that off the record, not off the line shape.
+#
+# oMLX.app itself is never started by anything in this suite, or by pibar: the engine
+# on :8000 is dykzei's keystroke (PM1.e says so out loud).
+set -u
+printf 'omlx-ctl %s\n' "$*" >> "${FAKE_CALLS:-/dev/null}"
+case "${1:-}" in
+  key) echo fakekey; exit 0 ;;
+  *) echo "fake omlx-ctl: $* not implemented" >&2; exit 2 ;;
+esac

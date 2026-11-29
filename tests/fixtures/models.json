@@ -11,9 +11,11 @@
     "`!command` apiKey to /bin/sh, so $PIBAR_CTL expands from the suite's own env and the",
     "key comes from tests/fake-bin, which is how the suite already shadows splash-ctl.",
     "",
-    "Only the providers a leg here can be pointed at. The box's OMLX/MTPLX pair shares",
-    ":8000 and is EP1's subject, not the conductor's; tests/leg-resolve.test.mjs reads",
-    "the box's own file for the five-provider claim."
+    "Only the providers a leg here can be pointed at. MTPLX stays out: the box's OMLX/MTPLX",
+    "pair shares :8000 and splitting them is EP1's subject, not the conductor's. OMLX is in",
+    "because PM1.b lets a leg NAME its provider, and the record case needs a declared provider",
+    "whose port is not the box's — so it carries the box's own :8000, share and all, and no",
+    "case here asks OMLX and MTPLX to tell each other apart."
   ],
   "providers": {
     "Splash": {
@@ -49,6 +51,18 @@
           "id": "qwen3.8-flash-next-unsloth-ud-q4_k_xl",
           "reasoning": true,
           "input": ["text", "image"]
+        }
+      ]
+    },
+    "OMLX": {
+      "baseUrl": "http://localhost:8000/v1",
+      "api": "openai-completions",
+      "apiKey": "!$PIBAR_CTL/omlx-ctl key --show 8000",
+      "models": [
+        {
+          "id": "Qwen3.8-27B-oQ6e-fp16-mtp",
+          "reasoning": true,
+          "input": ["text"]
         }
       ]
     }

@@ -645,21 +645,47 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
     `splash-ctl was asked for a Strata leg's key — the seam is still hardcoded:\n${asked}`);
 });
 
-test("an undeclared $PROVIDER is refused by name, on stderr, and the log keeps the verdict", () => {
+test("an undeclared $PROVIDER is refused by name at the leg boundary, before a key is asked", () => {
   const r = rig("shell-nokey", "!$PIBAR_CTL/marker key --show 8100");
   const res = askPreview(r, { PIBAR_PROVIDER: "Nope", CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
-  assert.equal(res.status, 3, "the call still ends at pre-flight's own refusal — the key verdict is a log line, not a new verdict for the verb");
-  assert.match(res.stderr, /no key for provider Nope/, `the refusal did not name the provider on stderr:\n${res.stderr}`);
+  // PM1.b moved this refusal EARLIER. `ask` now resolves each leg's declaration before it
+  // writes, keys, or probes, so an undeclared provider is a bad call (2) and no longer a
+  // pre-flight failure (3) — the name is wrong at the keyboard, and answering it before the
+  // box is touched is the whole point of the boundary. The verdict WORD is still `leg.py`'s.
+  assert.equal(res.status, 2, `an undeclared provider is not a bad call:\n${res.stdout}${res.stderr}`);
+  assert.match(res.stderr, /Nope is not a provider/,
+    `the refusal did not name the provider on stderr:\n${res.stderr}`);
+  assert.match(res.stderr, /\$PROVIDER/,
+    "a name the box supplied was refused as if a flag had typed it");
   assert.match(res.stderr, /no-provider/);
-  // `key_of`'s stdout IS the key, and it is called inside `$( )` — a verdict printed
-  // there would be captured AS the key. So it goes to stderr and to the log file.
+  // `leg_resolve`'s stdout IS the triple, and it is called inside `$( )` — a verdict printed
+  // there would be captured AS data. So it goes to stderr, never to stdout.
+  assert.doesNotMatch(res.stdout, /no-provider|no key for provider/,
+    "the verdict travelled on stdout, where a command substitution reads it as a value");
+  // Nothing is written: a bad call leaves no request, no handoff, and no log behind. The
+  // verdict lives on stderr, which is where every other bad call in `ask` answers too.
+  assert.equal(existsSync(join(r.dir, "home", "state")), false,
+    "a refused provider name left a state directory behind");
+  assert.ok(!existsSync(r.markerCalls) || readFileSync(r.markerCalls, "utf8").trim() === "",
+    "a key command ran for a provider that is not declared");
+});
+
+test("a DECLARED provider whose key command fails: the verdict is a log line, not stdout", () => {
+  // The half the case above could no longer reach once PM1.b moved the undeclared-name
+  // refusal in front of it: a provider that IS declared, whose own key command says no.
+  // `key_of` runs inside `$( )`, so its verdict goes to stderr and into the request's log,
+  // and the call still ends at pre-flight's own refusal (3) — the key verdict is a log line
+  // about a credential, not a new verdict for the verb.
+  const r = rig("shell-keyrefused", "!false");
+  const res = askPreview(r, { CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
+  assert.equal(res.status, 3, `pre-flight should still refuse an unanswered port:\n${res.stdout}${res.stderr}`);
+  assert.match(res.stderr, /no key for provider Splash/);
+  assert.match(res.stderr, /key-refused/);
   assert.doesNotMatch(res.stdout, /no key for provider/,
     "the verdict travelled on stdout, where a command substitution reads it as a key");
   const logs = join(r.dir, "home", "log");
   const lines = readdirSync(logs).map((f) => readFileSync(join(logs, f), "utf8")).join("\n");
-  assert.match(lines, /no key for provider Nope/, "the log file lost the verdict");
-  assert.ok(!existsSync(r.markerCalls) || readFileSync(r.markerCalls, "utf8").trim() === "",
-    "a key command ran for a provider that is not declared");
+  assert.match(lines, /no key for provider Splash/, "the log file lost the verdict");
 });
 
 test("PM1.a reads: no verb here writes, mints, or starts anything", () => {

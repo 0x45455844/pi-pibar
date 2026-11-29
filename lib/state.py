@@ -78,6 +78,16 @@ FACT_MAX = 4096
 # an EXACT name beats a subtree: `result.exit` stays the exit rule's inside `run`'s
 # `result.`. `ask` owns the base and writes it once at `new`, so it owns nothing here.
 #
+# The per-leg triple PM1.b put in the base (`engine.em.provider/host/port/model`, and the
+# same four under `engine.ed.`) is the case that table cannot express: `run` owns the
+# `engine.ed.` subtree and `exit` owns `engine.em.model`, so a writer CAN move a leg's
+# declared provider, host or port, and nothing here would stop it. What each field MEANS is
+# the rule instead: provider/host/port are what the declaration said at the moment of the ask
+# and no verb after it re-reads the file, and the two fields that come off the engine are
+# `engine.ed.model` (+ `engine.ed.resolved_from`) and `engine.em.model`. A writer that moved
+# a triple would be rewriting what was ASKED into what was served, which is the fiction the
+# split exists to prevent.
+#
 # This table is the whole of PB5: the layout makes a shared field impossible to write
 # by accident, and a field that genuinely needs a second owner is a design change you
 # have to make HERE, where the second owner is visible, instead of in a shell script at
