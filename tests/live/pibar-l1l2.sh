@@ -164,22 +164,25 @@ case "$LEG_DEADLINE" in '' | *[!0-9]*) die "--leg-deadline wants seconds" ;; esa
 # nothing, so it is checked with the other arguments rather than at the ask. `-r` alone is true
 # for a directory. The ask's body reader DOES answer that with a reason (`cannot read the body
 # …: Is a directory`, rc 2, re-logged into the request log), but that reason is the PEN's and it
-# arrives after the yes-prompt -- this one fires before anyone is asked to stop their engine.
+# arrives after the yes-prompt — this one fires before anyone is asked to stop their engine.
 [ -z "$BRIEF" ] || { [ -f "$BRIEF" ] && [ -r "$BRIEF" ]; } \
   || die "--body $BRIEF is not a readable regular file"
-# The L::CMD shape with BOTH halves filled. `measure.py` admits a bare command under an empty
-# label, and a spec whose label is empty (`::CMD`); this script refuses both, because the label
-# is what names the reading in `request.measure.N` and an unlabelled record is a reading nobody
-# can point at later.
+# The L::CMD shape with BOTH halves filled. `measure.py`'s `split_measure` splits on the FIRST
+# `::` and strips BOTH halves; the pattern below only proves a `::` exists with something on each
+# side, so the halves are then derived the resolver's own way and checked again. Two strings slip
+# past the pattern and resolve to an EMPTY label — `::a::b`, and a label of blanks (`  ::CMD`)
+# — and an unlabelled record is a reading nobody can point at later in `request.measure.N`.
 case "$MEASURE" in *?*::*?*) ;; *) die "--measure wants a LABEL and a COMMAND around :: (got '$MEASURE')" ;; esac
+MEASURE_LABEL=$(printf '%s' "${MEASURE%%::*}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+[ -n "$MEASURE_LABEL" ] \
+  || die "--measure $MEASURE has no label before the first :: — the label names the reading in the record"
 # The command half is what §4 stamps (the label lives only in the record), and it is what the
-# dry verdict looks for in the written handoff — so it is stripped the way `measure.py`'s own
-# `split_measure` strips it, or a spec typed with a space after `::` greps for text the stamped
-# line does not carry. A command whose text `measure.py`'s `quote()` rewrites (a backtick, a
-# control character) is not what this gate declares, and the grep fails SAFE on it: a FAIL on a
-# handoff that is fine, never a PASS on one that is not.
+# dry verdict looks for in §4 — so it is derived the same way, or a spec typed with a space
+# after `::` greps for text the stamped line does not carry. A command whose text `measure.py`'s
+# `quote()` rewrites (a backtick, a control character) is not what this gate declares, and the
+# grep fails SAFE on it: a FAIL on a handoff that is fine, never a PASS on one that is not.
 MEASURE_CMD=$(printf '%s' "${MEASURE#*::}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-[ -n "$MEASURE_CMD" ] || die "--measure $MEASURE has no command left once the blanks are stripped"
+[ -n "$MEASURE_CMD" ] || die "--measure $MEASURE has no command after the first ::"
 # A compose needs a parent session, and this gate ALWAYS composes: §0's `parent_session:` is
 # required by the frozen linter (`lib/handoff.py` FM_KEYS), `compose.py` SKIPS a key with no
 # value rather than inventing one, and `ask` takes the value from --session or $PI_SESSION_ID.
@@ -802,7 +805,7 @@ verdict_dry() { # name id
   # §4 ONLY, through the linter's own section parse. Grepping the whole file is a false PASS
   # waiting to happen and was one: §0's `gate:` line carries the same command text, so a grep
   # over the file could report a stamped reading from a handoff whose §4 was empty. And the
-  # STAMP is checked apart from the command, because a §4 line is a reading with a time on it --
+  # STAMP is checked apart from the command, because a §4 line is a reading with a time on it —
   # a line naming a command with no stamp is a claim that it ran.
   local s4
   s4=$(state_lines "$h" 2>/dev/null)
