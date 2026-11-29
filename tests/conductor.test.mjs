@@ -288,6 +288,11 @@ test("a dry run prints the acceptance line and touches no engine", async () => {
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
     "a dry run must not ask an engine to change state");
   assert.deepEqual(readdirSync(join(home, "state")), [], "a dry run leaves nothing to reconcile");
+  // With NO brief there is nothing to compose, so this call writes no handoff either. The file
+  // a dry run DOES write — `handoff/dry-<id>.md` and its receipt, once a body gives it
+  // something to compose — is pinned in ask-handoff.test.mjs, where the bytes go to the linter.
+  assert.equal(existsSync(join(home, "handoff")), false,
+               "a body-less dry run wrote a handoff");
 });
 
 // ---------------------------------------------------------------- happy path
@@ -948,7 +953,9 @@ test("a second ask is refused while a swap is in flight or left stalled", async 
   assert.match(again.stdout, new RegExp(id));
   assert.match(again.stdout, /pibar doctor --fix/);
 
-  // A dry run reads the box and changes nothing, so it stays available.
+  // A dry run stays available while a swap is in flight, and the exemption is narrow: it takes
+  // no lease and submits no job, so it cannot put a second conductor on the engine. It is not
+  // exempt from `hold`, which refuses it like every other verb — it runs the gate and writes.
   const dry = await pibar(["ask", "--dry-run"]);
   assert.equal(dry.status, 0, dry.stderr);
   // The preview line is what the user reads to plan the resume: one session id, not
@@ -1768,8 +1775,14 @@ test("the hold file makes every verb refuse and touch nothing", async () => {
     assert.match(r.stdout, /HELD/);
   }
   assert.equal(verbs().length, before, "held means the engine is not pibar's to touch");
-  assert.equal((await pibar(["ask", "--dry-run"])).status, 0,
-    "a dry run touches nothing, so it stays available while held");
+  // The dry run is NOT exempt any more, and the reason is the measures: since T4b.3c3 a dry
+  // run runs the repo's gate and writes a handoff, so it is a verb like every other one and
+  // `hold` refuses it. "It touches nothing" was the premise of the old assertion, and the
+  // premise is gone. The read-only answers are `status`, the logs, and the linter.
+  const dry = await pibar(["ask", "--dry-run"]);
+  assert.equal(dry.status, 7, "a dry run ran the gate and wrote a file while the box was held");
+  assert.match(dry.stdout, /HELD/);
+  assert.equal(verbs().length, before, "and it still did not touch the engine on the way out");
 });
 
 test("past the restore bound pibar gives up instead of looping", async () => {

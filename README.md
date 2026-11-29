@@ -42,8 +42,8 @@ lease stops a conductor mid-swap rather than letting it fight the guard.
 invariants of the record: `state.py`'s docstring and `job_prune` say what each forbids,
 where it is enforced, and the defect class that put it there.
 
-The human keeps the switches: **`pibar hold "why"`** makes every verb refuse (a dry run
-still works), **`pibar stop-jobs`** boots out every job without touching an engine, and the
+The human keeps the switches: **`pibar hold "why"`** makes every verb refuse, `ask --dry-run`
+included (it runs the gate), and **`pibar stop-jobs`** boots out every job, and the
 exit rule spends a **bound declared on the request** (`request.attempts_max`,
 `PIBAR_ATTEMPTS` 3) before it logs `GIVE UP` for good. An engine on neither leg is
 `NOT MINE TO STOP`, reported rather than replaced.
@@ -97,7 +97,7 @@ missing `finish` extension; `--mode forward` on a role that may not go forward i
 The full list is the header of `bin/pibar`, and `pibar help` prints the defaults. The two
 that change what a test can prove: `PIBAR_CTL` is **prepended to PATH**, which is how the
 suite shadows `ps`, `tmux`, `lsof`, `vm_stat` and the engine launcher at once, and
-`PIBAR_SUBMIT=none|plist` submits nothing (`none` is what `--dry-run` uses).
+`PIBAR_SUBMIT=none|plist` submits nothing (`none` is what the suites run with).
 
 State and log live in `$PIBAR_HOME`, default `~/Library/Application Support/pibar`,
 **outside the working tree**: `git clean -fdx` deletes ignored files, and a clean during a

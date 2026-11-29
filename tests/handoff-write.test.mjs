@@ -728,10 +728,14 @@ test("pibar help still prints the whole verb list, both handoff modes included",
   // finds out until they are reading help at 2 a.m. for a verb that is not in it.
   const h = spawnSync(PIBAR, ["help"], { cwd: REPO, encoding: "utf8", env: process.env });
   assert.equal(h.status, 0, h.stderr);
-  assert.match(h.stdout, /^  pibar ask \[--dry-run\]/m);
+  assert.match(h.stdout, /^  pibar ask \[--dry-run\] \[--print\]/m,
+               "ask's usage line, or a new flag is not in help");
   assert.match(h.stdout, /^  pibar handoff \[--repo DIR\] FILE\|-\|example/m);
   assert.match(h.stdout, /^  pibar handoff --body FILE\|-/m);
   assert.match(h.stdout, /self-lint, write, record — the measures run HERE/);
+  // The LAST line of the block, restated whenever the block grows: this is the pin that fails
+  // when `usage()`'s `sed` range stops short of the header it is printing.
+  assert.match(h.stdout, /EXECUTES NOTHING: the READINGS come from the write path/);
 });
 
 test("a flag with no value is a bad call, not a crash", () => {

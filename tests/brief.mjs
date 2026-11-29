@@ -60,9 +60,10 @@ export function bodyAt(dir, name = "BRIEF.md") {
 
 /**
  * The argv the suites' body-less `ask` sites become: `--task <the default body>`, and
- * nothing else. A call that already names a brief (`--task`, `--handoff`) or that touches
- * nothing (`--dry-run`, where the missing brief is legal) is passed through untouched, so
- * the helper provisions the old sites and never overrules a case that chose its own brief.
+ * nothing else. A call that already names a brief (`--task`, `--handoff`) or that means to
+ * have none (`--dry-run`, where a missing brief is legal and NOTHING is composed — the dry run
+ * that writes is the one that names its own `--task`) is passed through untouched, so the
+ * helper provisions the old sites and never overrules a case that chose its own brief.
  */
 export function withBrief(args, body) {
   if (args[0] !== "ask") return args;

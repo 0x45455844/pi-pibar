@@ -18,18 +18,19 @@
  *     chosen, before a swap that may not happen at all. So the PREVIEW calls `measure.py
  *     rung`, which walks the same three rungs in the same order and executes NONE of them.
  *     The pin is a declared measure whose command is `touch <file>`: the file is NOT there
- *     after a dry run.
+ *     after a dry run that has no brief to compose.
  *
- * Since T4b.3c2b-ii the two halves of that sentence are different verbs. A dry run only
- * previews, so the marker stays absent; a REAL `ask` composes the handoff it records, and the
- * composition takes the readings — so the marker is THERE afterwards, with the stamp on it.
- * "The preview runs nothing" and "`ask` measures nothing" are not the same claim, and only
- * the first one is true.
+ * Since T4b.3c2b-ii the two halves of that sentence are different verbs, and since T4b.3c3
+ * there are three calls to tell apart: a BODY-LESS dry run composes nothing, so it previews and
+ * its marker stays absent; a dry run WITH a brief writes `handoff/dry-<id>.md`, and §4 is a
+ * READING, so its measure runs; and so does the REAL `ask`, which composes the handoff it
+ * records. "The preview runs nothing" and "`ask` measures nothing" are not the same claim, and
+ * only the first one is true of a call that writes.
  *
  * What the preview CANNOT say is what §4 would contain — a §4 line is a reading with a
  * stamp, and a stamp is the time a command finished — so it names the command and prints no
- * line. The contrast case is in the last test: the SAME measure through `ladder` DOES create
- * the file, because that is the verb the pen calls when a gate is meant to be run.
+ * line. The call that WRITES can, and does: a dry run logs §4's lines once its commands have
+ * finished, which is the half of the handoff a preview was never able to show.
  *
  * The fixture repos carry a `.gate` and a commit (`tests/brief.mjs`): §4 has to be FILLABLE
  * for a handoff to be written at all, and §0's `scope:` is the repo's HEAD. `mkRepo(null)`
@@ -296,23 +297,33 @@ test("the preview names the declared rung and the command it would run", async (
   assert.match(log, /would run \[gate\]: `npm test`/, log);
 });
 
-test("the preview does not run, and the write does: one measure, two verbs, one file between them", async () => {
-  // `touch` is the command, so the proof is the file, and the two verbs give opposite
-  // answers about it for opposite reasons:
+test("the preview runs nothing; every ask that WRITES a handoff runs the measure", async () => {
+  // `touch` is the command, so the proof is a file, and the three calls answer it three ways:
   //
-  //   * the DRY RUN previews. It names the command and executes nothing, so the marker is
-  //     absent — a preview that ran a four-minute gate is not a preview;
-  //   * the REAL `ask` composes the handoff it records, and §4 is a READING: the ladder runs
-  //     the declared measure, stamps it, and the file is THERE afterwards. Since c2b-ii the
-  //     live ask is a writer, and a handoff whose §4 names a reading no process took is the
-  //     fiction the whole write path exists to prevent.
+  //   * the BODY-LESS dry run has nothing to compose, so the write path never runs: it names
+  //     the command and executes nothing, and its marker stays absent. A preview that ran a
+  //     four-minute gate is not a preview;
+  //   * the dry run WITH a brief WRITES a handoff, and §4 is a READING, so its measure runs
+  //     and its marker is THERE (T4b.3c3: the dry run that fills §4 is the one that takes it);
+  //   * the REAL `ask` composes the handoff it records, and its marker is there too. Since
+  //     c2b-ii the live ask is a writer, and a handoff whose §4 names a reading no process
+  //     took is the fiction the whole write path exists to prevent.
   const repo = mkRepo();
+  const previewMarker = join(root, "preview-none-marker");
+  const preview = await pibar(["ask", "--dry-run", "--repo", repo,
+                               "--measure", `make::touch ${previewMarker}`]);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.ok(/rung: declared/.test(readLog(requestId(preview.stdout), true)));
+  assert.equal(existsSync(previewMarker), false,
+               "the body-less preview EXECUTED the declared measure");
+
+  resetHome();
   const dryMarker = join(root, "preview-dry-marker");
-  const dry = await pibar(["ask", "--dry-run", "--repo", repo,
-                           "--measure", `make::touch ${dryMarker}`]);
-  assert.equal(dry.status, 0, dry.stderr);
-  assert.ok(/rung: declared/.test(readLog(requestId(dry.stdout), true)));
-  assert.equal(existsSync(dryMarker), false, "the dry run EXECUTED the declared measure");
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile,
+                           "--measure", `make::touch ${dryMarker}`], { brief: false });
+  assert.equal(dry.status, 0, `${dry.stdout}${dry.stderr}`);
+  assert.equal(existsSync(dryMarker), true,
+               "a dry run wrote a handoff whose §4 names a reading no process took");
 
   resetHome();
   const liveMarker = join(root, "preview-live-marker");
@@ -333,18 +344,31 @@ test("the preview does not run, and the write does: one measure, two verbs, one 
   assert.equal(readState(id).request.measure["1"], `make::touch ${liveMarker}`);
 });
 
-test("the preview prints no §4 line, because no reading exists yet", async () => {
+test("the preview prints no §4 line; the dry run that writes one prints it", async () => {
   // A §4 line is a reading with a stamp, and a stamp is the time a command finished. A
   // preview that printed one would be the tool writing down a measurement that did not
   // happen — the exact fiction §4's stamp rule exists to make impossible.
+  //
+  // The dry run that HAS a brief is not a preview of that section: it runs the measure to fill
+  // the file, and its log prints the lines the file carries — which is the half the preview
+  // could never show, and the reason anyone runs a dry run before a swap.
   const repo = mkRepo();
-  const dry = await pibar(["ask", "--dry-run", "--repo", repo,
-                           "--measure", "unit::printf hello"]);
-  assert.equal(dry.status, 0, dry.stderr);
+  const bare = await pibar(["ask", "--dry-run", "--repo", repo,
+                            "--measure", "unit::printf hello"]);
+  assert.equal(bare.status, 0, bare.stderr);
+  const preview = readLog(requestId(bare.stdout), true);
+  assert.doesNotMatch(preview, /at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/,
+                      `a preview printed a stamped §4 line:\n${preview}`);
+  assert.doesNotMatch(preview, /-> exit /, `a preview printed a reading:\n${preview}`);
+
+  resetHome();
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile,
+                           "--measure", "unit::printf hello"], { brief: false });
+  assert.equal(dry.status, 0, `${dry.stdout}${dry.stderr}`);
   const log = readLog(requestId(dry.stdout), true);
-  assert.doesNotMatch(log, /at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/,
-                      `a preview printed a stamped §4 line:\n${log}`);
-  assert.doesNotMatch(log, /-> exit /, `a preview printed a reading:\n${log}`);
+  assert.match(log, /-> exit /, `the dry run logged no reading for the measure it ran:\n${log}`);
+  assert.match(log, /at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/,
+               `the §4 lines in the dry log carry no stamp:\n${log}`);
 });
 
 test("the preview still answers the rungs it shares with the writer, identically", async () => {
@@ -378,6 +402,10 @@ test("a measure naming an engine verb is refused before the record is written", 
 });
 
 test("a dry run with measures writes no state file", async () => {
+  // The record is what makes a request, and a dry run makes none. It DOES write a handoff when
+  // it has a brief (ask-handoff.test.mjs puts those bytes through `handoff.py check`), and the
+  // receipt beside it — `state/` stays empty either way, which is the whole difference between
+  // this call and the live one.
   const repo = mkRepo();
   const dry = await pibar(["ask", "--dry-run", "--repo", repo, "--measure", "unit::true"]);
   assert.equal(dry.status, 0, dry.stderr);

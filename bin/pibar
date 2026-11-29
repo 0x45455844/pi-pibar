@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] (--task BODY | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure]
+#   pibar ask [--dry-run] [--print] (--task BODY | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure]
 #   ask WRITES the brief, and one of the two is required (`--dry-run` excepted): `--task` is
 #   the BODY (§1/§2/§3/§5/§6 — no §0, no §4) composed on the pen's ONE write path into
 #   $PIBAR_HOME/handoff/<request-id>.md plus its receipt, and `--handoff` ADOPTS a handoff a
 #   hand already wrote. Not both: one brief, one answer. Either way the leg's brief is the
 #   RESOLVED handoff — there is no task-file path and no brief to type into the pane.
+#   --dry-run WRITES TOO, at handoff/dry-<id>.md with its receipt and its log: §4 is a READING,
+#   so the dry run RUNS the measures, and it is REFUSED while held. It writes no state file and
+#   submits no job. With NO brief it composes nothing, so it runs nothing and writes nothing —
+#   that call is the preview. --print dumps to stdout whatever brief the call produced.
 #   A refused compose writes NOTHING (no state file, no job) and is ask's exit code:
 #   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt
 #   pibar run   <id>     the detached one-shot: advances the phase machine
@@ -25,7 +29,7 @@
 #   waives the SEND for that request, never the write — the pen writes nothing it refuses
 #   ask RECORDS every --measure as request.measure.N (one key per flag, in the order typed)
 #   and PREVIEWS the rung with `measure.py rung`, which names the commands it WOULD run and
-#   EXECUTES NOTHING: a preview that ran the gate is not a preview
+#   EXECUTES NOTHING: the READINGS come from the write path, never from the preview
 #
 # Schema B (spike P3, Decided 11/13): BOTH legs are provider `Splash` on :8100 —
 # one server, weights swapped. EM is the main leg (…Flash-Next…), ED the delegate
@@ -1393,7 +1397,7 @@ cmd_unhold() {
 
 cmd_ask() {
   WHO="ask"
-  local dry=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}"
+  local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}"
   local mode=return handoff="" no_measure="" arg spec
   # The declared measurements, in the order typed, and the two argument lists built from
   # them: `--measure` for the resolver, `request.measure.N=` for the record. Bash 3.2 with
@@ -1406,6 +1410,9 @@ cmd_ask() {
     shift
     case "$arg" in
       --dry-run) dry=1 ;;
+      # Dump the brief this call produced to stdout, after the log lines. Opt-in: a handoff is
+      # a page of text and the log already names the path, so it never prints unasked.
+      --print) print_out=1 ;;
       --role) role="$1"; shift ;;
       --task) task="$1"; shift ;;
       --handoff) handoff="$1"; shift ;;
@@ -1471,8 +1478,9 @@ cmd_ask() {
   # A request with no brief has no job, and `ask` says so BEFORE stopping EM: `run` refuses
   # an empty `request.handoff_file` at the boundary, so the alternative is a swap that dies
   # after the first engine verb to answer an argument that was wrong at the keyboard.
-  # `--dry-run` is excepted — it touches nothing, and it is how you see what an ask WOULD
-  # compose.
+  # `--dry-run` is excepted: with no brief there is nothing to COMPOSE, so that call writes
+  # nothing (see the `NONE` branch below) and is the rung preview, which is what you reach for
+  # to see what an ask WOULD do before you give it a body.
   if [ -z "$task" ] && [ -z "$handoff" ] && [ "$dry" != 1 ]; then
     echo "pibar ask: wants --task BODY (the handoff is composed from it) or --handoff FILE" >&2
     echo "  (adopt a handoff that is already written). The leg's brief is a handoff: there is" >&2
@@ -1511,9 +1519,12 @@ cmd_ask() {
   case "$prof_dl" in "" | *[!0-9]*) prof_dl="" ;; esac
   [ -n "$deadline" ] || deadline="${prof_dl:-$DEADLINE_S}"
 
-  # Held means a human decided pibar is the problem. A dry run touches nothing, so it
-  # stays available: it is how you find out WHY it is held.
-  held && [ "$dry" != 1 ] && return 7
+  # Held means a human decided pibar is the problem. A dry run is NOT the exception it was:
+  # since T4b.3c3 it runs the repo's gate and writes a handoff, so it is a verb like every
+  # other one and `hold` refuses it. The read-only answers are still there — `pibar status`,
+  # the last request's log, and `pibar handoff FILE` (the linter, which writes nothing) — and
+  # `pibar unhold` is one keystroke.
+  held && return 7
   # One file, one swap in flight, ever — enforced, not just written down. A second
   # ask would put two conductors and two guards on one engine, and the second
   # `lease_take` would silently steal the first's lease.
@@ -1532,10 +1543,15 @@ cmd_ask() {
 
   ID="r-$(date +%Y-%m-%d-%H%M%S)"
   STATE_FILE="$STATE_DIR/$ID.json"
+  # A dry run writes a handoff too, and everything it produces is named `dry-<id>` so it can
+  # never be mistaken for a sent one: §0's `id:`, the `.md`, and the `.json` receipt are ONE
+  # thing named three ways (the pairing `publish.py` insists on), and the log beside them
+  # already was. The live path keeps the bare id, because that one IS the request.
+  local hid hout
   if [ "$dry" = 1 ]; then
-    LOG="$LOG_DIR/dry-$ID.log"
+    hid="dry-$ID"; hout="$HOME_DIR/handoff/dry-$ID.md"; LOG="$LOG_DIR/dry-$ID.log"
   else
-    LOG="$LOG_DIR/$ID.log"
+    hid="$ID"; hout="$HOME_DIR/handoff/$ID.md"; LOG="$LOG_DIR/$ID.log"
   fi
   mkdir -p "$STATE_DIR" "$LOG_DIR" "$HOME_DIR/result"
   local result_file="$HOME_DIR/result/$ID.md"
@@ -1552,17 +1568,18 @@ cmd_ask() {
   log "plan:"
   # The brief first, because it is the one artifact this verb WRITES: the leg reads this file
   # and `run` asks the linter about it, so the path is worth naming before the engine verbs
-  # that follow it. A dry run says "compose" and writes nothing — the id is the same id, so
-  # the path a dry run prints is the path the real call would use.
+  # that follow it. A dry run names the `dry-<id>` path it will actually write, not the path
+  # the live call would use — the two are different files on purpose.
   if [ -n "$handoff" ]; then
     log "  brief: adopt $handoff  # the leg reads it; \`run\` asks the linter about it again"
   elif [ -n "$task" ]; then
-    log "  brief: compose $HOME_DIR/handoff/$ID.md from $task, receipt beside it"
+    log "  brief: compose $hout from $task, receipt beside it"
     log "         # §0 from this call and the repo's HEAD, §4 from the rung below"
   else
     # Reachable only in a dry run — a live call with no brief is refused above. Say there is
     # no brief rather than naming an empty path as one: a plan that prints `from ,` describes
-    # a call that would never write a byte.
+    # a call that would never write a byte, and with nothing to compose the measures below are
+    # named and NOT run.
     log "  brief: NONE — a live call wants --task BODY or --handoff FILE"
   fi
   log "  $(cmd_stop)                                  # EM down"
@@ -1637,11 +1654,6 @@ cmd_ask() {
   # parent.cwd and the exit rule prints, so preview and resume line cannot disagree.
   log "RESUME  $resume_preview   # cwd=$PWD  EM=$PROVIDER/$id@$HOST:$PORT"
 
-  if [ "$dry" = 1 ]; then
-    log "DRY RUN — no state file, no handoff written, no launchd job, no engine was touched"
-    return 0
-  fi
-
   # --- the brief, composed HERE on the pen's ONE write path --------------------
   #
   # `ask` is a writer now, and it writes through `handoff_commit` — the same path the pen
@@ -1657,14 +1669,16 @@ cmd_ask() {
   # state file, no job, no handoff, and no receipt.
   #
   # The CALLER owns the id and the `--out` default, and here both are ask's: `r-<ts>` names
-  # §0, `$PIBAR_HOME/handoff/r-<ts>.md`, and the `.json` receipt beside it.
+  # §0, `$PIBAR_HOME/handoff/r-<ts>.md`, and the `.json` receipt beside it; a dry run takes the
+  # same path with the `dry-` name, because a preview that writes nothing shows only what a
+  # preview can show, and §4 is a reading.
   #
   # What reaches `publish.py` is `--scope`, `--measure=…` and `--no-measure` and NOTHING
   # else — never `--body`: `handoff_commit` puts its own `--body` BEFORE the args it forwards
   # and argparse takes the LAST of a repeated flag, so a forwarded `--body` would outrank the
   # body this call was handed as its positional.
-  local crc=0 hscope="" compose_err="$HOME_DIR/ask-compose.err"
-  if [ -z "$handoff" ]; then
+  local crc=0 hscope="" wrote="" compose_err="$HOME_DIR/ask-compose.err"
+  if [ -z "$handoff" ] && [ -n "$task" ]; then
     # §0's `scope:` is the commit under review, `handoff.py` refuses an empty one, and `ask`
     # has no `--scope` flag: HEAD is the answer, taken HERE and not in `compose.py` (frozen,
     # and it would scope the pen's verb too). Nothing is invented for a repo with no commit:
@@ -1672,9 +1686,9 @@ cmd_ask() {
     # line naming the command that failed — no second scope rule in bash.
     hscope=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null) || hscope=""
     [ -n "$hscope" ] || log "  ! scope: \`git -C $repo rev-parse --short HEAD' answered nothing — the handoff would carry no scope:, and the linter refuses that"
-    log "handoff: composing $HOME_DIR/handoff/$ID.md from the body $task"
-    handoff_commit "$ID" "$task" "$repo" "$role" "$session" "$deadline" \
-      "$HOME_DIR/handoff/$ID.md" \
+    log "handoff: composing $hout from the body $task"
+    handoff_commit "$hid" "$task" "$repo" "$role" "$session" "$deadline" \
+      "$hout" \
       ${hscope:+--scope=$hscope} \
       ${margs[@]+"${margs[@]}"} ${no_measure:+--no-measure} 2>"$compose_err" || crc=$?
     if [ "$crc" != 0 ]; then
@@ -1709,11 +1723,17 @@ cmd_ask() {
     # The RESOLVED path, from the writer that wrote it — the same string the receipt records,
     # so the pane, the boundary and the receipt cannot name different files.
     handoff="$HANDOFF_FILE"
+    wrote="$HANDOFF_FILE"
     # NOT `HANDOFF  …`: `run`'s boundary logs `HANDOFF  ok sections=…` into THIS SAME log
     # file and the suites grep for it, so a same-shaped line here would make that pin pass
     # vacuously — a leg that never reached the boundary would look like one that passed it.
     log "wrote $HANDOFF_FILE ($HANDOFF_BYTES bytes)  $HANDOFF_VERDICT"
     log "receipt $HANDOFF_RECEIPT  §4 stamped $HANDOFF_STAMP"
+  elif [ -z "$handoff" ]; then
+    # Only a dry run reaches here: a live call with no brief is refused at the top of the
+    # verb. Nothing is composed, so the write path does not run — and with it the measures, so
+    # a body-less dry run is the PREVIEW it always was: it names the rung and takes no reading.
+    log "  ! nothing to compose: a dry run with no --task writes no handoff and runs no measure"
   else
     # The adopted rung: another hand wrote the file, so `ask` resolves the path with the same
     # two calls `publish.py` makes on the value it writes (`abspath(expanduser(...))`) before
@@ -1721,6 +1741,44 @@ cmd_ask() {
     # means whatever cwd reads it later — the property c2a pinned as raw and this commit
     # changes, moving the assertion that pinned it.
     handoff=$("$PY" -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$handoff")
+  fi
+
+  # `--print` dumps the brief the leg will read — the composed bytes or the adopted file — after
+  # the log lines that name it. It is the artifact rather than a summary of it, so what the
+  # operator reads is what the boundary will lint: §4's readings included, which is the half a
+  # preview could never show. The live path prints HERE, the last moment the box is still yours;
+  # the dry run prints at the end of its log, below, so the brief is the last thing on screen.
+  [ "$dry" = 1 ] || print_brief "$print_out" "$handoff"
+
+  # The dry run stops HERE, and what it stops before is the record and the box: no
+  # `state.py new`, no `job_submit`, no engine verb. It is not the read-only preview it was:
+  # it has just run the measures and written a handoff, and the log says so in those words —
+  # the old line claimed it "touched nothing", which stopped being true the day §4 became a
+  # reading this verb had to take.
+  if [ "$dry" = 1 ]; then
+    # §4's lines, in the log. The preview above could NAME the commands and print no line, and
+    # by now the commands have finished, so the lines the file carries can be shown: this is
+    # what a dry run is for, and it is the part a live call leaves in the file. Read back
+    # through the LINTER's own section parse — where §4 starts and ends is `handoff.py`'s rule,
+    # and a `sed` range here would be a second copy of it.
+    if [ -n "$wrote" ]; then
+      local s4 sline
+      s4=$(handoff_state_lines "$wrote" 2>/dev/null)
+      if [ -n "$s4" ]; then
+        log "§4 as written:"
+        printf '%s\n' "$s4" | while IFS= read -r sline; do log "  $sline"; done
+      fi
+    fi
+    if [ -n "$wrote" ]; then
+      log "DRY RUN — wrote $wrote and its receipt; no state file, no launchd job, no engine verb"
+    elif [ -n "$handoff" ]; then
+      log "DRY RUN — adopted $handoff as written; nothing written, no state file, no job, no engine verb"
+    else
+      log "DRY RUN — no brief to compose, so nothing was written; no state file, no job, no engine verb"
+    fi
+    # Last, so the brief is the thing on the screen when the log stops scrolling.
+    print_brief "$print_out" "$handoff"
+    return 0
   fi
 
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
@@ -2316,8 +2374,45 @@ handoff_commit() {
   return 0
 }
 
+# §4's body lines, read back out of a handoff through the LINTER's own section parse. Asked
+# of `handoff.py` rather than cut with `sed -n '/^## 4/,/^## /p'` for the reason every other
+# rule in this file has one owner: where a section starts and ends is the checker's rule, and
+# a second implementation in bash is the copy that goes stale the week the shape moves.
+handoff_state_lines() { # file -> §4's lines, one per line
+  "$PY" - "$LIB" "$1" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import handoff as H
+
+lines = open(sys.argv[2], encoding="utf-8").read().splitlines()
+_fields, start = H.parse_front_matter(lines)
+sections, _extras = H.parse_sections(lines, start)
+state = sections.get(4) or {"body": []}
+for _lineno, line in state["body"]:
+    # A blank line is the gap the section parse walks over, not a line of §4: printed, it puts
+    # an empty entry in the middle of the list a reader is trying to count.
+    if line.strip():
+        print(line)
+PY
+}
+
+# `--print`: dump the brief to stdout, or say there is nothing to dump. A function because the
+# two verbs print it at different moments — the dry run prints last, after the log lines the
+# brief belongs to, and the live path prints where the write happened, before the box is
+# stopped — while the ANSWER (the bytes, or the line saying there are none) is one rule.
+print_brief() { # print_flag, file
+  [ "$1" = 1 ] || return 0
+  if [ -n "$2" ] && [ -r "$2" ]; then
+    printf '%s\n' "----- brief: $2 -----"
+    cat -- "$2"
+  else
+    log "  ! --print: nothing to print — this call wrote no handoff and adopted none"
+  fi
+}
+
 usage() {
-  sed -n '4,28p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,32p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

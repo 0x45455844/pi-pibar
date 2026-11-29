@@ -16,9 +16,10 @@
  *   * two briefs for one leg: `--task` and `--handoff` are two answers to one question and
  *     the call is refused (the same shape as the `--measure` + `--handoff` refusal);
  *   * a leg with no brief: `ask` refuses the call before it stops anything (`--dry-run`
- *     excepted, because a dry run touches nothing), and `run` refuses a record that names no
- *     handoff before its first engine verb — the task-file fallback is deleted, so an empty
- *     `request.handoff_file` is a record `ask` did not write, not a leg to launch;
+ *     excepted, and a body-less dry run writes nothing because there is nothing to compose),
+ *     and `run` refuses a record that names no handoff before its first engine verb — the
+ *     task-file fallback is deleted, so an empty `request.handoff_file` is a record `ask` did
+ *     not write, not a leg to launch;
  *   * a refusal with no address: the exit code is the write path's, unflattened — 1 says the
  *     linter refused the BODY, 2 says the call is bad, and folding them would cost the
  *     operator the sentence that says which one to fix.
@@ -38,7 +39,7 @@ import { join, resolve, isAbsolute } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 
 import { startFakeEngine } from "./fake-engine.mjs";
-import { askableRepo, bodyAt, withBrief } from "./brief.mjs";
+import { askableRepo, bodyAt, initRepo, withBrief } from "./brief.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
 const PIBAR = join(REPO, "bin", "pibar");
@@ -434,13 +435,128 @@ test("ask refuses a call that names no brief, and --dry-run stays available", as
   assert.deepEqual(recorded(), [], "a body-less ask still recorded a request");
   assert.deepEqual(swapVerbs(), [], "and still stopped the box to say no");
 
-  // A dry run touches nothing, so it stays available: it is how you find out what an ask
-  // WOULD compose before you commit to the swap.
+  // A body-less dry run stays available and writes NOTHING: with no body there is nothing to
+  // compose, so the write path never runs and the call is the rung preview it always was. It
+  // is the exception to the rule above rather than a hole in it — the dry run that HAS a brief
+  // writes, and the next case is about that file.
   const dry = await pibar(["ask", "--dry-run", "--repo", repo], { brief: false });
   assert.equal(dry.status, 0, dry.stdout + dry.stderr);
   assert.match(readLog(requestId(dry.stdout), true), /DRY RUN/);
   assert.deepEqual(recorded(), [], "a dry run wrote a state file");
   assert.equal(existsSync(join(home, "handoff")), false, "a dry run wrote a handoff");
+});
+
+test("a dry run WITH a brief emits the handoff, and the frozen checker accepts the bytes", async () => {
+  // T4b.3c3: `--dry-run` is not a preview OF a write, it IS the write — at a name that cannot
+  // be mistaken for a sent one. §4 is a READING, so the only dry run that can fill it is one
+  // that takes it: the measures run HERE, pre-swap, while the box still answers.
+  //
+  // What the emitted file has to be is one thing: the bytes the boundary will accept. The
+  // checker below is the SAME frozen program `run` asks at the swap, asked here about the file
+  // this verb wrote — a dry run whose handoff fails `check` advertises a brief the leg refuses,
+  // which is the one promise a preview is not allowed to break.
+  const repo = mkRepo();
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile],
+                          { brief: false });
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  const id = requestId(dry.stdout);
+  const file = join(home, "handoff", `dry-${id}.md`);
+
+  // The path is in the log, in the writer's own words: a run you did not watch is read back
+  // from its log, and "it wrote a handoff" without an address is not an address.
+  assert.ok(readLog(id, true).includes(`wrote ${file} (`),
+            `the dry log does not name the file it wrote:\n${readLog(id, true)}`);
+
+  const text = readFileSync(file, "utf8");
+  // §0's `id:`, the `.md`, and the `.json` receipt are ONE thing named three ways, and the
+  // name is the dry one: a dry run must never be able to take the live request's path.
+  assert.ok(text.includes(`id: dry-${id}`), `§0's id is not the file's:\n${text}`);
+  assert.match(text, /^- inherited: \.gate/m, `§4 did not come from the repo's gate:\n${text}`);
+
+  // THE GATE. `handoff.py check` over the emitted bytes, in the repo their pointers point into.
+  const checked = spawnSync(PY, [join(REPO, "lib", "handoff.py"), "check", file, "--repo", repo],
+                            { encoding: "utf8" });
+  assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`);
+
+  // The receipt beside it, naming the same resolved path: one write path, receipt included,
+  // whatever verb is holding the pen.
+  const receipt = readReceipt(`dry-${id}`);
+  assert.equal(receipt.handoff.path, file, "the receipt receipts a different file");
+  assert.equal(Number(receipt.handoff.bytes), readFileSync(file).length,
+               "the receipt's byte count is not the file's");
+
+  // And the two things a dry run does NOT produce: the record and the jobs. An empty `state/`
+  // is the whole difference between this and a live ask, and the box was never touched.
+  assert.deepEqual(recorded(), [], "a dry run wrote a state file");
+  assert.deepEqual(swapVerbs(), [], "a dry run stopped or started the engine");
+  assert.equal(served(), EM, "the box still serves the main leg");
+});
+
+test("a dry run refuses what the live call would refuse, at the same exit code", async () => {
+  // The dry run's whole claim is "this is what the real call does", and a call that answers 0
+  // where the live one answers 1 is not a preview of it. A repo with a HEAD and NO gate has no
+  // rung to fill §4, so the write path refuses — and the dry run refuses with it, at the same
+  // code, with the same reasons, and still writes nothing.
+  const bare = join(root, `repo-gateless-${(tick += 1)}`);
+  mkdirSync(bare, { recursive: true });
+  writeFileSync(join(bare, "README.md"), "# Fixture\n\nThe repo under review.\n");
+  initRepo(bare);
+
+  const dry = await pibar(["ask", "--dry-run", "--repo", bare, "--task", bodyFile],
+                          { brief: false });
+  const live = await pibar(["ask", "--repo", bare, "--task", bodyFile], { brief: false });
+  assert.equal(dry.status, live.status, `dry answered ${dry.status}, live ${live.status}:\n${dry.stdout}`);
+  assert.equal(dry.status, 1, `an empty §4 is the linter's answer, not a bad call:\n${dry.stdout}`);
+  assert.match(dry.stdout, /REFUSED  the handoff was refused \(exit 1\)/);
+
+  // Refused means refused, on both paths: no handoff, no receipt, no record.
+  assert.equal(existsSync(join(home, "handoff")), false, "a refused dry run wrote a handoff");
+  assert.deepEqual(recorded(), [], "a refused ask wrote a state file");
+});
+
+test("--print dumps the brief to stdout; with no brief there is nothing to dump", async () => {
+  // The flag exists because §4's readings are the part the log lines cannot show, and the
+  // file is a page of text: the log names the path, `--print` shows the artifact.
+  const repo = mkRepo();
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile, "--print"],
+                          { brief: false });
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  const file = join(home, "handoff", `dry-${requestId(dry.stdout)}.md`);
+  assert.ok(dry.stdout.includes(readFileSync(file, "utf8").trim()),
+            `--print did not dump the brief it wrote:\n${dry.stdout}`);
+
+  // The body-less dry run has no brief to dump, and says so instead of printing an empty block
+  // that reads like a brief with nothing in it.
+  resetHome();
+  const bare = await pibar(["ask", "--dry-run", "--repo", repo, "--print"], { brief: false });
+  assert.equal(bare.status, 0, bare.stdout + bare.stderr);
+  assert.match(bare.stdout, /--print: nothing to print/);
+  assert.equal(bare.stdout.includes("## 1. TASK"), false, "a body-less dry run printed a brief");
+
+  // The LIVE verb prints too: the brief is written before anything is stopped, so "show me
+  // what you are about to send" is answerable on the way to a swap, not only on a dry run.
+  resetHome();
+  const live = await pibar(["ask", "--repo", repo, "--print"]);
+  assert.equal(live.status, 0, live.stdout + live.stderr);
+  const liveFile = readState(requestId(live.stdout)).request.handoff_file;
+  assert.ok(live.stdout.includes(readFileSync(liveFile, "utf8").trim()),
+            `--print did not dump the brief the request now names:\n${live.stdout}`);
+});
+
+test("a dry run that ADOPTS a handoff writes nothing, and says which brief it read", async () => {
+  // The adopted brief is already written — by another hand — so this call has nothing to
+  // compose and nothing to measure: no file, no receipt, no rung run. The log says WHICH of
+  // the three dry-run endings this is, because "DRY RUN" alone does not answer the question
+  // the operator is actually asking, which is "did it write anything".
+  const repo = mkRepo();
+  const file = goodHandoff();
+  const dry = await pibar(["ask", "--dry-run", "--repo", repo, "--handoff", file],
+                          { brief: false });
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.match(readLog(requestId(dry.stdout), true), /DRY RUN.*adopted/);
+  assert.equal(existsSync(join(home, "handoff")), false, "an adopted dry run wrote a handoff");
+  assert.deepEqual(recorded(), [], "a dry run wrote a state file");
+  assert.deepEqual(swapVerbs(), [], "a dry run stopped or started the engine");
 });
 
 // ------------------------------------------------------------------- the dead path
