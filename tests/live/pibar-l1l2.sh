@@ -43,10 +43,19 @@
 #
 # Usage — from a window in SM's tmux session, not SM's own pane.
 #   tests/live/pibar-l1l2.sh --check     read-only: what the box looks like now
-#   tests/live/pibar-l1l2.sh --dry       the whole plan, no engine verb, no job
+#   tests/live/pibar-l1l2.sh --dry       the plan AND the write: no engine verb, no job, no
+#                                        state file. Since T4b.3c3 a dry run that names a
+#                                        --task RUNS its measures and writes its own
+#                                        handoff/dry-<id>.md + receipt, and the dry verdict
+#                                        below reads both of those back.
 #   tests/live/pibar-l1l2.sh             L1 then L2 (asks for `yes` first)
 #   tests/live/pibar-l1l2.sh --only L1   one gate
 #   options: --repo DIR (default ~/.tools/webuicat)  --session ID (the resume line)
+#            --body FILE (the leg's BODY: §1/§2/§3/§5/§6. Default: the machinery brief this
+#                script writes beside its log. Pass your own for a real review round.)
+#            --measure L::CMD (the reading §4 carries. Default live-gate::printf ok: the pen
+#                writes nothing over a repo whose §4 cannot be filled, and the default repo
+#                has no `.gate` and no package.json, so rung 2 cannot answer.)
 #            --yes (skip the prompt)  --timeout S (per phase, default 1500)
 #            --leg-deadline S (the delegate leg's budget, default 300)
 #            --no-sc1 (skip the prefix-cache block)  --sc1-tokens S (its prompt size,
@@ -83,6 +92,13 @@ STATE_PY="${PIBAR_STATE_PY:-$(dirname "$(dirname "$PIBAR_REAL")")/lib/state.py}"
 EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
 REPO="$HOME/.tools/webuicat"
 SESSION="${PI_SESSION_ID:-}"
+# The leg's BRIEF and its §4 reading. `ask` WRITES the brief since T4b.3c2b-ii and `--task`
+# names the BODY FILE (not the text: `leg_preflight` reads the path), so a call that names no
+# brief is a bad call — which is what killed every non-dry leg here. See `brief_write`.
+BRIEF=""
+MEASURE="live-gate::printf ok"
+# The id of the last `ask` this run made, so the next one cannot ask for the same file name.
+LAST_ASK_ID=""
 ONLY=""
 DRY=0
 CHECK=0
@@ -122,6 +138,8 @@ while [ $# -gt 0 ]; do
     --yes|-y)    ASSUME_YES=1; shift ;;
     --repo)      REPO="${2:-}"; shift 2 ;;
     --session)   SESSION="${2:-}"; shift 2 ;;
+    --body)      BRIEF="${2:-}"; shift 2 ;;
+    --measure)   MEASURE="${2:-}"; shift 2 ;;
     --timeout)   PHASE_TIMEOUT="${2:-}"; shift 2 ;;
     --leg-deadline) LEG_DEADLINE="${2:-}"; shift 2 ;;
     --no-sc1)    SC1=0; shift ;;
@@ -138,6 +156,15 @@ done
 case "$ONLY" in "" | L1 | L2) ;; *) die "--only takes L1 or L2" ;; esac
 case "$PHASE_TIMEOUT" in '' | *[!0-9]*) die "--timeout wants seconds" ;; esac
 case "$LEG_DEADLINE" in '' | *[!0-9]*) die "--leg-deadline wants seconds" ;; esac
+# A --body that does not exist is a swap paid for and a leg that opens on nothing, so it is
+# checked with the other arguments rather than at the ask. The measure is checked for the one
+# shape `measure.py` splits on: a spec with no `::` is legal there (an empty label) but leaves
+# the dry verdict with nothing to grep for, so this script wants its label.
+[ -z "$BRIEF" ] || [ -r "$BRIEF" ] || die "--body $BRIEF is not readable"
+case "$MEASURE" in *::?*) ;; *) die "--measure wants LABEL::COMMAND with a command (got '$MEASURE')" ;; esac
+# The command half is what §4 stamps (the label lives only in `request.measure.N`), and it is
+# what the dry verdict looks for in the written handoff.
+MEASURE_CMD="${MEASURE#*::}"
 
 mkdir -p "$RUN_DIR" || die "cannot write $RUN_DIR"
 # Keep the real terminal on 3/4: `--try-main` hands them back to pi, because a TUI
@@ -663,6 +690,75 @@ verdict_L2() { # id
 
 # ------------------------------------------------------------------ the phases
 
+# The leg's BODY, written beside the log so `request.task_file` names a file that still exists
+# when someone reads the record tomorrow.
+#
+# WHY this exists at all: since T4b.3c2b-ii `ask` composes the handoff from a body on the pen's
+# one write path, and a call naming none is refused exit 2 before an engine verb. The old
+# body-less `ask` here died on that, and `npm test` never noticed because a BODY-LESS DRY RUN
+# is legal and composes nothing — the half of the gate that kept passing was the half that had
+# stopped testing anything.
+#
+# The body is pointer-free and number-free for the reason `tests/brief.mjs` gives: the linter
+# resolves `file:line` and measurement-shaped numbers against `--repo`, and this body gets
+# composed in whatever repo `--repo` names.
+brief_write() {
+  if [ -n "$BRIEF" ]; then say "brief          $BRIEF (--body)"; return 0; fi
+  BRIEF="$RUN_DIR/pibar-l1l2-$TS-brief.md"
+  cat >"$BRIEF" <<'BRIEF_BODY' || die "cannot write the leg's body next to $OUT"
+## 1. TASK
+
+This leg tests the SWAP, not the repo. Prove that a delegate session opened on the delegate
+weights, read its brief, and closed itself.
+
+## 2. REASONING
+
+- The leg's brief is a handoff, and a handoff has two authors: the body is the SM's half and
+  §0 and §4 are the tool's, so a body that typed either is a collision the writer refuses.
+- §4 here is a reading the live gate declared, not a gate the repo owns: the repo under review
+  carries no gate of its own, and this leg is not here to test one.
+
+## 3. JOB
+
+- Read the front matter and §4, look at the repo from the outside, and answer in a few lines:
+  what §4 stamped, and what this repo is.
+- Call the finish tool with that answer. Do not start reviewing code: the leg's budget is the
+  machinery gate's, and a review round is a different task.
+
+## 5. RULINGS
+
+- Nothing is ruled here; the leg's answer is the finding.
+
+## 6. NEXT
+
+1. Read the RESULT this leg writes and judge the machinery, not the repo.
+BRIEF_BODY
+  say "brief          $BRIEF (the machinery brief; --body FILE overrides)"
+}
+
+# The dry leg is the WRITE PATH, not a picture of it. Since T4b.3c3 `ask --dry-run` runs the
+# declared measures (§4 is a reading, and a stamp is a time a command finished) and writes
+# handoff/dry-<id>.md with its receipt — so a dry run earns the compose and the rung, and the
+# two files are the evidence. The ABSENT state file is what says it stayed a dry run: the claim
+# pibar makes in its own log line, checked against the filesystem rather than re-read back.
+verdict_dry() { # name id
+  local name="$1" id="$2"
+  local h="$PIBAR_HOME_DIR/handoff/dry-$id.md"
+  hdr "$name dry verdict — $id (the write path, no engine verb)"
+  [ -f "$h" ];                            check "the composed handoff exists (handoff/dry-$id.md)" $?
+  [ -f "${h%.md}.json" ];                 check "its receipt exists beside it" $?
+  [ ! -e "$STATE_DIR/$id.json" ];         check "no state file — a dry run submits no request" $?
+  # `--repo` on the LINT, the same repo the write resolved against: §0's `scope:` sha is
+  # checked with `git cat-file` in `--repo`, so linting the composed bytes from any other
+  # directory refuses a handoff the pen wrote clean.
+  "$PIBAR" handoff --repo "$REPO" "$h" >/dev/null 2>&1
+  check "the frozen linter accepts the composed handoff" $?
+  grep -qF -- "$MEASURE_CMD" "$h" 2>/dev/null
+  check "§4 carries the declared reading (\`$MEASURE_CMD\`)" $?
+  grep -q 'DRY RUN — wrote' "$(req_log "dry-$id")" 2>/dev/null
+  check "the dry log names what it wrote, in those words" $?
+}
+
 run_phase() { # L1|L2
   local name="$1" out id rc fire=0
   [ "$name" = L2 ] && fire=1
@@ -671,7 +767,19 @@ run_phase() { # L1|L2
   # prefix, which means before `ask` submits: the run stops the engine the moment it
   # starts. It is read-only against the engine apart from the two warm requests.
   if [ "$name" = L1 ] && [ "$SC1" = 1 ] && [ "$DRY" = 0 ]; then sc1_pre; fi
-  set -- ask --repo "$REPO" --deadline "$LEG_DEADLINE"
+  # `ask` names the handoff off the CLOCK SECOND (`r-<%Y-%m-%d-%H%M%S>`), and the pen refuses to
+  # overwrite a handoff that already carries its receipt — so two legs started inside one second
+  # ask for ONE file and the second is refused. A live leg runs for minutes and cannot collide;
+  # a dry leg finishes inside its own second, so L2 always collided with L1. The gate waits for
+  # the clock to move on rather than deleting what the first leg wrote (this script deletes
+  # nothing), and the wait is on the live path too, where it costs a second and buys the same
+  # guarantee.
+  if [ -n "$LAST_ASK_ID" ]; then
+    while [ "$(date +%Y-%m-%d-%H%M%S)" = "${LAST_ASK_ID#r-}" ]; do sleep 1; done
+  fi
+  # The brief and its §4 ride on every leg, dry included: a dry leg that names a body is the
+  # write path, and that is the half of this gate T4b.3c3 made worth running.
+  set -- ask --repo "$REPO" --deadline "$LEG_DEADLINE" --task "$BRIEF" --measure "$MEASURE"
   [ -n "$SESSION" ] && set -- "$@" --session "$SESSION"
   [ "$DRY" = 1 ] && set -- "$@" --dry-run
 
@@ -685,8 +793,9 @@ run_phase() { # L1|L2
   fi
   id=$(req_id "$out")
   [ -n "$id" ] || die "$name: no request id in ask's output"
+  LAST_ASK_ID="$id"
   say "$name request: $id"
-  if [ "$DRY" = 1 ]; then say "$name (dry): no state file, no job, no engine verb"; return 0; fi
+  if [ "$DRY" = 1 ]; then verdict_dry "$name" "$id"; return 0; fi
   say "watching: $(req_log "$id")"
 
   if ! watch_phase "$id" "$fire" "$PHASE_TIMEOUT"; then
@@ -824,7 +933,8 @@ if [ "$DRY" = 0 ] && [ "$ASSUME_YES" = 0 ]; then
   [ "$ans" = yes ] || die "not started (you typed '$ans')"
 fi
 
-[ "$DRY" = 1 ] && ylw "DRY RUN: every verb below is a plan, not an act"
+brief_write
+[ "$DRY" = 1 ] && ylw "DRY RUN: every ENGINE verb below is a plan, not an act; the measures run"
 
 case "$ONLY" in
   L1) run_phase L1 ;;
