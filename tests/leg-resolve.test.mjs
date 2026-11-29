@@ -1,0 +1,579 @@
+/**
+ * PM1.a — a leg's triple comes from the DECLARATION, not from the word `Splash`.
+ *
+ * `lib/leg.py` is the first place pibar reads pi's `models.json`. Two claims hold
+ * this up and each has its own cases:
+ *
+ *   * EVERY declared provider resolves to its OWN triple and its OWN key command,
+ *     so "which provider is this leg" is answerable for the five this box declares
+ *     and not just for the one whose `*-ctl` the conductor used to hardcode;
+ *   * the DEFAULT leg — the one `bin/pibar` still runs — resolves to exactly what
+ *     `$PROVIDER` / `$PORT` / `$EM_MODEL` say today. That is the regression clause:
+ *     a resolver that disagreed with the shell's own defaults would move the swap
+ *     through a read-only-looking commit.
+ *
+ * Refusals are cases of their own because the roadmap names them: `no file`,
+ * `no provider`, `no baseUrl`, `key refused`, `resolver missing` are five answers,
+ * and collapsing any two of them is the SU3 failure shape ("refused" read as
+ * "nobody home"), which is a bug this file exists to avoid rather than inherit.
+ *
+ * The box's own `~/.pi/agent/models.json` is read for the five-provider claim —
+ * that claim is ABOUT this box, and a fixture that restated it would pass here and
+ * mean nothing on the next machine. Every other case brings its own file, so a
+ * hand-edit to the box's declarations cannot fail a case that is not about them.
+ * MTPLX gets no case of its own: the `OMLX`/`MTPLX` share-`:8000` problem is `EP1`,
+ * and the one thing this file has to say about it falls out of the generic
+ * "no two providers share a key command" check.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+
+const REPO = resolve(import.meta.dirname, "..");
+const LEG = join(REPO, "lib", "leg.py");
+const BIN = join(REPO, "bin", "pibar");
+const PY = process.env.PY || "python3";
+const HOME = process.env.HOME ?? "";
+const BOX_MODELS = join(HOME, ".pi", "agent", "models.json");
+
+// The verdicts, as codes, mirroring lib/leg.py's table. A verdict that changes code
+// is a contract change and fails a case here by name, not by a number in a log.
+const NO_FILE = 3;
+const NO_PROVIDER = 4;
+const NO_BASEURL = 5;
+const NO_MODEL = 6;
+const KEY_REFUSED = 7;
+const NO_RESOLVER = 8;
+
+const root = mkdtempSync(join(tmpdir(), "pibar-leg-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+// The env a bare call gets: HOME for the default path, and NEITHER seam — an empty
+// `PIBAR_MODELS_JSON` is its own value, and a resolver that fell back through `or`
+// would read the box's file from a case that meant its fixture.
+const bare = (over = {}) => {
+  const e = { ...process.env, PATH: `/bin:/usr/bin:/usr/sbin:/sbin`, HOME };
+  delete e.PIBAR_MODELS_JSON;
+  delete e.PI_CODING_AGENT_DIR;
+  return { ...e, ...over };
+};
+
+const leg = (args, env = {}) => spawnSync(PY, [LEG, ...args], { encoding: "utf8", env: bare(env) });
+
+// `k=v` lines, parsed. The format IS the interface: a shell reads it with `cut`, a
+// test reads it here, and neither has to know the file's shape.
+const parsed = (stdout) => {
+  const out = {};
+  for (const line of stdout.trim().split("\n").filter(Boolean)) {
+    const i = line.indexOf("=");
+    assert.ok(i > 0, `resolve printed a line that is not k=v: ${line}`);
+    out[line.slice(0, i)] = line.slice(i + 1);
+  }
+  return out;
+};
+
+const resolveLeg = (provider, { file, model } = {}) => {
+  const args = ["resolve", "--provider", provider];
+  if (model) args.push("--model", model);
+  if (file) args.push("--file", file);
+  const r = leg(args);
+  assert.equal(r.status, 0, `resolve ${provider} failed: exit ${r.status} ${r.stderr}`);
+  return parsed(r.stdout);
+};
+
+let n = 0;
+// A declaration file of the caller's own, in a directory of its own. `providers` is
+// the object models.json holds, verbatim, so a case can declare a provider with no
+// `baseUrl` or a literal key without editing a shared fixture.
+const declare = (providers) => {
+  const dir = join(root, `f${(n += 1)}`);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "models.json");
+  writeFileSync(file, JSON.stringify({ providers }, null, 2));
+  return file;
+};
+
+// A key command that answers with a known value and LEAVES EVIDENCE it ran: the
+// argv it got, so a case can pin that the DECLARATION was executed and not some
+// command the resolver invented on the way.
+const keyMaker = (dir, name, prints) => {
+  const path = join(dir, name);
+  const calls = join(dir, `${name}.calls`);
+  writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\nprintf '%s\\n' '${prints}'\n`);
+  chmodSync(path, 0o755);
+  return { path, calls };
+};
+
+// ---------------------------------------------------------------- the box's five
+
+const boxDeclared = (() => {
+  try {
+    return JSON.parse(readFileSync(BOX_MODELS, "utf8")).providers ?? {};
+  } catch {
+    return null;
+  }
+})();
+
+const FIVE = ["Splash", "Splash2", "OMLX", "MTPLX", "Strata"];
+
+test("the box's five providers each resolve their own triple and key command", {
+  skip: boxDeclared ? false : `no models.json at ${BOX_MODELS} to resolve`,
+}, () => {
+  for (const name of FIVE) {
+    assert.ok(boxDeclared[name], `${name} is not declared in ${BOX_MODELS} — the box changed`);
+  }
+  const declared = Object.keys(boxDeclared);
+  assert.deepEqual(leg(["providers"]).stdout.trim().split("\n"), [...declared].sort(),
+    "leg.py providers does not list what the file declares");
+
+  const triples = {};
+  for (const name of declared) {
+    const row = boxDeclared[name];
+    const got = resolveLeg(name);
+    const [host, port] = splitBase(row.baseUrl);
+    assert.equal(got.provider, name, `${name}: resolve renamed the provider`);
+    assert.equal(got.host, host, `${name}: host is not the baseUrl's host`);
+    assert.equal(got.port, port, `${name}: port is not the baseUrl's port`);
+    assert.equal(got.model, row.models[0].id, `${name}: model is not the declared row`);
+    assert.equal(got.api, row.api, `${name}: api is not the declared api`);
+    assert.equal(got.key_cmd, row.apiKey.replace(/^!/, ""),
+      `${name}: key_cmd is not the declared apiKey command`);
+    assert.ok(!got.key_cmd.startsWith("!"), `${name}: key_cmd kept the ! marker`);
+    triples[name] = got;
+  }
+
+  // The discriminating claim, and the one `EP1` will have to answer: the port does
+  // NOT name a provider here (`OMLX` and `MTPLX` both declare `:8000`), so what
+  // every provider DOES own is its key command. Two providers sharing one command
+  // string would mean the resolver handed one leg another's credential.
+  const byCmd = {};
+  for (const [name, got] of Object.entries(triples)) {
+    (byCmd[got.key_cmd] ??= []).push(name);
+  }
+  for (const [cmd, names] of Object.entries(byCmd)) {
+    assert.equal(names.length, 1, `${names.join(" and ")} resolved the SAME key command: ${cmd}`);
+  }
+});
+
+// `http://localhost:8100/v1` -> [`localhost`, `8100`], by hand and on purpose: the
+// test that pins a resolver's host parsing must not lean on the same parser.
+function splitBase(base) {
+  const rest = base.split("://", 2)[1] ?? "";
+  const netloc = rest.split("/")[0];
+  const i = netloc.lastIndexOf(":");
+  return i === -1 ? [netloc, ""] : [netloc.slice(0, i), netloc.slice(i + 1)];
+}
+
+// ---------------------------------------------------------------- the default leg
+
+// The defaults `pibar help` prints ARE `bin/pibar`'s defaults — it prints them from
+// the same lines that set them — so this is today's shell, read from the shell.
+const pibarHelp = () => {
+  const r = spawnSync(BIN, ["help"], {
+    encoding: "utf8",
+    env: { PATH: "/bin:/usr/bin:/usr/sbin:/sbin", HOME },
+  });
+  assert.equal(r.status, 0, `pibar help: exit ${r.status} ${r.stderr}`);
+  return r.stdout;
+};
+
+const seamDefault = (name, help = pibarHelp()) => {
+  // `PIBAR_PROVIDER=$PROVIDER PIBAR_PORT=$PORT PIBAR_HOST=$HOST` is ONE printed line,
+  // so the seam is found anywhere on a line and its value runs to the next space.
+  const m = help.match(new RegExp(`${name}=(\\S+)`));
+  assert.ok(m, `pibar help printed no ${name} default:\n${help}`);
+  return m[1];
+};
+
+test("REGRESSION: the default leg resolves to today's $PROVIDER, $PORT, $EM_MODEL", () => {
+  const help = pibarHelp();
+  const provider = seamDefault("PIBAR_PROVIDER", help);
+  const port = seamDefault("PIBAR_PORT", help);
+  const emModel = seamDefault("PIBAR_EM_MODEL", help);
+  assert.equal(provider, "Splash", "the default provider moved — this case pins TODAY's leg");
+
+  // The seam is UNSET, so this is the default file on the default provider: exactly
+  // the leg `pibar ask` runs today with nothing in the environment.
+  const got = resolveLeg(provider);
+  assert.equal(got.provider, provider, "the default leg resolved a different provider");
+  assert.equal(got.port, port, "the default leg's port is not $PORT");
+  assert.equal(got.model, emModel, "the default leg's model is not $EM_MODEL");
+  // The HOST is not asserted: `pibar` still connects on `$HOST` (127.0.0.1) while the
+  // declaration says `localhost`, and PM1.a moves the key seam only. The next seam map
+  // row moves host/port; until then a socket that resolves either is the same engine.
+});
+
+test("the shell's default file and the resolver's default file are one resolution", () => {
+  // Two defaults, two ways to rot: `key_of` passes `--file "$MODELS_JSON"`, so the
+  // shell's value wins in production and leg.py's own is the fallback for a direct
+  // call. Both resolve `$PI_CODING_AGENT_DIR/models.json`, and `pibar help` prints the
+  // one it actually passes.
+  const dir = join(root, "agentdir");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "models.json");
+  writeFileSync(file, JSON.stringify({
+    providers: { Splash: { baseUrl: "http://localhost:8100/v1", apiKey: "!true", models: [{ id: "m" }] } },
+  }));
+
+  const viaEnv = leg(["providers"], { PI_CODING_AGENT_DIR: dir });
+  assert.equal(viaEnv.status, 0, `the agent-dir default did not resolve: ${viaEnv.stderr}`);
+  assert.equal(viaEnv.stdout.trim(), "Splash");
+
+  const help = spawnSync(BIN, ["help"], {
+    encoding: "utf8",
+    env: { PATH: "/bin:/usr/bin:/usr/sbin:/sbin", HOME, PI_CODING_AGENT_DIR: dir },
+  });
+  assert.equal(help.status, 0, `pibar help: exit ${help.status} ${help.stderr}`);
+  assert.equal(seamDefault("PIBAR_MODELS_JSON", help.stdout), file,
+    "pibar help prints a default file leg.py does not read");
+
+  // And the seam wins over both, which is how the suite stays off the operator's file.
+  const seam = declare({ Splash: { baseUrl: "http://localhost:9999/v1", apiKey: "!true", models: [{ id: "s" }] } });
+  const viaSeam = leg(["resolve", "--provider", "Splash"], {
+    PIBAR_MODELS_JSON: seam, PI_CODING_AGENT_DIR: dir,
+  });
+  assert.equal(viaSeam.status, 0, viaSeam.stderr);
+  assert.equal(parsed(viaSeam.stdout).port, "9999", "PIBAR_MODELS_JSON did not win");
+});
+
+// ---------------------------------------------------------------- the host, verbatim
+
+test("localhost and 127.0.0.1 are different answers, and both come back verbatim", () => {
+  const file = declare({
+    Local: { baseUrl: "http://localhost:8000/v1", apiKey: "!true", models: [{ id: "a" }] },
+    Loop: { baseUrl: "http://127.0.0.1:8000/v1", apiKey: "!true", models: [{ id: "b" }] },
+    Odd: { baseUrl: "http://LocalHost:8000/v1", apiKey: "!true", models: [{ id: "c" }] },
+    Six: { baseUrl: "http://[::1]:8080/v1", apiKey: "!true", models: [{ id: "d" }] },
+    Remote: { baseUrl: "https://box.example:8100/v1/chat", apiKey: "!true", models: [{ id: "e" }] },
+  });
+  assert.equal(resolveLeg("Local", { file }).host, "localhost");
+  assert.equal(resolveLeg("Loop", { file }).host, "127.0.0.1");
+  assert.equal(resolveLeg("Local", { file }).port, resolveLeg("Loop", { file }).port,
+    "two spellings of one port resolved apart — they are the SAME triple but for the host");
+  // One socket, two strings: a cache namespace, a CORS check and a log line all read
+  // the spelling, so the resolver may not normalise it (and `urlsplit().hostname` does).
+  assert.equal(resolveLeg("Odd", { file }).host, "LocalHost", "the host was lowercased");
+  assert.equal(resolveLeg("Six", { file }).host, "[::1]", "an IPv6 host lost its brackets");
+  assert.equal(resolveLeg("Six", { file }).port, "8080");
+  // A path after the host is not part of the host, and an https URL with no port is
+  // still a leg — 443, not a refusal and not 80.
+  assert.equal(resolveLeg("Remote", { file }).host, "box.example");
+  assert.equal(resolveLeg("Remote", { file }).port, "8100");
+});
+
+// ---------------------------------------------------------------- the key command
+
+test("key runs the provider's OWN command, and each provider's is its own", () => {
+  const dir = join(root, "keys");
+  mkdirSync(dir, { recursive: true });
+  const a = keyMaker(dir, "ctl-a", "key-for-a");
+  const b = keyMaker(dir, "ctl-b", "key-for-b");
+  const file = join(dir, "models.json");
+  writeFileSync(file, JSON.stringify({
+    providers: {
+      A: { baseUrl: "http://localhost:8100/v1", api: "openai-completions",
+           apiKey: `!${a.path} key --show 8100`, models: [{ id: "ma" }] },
+      B: { baseUrl: "http://127.0.0.1:8000/v1", api: "openai-completions",
+           apiKey: `!${b.path} key --show 8000`, models: [{ id: "mb" }] },
+    },
+  }, null, 2));
+
+  for (const [provider, maker, key] of [["A", a, "key-for-a"], ["B", b, "key-for-b"]]) {
+    const r = leg(["key", "--provider", provider, "--file", file]);
+    assert.equal(r.status, 0, `key ${provider}: exit ${r.status} ${r.stderr}`);
+    assert.equal(r.stdout.trim(), key, `key ${provider} returned the wrong key`);
+    // The declaration ran, arguments and all — the resolver did not rebuild the
+    // command from the port it parsed (`m2-8100` is a label, not a number).
+    assert.equal(readFileSync(maker.calls, "utf8").trim(), "key --show " + (provider === "A" ? "8100" : "8000"));
+  }
+  assert.notEqual(leg(["key", "--provider", "A", "--file", file]).stdout,
+    leg(["key", "--provider", "B", "--file", file]).stdout,
+    "two providers got one key: the leg would authenticate with another's credential");
+});
+
+test("the key command is run by a shell, so `$HOME` in the declaration expands", () => {
+  // pi hands the `!command` to /bin/sh on every request (engine-key's own header says
+  // the `$HOME` is expanded by THAT shell), and every declaration on this box is
+  // written that way. A resolver that split argv would authenticate with the literal
+  // string `$HOME/.local/bin/splash-ctl` and report a live engine as unreachable.
+  const dir = join(root, "home-expansion");
+  mkdirSync(join(dir, ".pi-fake"), { recursive: true });
+  const maker = keyMaker(dir, "ctl", "expanded");
+  const file = join(dir, "models.json");
+  writeFileSync(file, JSON.stringify({
+    providers: { P: { baseUrl: "http://localhost:8100/v1",
+                      apiKey: `!\${KEYMAKER} key --show 8100`, models: [{ id: "m" }] } },
+  }));
+  const r = leg(["key", "--provider", "P", "--file", file], { KEYMAKER: maker.path });
+  assert.equal(r.status, 0, `the command did not run through a shell: ${r.stderr}`);
+  assert.equal(r.stdout.trim(), "expanded");
+});
+
+// ---------------------------------------------------------------- the five refusals
+
+test("no file: a missing declaration is named, and is not a missing provider", () => {
+  const missing = join(root, "nothing", "models.json");
+  const r = leg(["resolve", "--provider", "Splash", "--file", missing]);
+  assert.equal(r.status, NO_FILE);
+  assert.match(r.stderr, /no-file/);
+  assert.ok(r.stderr.includes(missing), `the verdict does not name the path: ${r.stderr}`);
+  assert.doesNotMatch(r.stderr, /no-provider/, "a missing file read as a missing provider");
+});
+
+test("no file: a file that is not JSON is the same verdict, with the reason", () => {
+  const dir = join(root, "not-json");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "models.json");
+  writeFileSync(file, "{ providers: nope,");
+  const r = leg(["resolve", "--provider", "Splash", "--file", file]);
+  assert.equal(r.status, NO_FILE);
+  assert.match(r.stderr, /no-file/);
+  assert.match(r.stderr, /not JSON/);
+});
+
+test("no provider: refused BY NAME, with the names that are declared", () => {
+  const file = declare({
+    Splash: { baseUrl: "http://localhost:8100/v1", apiKey: "!true", models: [{ id: "m" }] },
+    OMLX: { baseUrl: "http://localhost:8000/v1", apiKey: "!true", models: [{ id: "m" }] },
+  });
+  for (const verb of ["resolve", "key"]) {
+    const r = leg([verb, "--provider", "Splash3", "--file", file]);
+    assert.equal(r.status, NO_PROVIDER, `${verb} did not refuse an undeclared provider`);
+    assert.match(r.stderr, /no-provider/);
+    assert.ok(r.stderr.includes("Splash3"), `${verb} refused without naming what was asked`);
+    for (const declared of ["Splash", "OMLX"]) {
+      assert.ok(r.stderr.includes(declared), `${verb} did not list the declared ${declared}`);
+    }
+    assert.equal(r.stdout, "", `${verb} printed a triple for a provider that is not declared`);
+  }
+  // Case is part of the name: pi looks the key up exactly, and a resolver that
+  // matched case-insensitively would resolve a leg pi cannot reach.
+  assert.equal(leg(["resolve", "--provider", "splash", "--file", file]).status, NO_PROVIDER);
+});
+
+test("no baseUrl: declared, but with nothing to split into host and port", () => {
+  const file = declare({
+    Bare: { apiKey: "!true", models: [{ id: "m" }] },
+    Empty: { baseUrl: "   ", apiKey: "!true", models: [{ id: "m" }] },
+    Ftp: { baseUrl: "ftp://localhost:8100/v1", apiKey: "!true", models: [{ id: "m" }] },
+    NoHost: { baseUrl: "http://:8100/v1", apiKey: "!true", models: [{ id: "m" }] },
+    BadPort: { baseUrl: "http://localhost:notaport/v1", apiKey: "!true", models: [{ id: "m" }] },
+  });
+  for (const name of ["Bare", "Empty", "Ftp", "NoHost", "BadPort"]) {
+    const r = leg(["resolve", "--provider", name, "--file", file]);
+    assert.equal(r.status, NO_BASEURL, `${name} did not refuse a baseUrl it cannot split`);
+    assert.match(r.stderr, /no-baseUrl/);
+    assert.ok(r.stderr.includes(name), `the refusal did not name ${name}`);
+  }
+});
+
+test("no model: --model names a row the provider does not declare, and the ids are listed", () => {
+  const file = declare({
+    P: { baseUrl: "http://localhost:8100/v1", apiKey: "!true", models: [{ id: "first" }, { id: "second" }] },
+    Empty: { baseUrl: "http://localhost:8100/v1", apiKey: "!true", models: [] },
+  });
+  // The default is the first declared row; naming a declared row picks it.
+  assert.equal(resolveLeg("P", { file }).model, "first");
+  assert.equal(resolveLeg("P", { file, model: "second" }).model, "second");
+  const r = leg(["resolve", "--provider", "P", "--model", "third", "--file", file]);
+  assert.equal(r.status, NO_MODEL);
+  assert.match(r.stderr, /no-model/);
+  assert.ok(r.stderr.includes("third") && r.stderr.includes("first") && r.stderr.includes("second"),
+    `the refusal named neither the asked id nor the declared ones: ${r.stderr}`);
+  assert.equal(leg(["resolve", "--provider", "Empty", "--file", file]).status, NO_MODEL);
+  // `key` refuses the same way: a leg may not authenticate for a model the provider
+  // never declared, which is the boundary PM1.b puts on the record.
+  assert.equal(leg(["key", "--provider", "P", "--model", "third", "--file", file]).status, NO_MODEL);
+});
+
+test("key refused: the provider's command said no, and its stderr is the reason", () => {
+  const dir = join(root, "refused");
+  mkdirSync(dir, { recursive: true });
+  const loud = join(dir, "loud");
+  writeFileSync(loud, "#!/bin/sh\necho \"no key file for this provider\" >&2\nexit 3\n");
+  chmodSync(loud, 0o755);
+  const silent = join(dir, "silent");
+  writeFileSync(silent, "#!/bin/sh\nexit 0\n"); // a key command that prints NOTHING
+  chmodSync(silent, 0o755);
+  const leaks = join(dir, "leaks");
+  writeFileSync(leaks, "#!/bin/sh\necho 'SECRET-ON-STDOUT-MUST-NOT-TRAVEL'\nexit 1\n");
+  chmodSync(leaks, 0o755);
+  const file = join(dir, "models.json");
+  writeFileSync(file, JSON.stringify({
+    providers: {
+      Loud: { baseUrl: "http://localhost:8100/v1", apiKey: `!${loud}`, models: [{ id: "m" }] },
+      Silent: { baseUrl: "http://localhost:8100/v1", apiKey: `!${silent}`, models: [{ id: "m" }] },
+      Leaks: { baseUrl: "http://localhost:8100/v1", apiKey: `!${leaks}`, models: [{ id: "m" }] },
+    },
+  }, null, 2));
+
+  const r = leg(["key", "--provider", "Loud", "--file", file]);
+  assert.equal(r.status, KEY_REFUSED);
+  assert.match(r.stderr, /key-refused/);
+  assert.ok(r.stderr.includes("Loud"), `the refusal did not name the provider: ${r.stderr}`);
+  assert.match(r.stderr, /no key file for this provider/, "the command's own reason was dropped");
+  assert.match(r.stderr, /exited 3/, "the command's exit code was dropped");
+  assert.equal(r.stdout, "", "a refused key printed a key anyway");
+
+  // Exit 0 and no key is a refusal, not an empty credential: an empty bearer token
+  // reads as "the engine refused us" one call later, which is the collapse this file
+  // is meant to stop.
+  const s = leg(["key", "--provider", "Silent", "--file", file]);
+  assert.equal(s.status, KEY_REFUSED, "a key command that printed nothing was not a refusal");
+  assert.match(s.stderr, /no key/);
+  assert.equal(s.stdout, "");
+
+  // And a failing command's STDOUT is where a partial key would have been: the
+  // verdict quotes stderr, never stdout.
+  const l = leg(["key", "--provider", "Leaks", "--file", file]);
+  assert.equal(l.status, KEY_REFUSED);
+  assert.ok(!l.stdout.includes("SECRET") && !l.stderr.includes("SECRET"),
+    "a refused key command leaked its stdout into the verdict");
+});
+
+test("resolver missing: a provider with no `apiKey` is not a provider with an empty key", () => {
+  const file = declare({
+    None: { baseUrl: "http://localhost:8100/v1", models: [{ id: "m" }] },
+    Blank: { baseUrl: "http://localhost:8100/v1", apiKey: "   ", models: [{ id: "m" }] },
+    Bang: { baseUrl: "http://localhost:8100/v1", apiKey: "!", models: [{ id: "m" }] },
+    Literal: { baseUrl: "http://localhost:8100/v1", apiKey: "hunter2-literal-secret", models: [{ id: "m" }] },
+  });
+  for (const name of ["None", "Blank", "Bang", "Literal"]) {
+    for (const verb of ["resolve", "key"]) {
+      const r = leg([verb, "--provider", name, "--file", file]);
+      assert.equal(r.status, NO_RESOLVER, `${verb} ${name}: a keyless provider resolved`);
+      assert.match(r.stderr, /resolver-missing/);
+      assert.ok(r.stderr.includes(name), `the refusal did not name ${name}`);
+      assert.equal(r.stdout, "", `${verb} ${name} printed something for a provider with no key command`);
+    }
+  }
+  // The literal is refused rather than printed: `resolve`'s output is quoted into a
+  // log line, and a key on this box is a command reference (docs/repo-split.md pins
+  // zero literals in models.json), so nothing here is the one that copies a secret.
+  const lit = leg(["resolve", "--provider", "Literal", "--file", file]);
+  assert.ok(!lit.stdout.includes("hunter2") && !lit.stderr.includes("hunter2"),
+    "the literal key was echoed into the verdict");
+});
+
+test("the verdicts are five distinct answers, not one word with five spellings", () => {
+  const missing = join(root, "nothing", "models.json");
+  const declared = declare({ P: { baseUrl: "http://localhost:8100/v1", apiKey: "!true", models: [{ id: "m" }] } });
+  const codes = [
+    leg(["resolve", "--provider", "P", "--file", missing]).status,
+    leg(["resolve", "--provider", "Q", "--file", declared]).status,
+    leg(["resolve", "--provider", "P", "--file", declare({ P: { apiKey: "!true", models: [{ id: "m" }] } })]).status,
+    leg(["resolve", "--provider", "P", "--model", "nope", "--file", declared]).status,
+    leg(["resolve", "--provider", "P", "--file", declare({ P: { baseUrl: "http://localhost:8100/v1", models: [{ id: "m" }] } })]).status,
+  ];
+  assert.deepEqual(codes, [NO_FILE, NO_PROVIDER, NO_BASEURL, NO_MODEL, NO_RESOLVER],
+    `verdict codes collapsed into each other: ${codes.join(",")}`);
+  assert.equal(new Set(codes).size, codes.length, "two verdicts share one exit code");
+});
+
+// ---------------------------------------------------------------- what did NOT move
+
+// ------------------------------------------------------ the conductor's own key
+
+/**
+ * The shell side, end to end. `key_of` is one line deep in `bin/pibar` and every
+ * case above calls the resolver directly, so the claim that actually matters in
+ * production — the CONDUCTOR asks the provider's own command — gets its own rig:
+ * a ctl dir whose `splash-ctl key` answers with a key nothing should send, and a
+ * declaration whose `apiKey` is a different program that LEAVES EVIDENCE.
+ *
+ * The leg is pointed at port 1: nothing listens there, so `ask --dry-run` runs
+ * pre-flight's key resolution and then refuses with 3 (no engine answers) without
+ * touching an engine. The case is about which command produced the key, and it
+ * stops there on purpose.
+ */
+const rig = (name, apiKey) => {
+  const dir = join(root, name);
+  const ctl = join(dir, "ctl");
+  mkdirSync(ctl, { recursive: true });
+  const ctlCalls = join(dir, "ctl.calls");
+  const markerCalls = join(dir, "marker.calls");
+  // The ENGINE binary pre-flight looks for on the job's PATH (`command -v splash`).
+  writeFileSync(join(ctl, "splash"), "#!/bin/sh\nexit 0\n");
+  // The ctl `bin/pibar` used to hardcode. If a key is still asked of THIS program,
+  // the seam did not move and the case below fails on its evidence file.
+  writeFileSync(join(ctl, "splash-ctl"),
+    `#!/bin/sh\nprintf 'ctl %s\\n' "$*" >> "${ctlCalls}"\necho WRONGKEY\n`);
+  // The program the DECLARATION names. One key, one argument list, both recorded.
+  writeFileSync(join(ctl, "marker"),
+    `#!/bin/sh\nprintf 'marker %s\\n' "$*" >> "${markerCalls}"\necho markerkey\n`);
+  for (const f of ["splash", "splash-ctl", "marker"]) chmodSync(join(ctl, f), 0o755);
+  const models = join(dir, "models.json");
+  writeFileSync(models, JSON.stringify({
+    providers: {
+      Splash: { baseUrl: "http://localhost:8199/v1", api: "openai-completions",
+                apiKey, models: [{ id: "em-model" }] },
+    },
+  }, null, 2));
+  return { dir, ctl, models, ctlCalls, markerCalls };
+};
+
+const askPreview = (r, over = {}) => spawnSync(BIN, ["ask", "--dry-run"], {
+  encoding: "utf8",
+  env: bare({
+    PATH: `${r.ctl}:/bin:/usr/bin:/usr/sbin:/sbin`,
+    PIBAR_HOME: join(r.dir, "home"),
+    PIBAR_CTL: r.ctl,
+    PIBAR_MODELS_JSON: r.models,
+    PIBAR_PORT: "1", // nothing listens here, and a closed port answers at once
+    PIBAR_HOST: "127.0.0.1",
+    PIBAR_EM_MODEL: "em-model",
+    ...over,
+  }),
+});
+
+test("the conductor's key comes from the declaration, not from the ctl it hardcoded", () => {
+  const r = rig("shell-key", "!$PIBAR_CTL/marker key --show 8100");
+  const res = askPreview(r, { CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
+  assert.equal(res.status, 3, `pre-flight should still refuse an unanswered port:\n${res.stdout}${res.stderr}`);
+  const declared = existsSync(r.markerCalls) ? readFileSync(r.markerCalls, "utf8") : "";
+  assert.match(declared, /key --show 8100/,
+    "the provider's own apiKey command never ran — key_of is still asking a ctl");
+  const hardcoded = existsSync(r.ctlCalls) ? readFileSync(r.ctlCalls, "utf8") : "";
+  assert.doesNotMatch(hardcoded, /key/,
+    `splash-ctl was asked for a key again — the seam did not move: ${hardcoded}`);
+});
+
+test("an undeclared $PROVIDER is refused by name, on stderr, and the log keeps the verdict", () => {
+  const r = rig("shell-nokey", "!$PIBAR_CTL/marker key --show 8100");
+  const res = askPreview(r, { PIBAR_PROVIDER: "Nope", CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
+  assert.equal(res.status, 3, "the call still ends at pre-flight's own refusal — the key verdict is a log line, not a new verdict for the verb");
+  assert.match(res.stderr, /no key for provider Nope/, `the refusal did not name the provider on stderr:\n${res.stderr}`);
+  assert.match(res.stderr, /no-provider/);
+  // `key_of`'s stdout IS the key, and it is called inside `$( )` — a verdict printed
+  // there would be captured AS the key. So it goes to stderr and to the log file.
+  assert.doesNotMatch(res.stdout, /no key for provider/,
+    "the verdict travelled on stdout, where a command substitution reads it as a key");
+  const logs = join(r.dir, "home", "log");
+  const lines = readdirSync(logs).map((f) => readFileSync(join(logs, f), "utf8")).join("\n");
+  assert.match(lines, /no key for provider Nope/, "the log file lost the verdict");
+  assert.ok(!existsSync(r.markerCalls) || readFileSync(r.markerCalls, "utf8").trim() === "",
+    "a key command ran for a provider that is not declared");
+});
+
+test("PM1.a reads: no verb here writes, mints, or starts anything", () => {
+  // The clause the task carries is READ-ONLY: `leg.py` resolves and prints. A writer
+  // in this file is a swap behaviour that moved inside a resolver.
+  const src = readFileSync(LEG, "utf8");
+  assert.equal((src.match(/open\(/g) ?? []).length, 1,
+    "more than one open() in a resolver: which one reads, and which one writes?");
+  assert.match(src, /with open\(path, encoding="utf-8"\) as fh:/,
+    "the one open is not the read of models.json");
+  assert.match(src, /json\.load\(fh\)/, "the read is not a parse");
+  // The only subprocess is the provider's key command, run from ONE place, and the
+  // only path opened is the declaration read. A second `open(` or a second `run(` in
+  // a resolver is a swap behaviour that moved in wearing a read-only coat.
+  assert.equal((src.match(/subprocess\.run/g) ?? []).length, 1);
+  assert.match(src, /subprocess\.run\(\["\/bin\/sh", "-c", cmd\]/,
+    "the one subprocess is not the declared key command run through a shell");
+  for (const banned of ["os.makedirs", "os.remove", "os.unlink", "Popen", "check_call", "check_output"]) {
+    assert.ok(!src.includes(banned), `leg.py contains ${banned} — a resolver that acts`);
+  }
+});

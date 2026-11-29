@@ -59,6 +59,8 @@
 #   PIBAR_CTL         dir holding *-ctl; PREPENDED to PATH, which is also how the
 #                     suite shadows ps / tmux / lsof / vm_stat
 #   PIBAR_PROVIDER PIBAR_PORT PIBAR_HOST PIBAR_EM_MODEL PIBAR_ED_MODEL
+#   PIBAR_MODELS_JSON  pi's provider declarations, the file a leg's key is resolved
+#                     from   default $PI_CODING_AGENT_DIR/models.json
 #   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
 #   PIBAR_DEADLINE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX  PIBAR_STARTUP_S
 #   PIBAR_READY_S   how long a leg may take to answer /v1/models    120
@@ -105,6 +107,19 @@ HOST="${PIBAR_HOST:-127.0.0.1}"
 EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
 ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
 OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
+# The declaration file a leg is resolved from (PM1.a). The same resolution
+# `splash-ctl` and `strata-ctl` use, restated here so `pibar help` prints the
+# default the resolver uses and the two cannot drift.
+MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json}"
+# The provider each LEG resolves its declaration through. Schema B runs BOTH legs
+# under one provider name (Decided 13), so both are `$PROVIDER` and every call site
+# below lands on the same declaration today's `splash-ctl key --show $PORT` read.
+# There is deliberately NO env seam on these two: a leg whose key came from
+# provider X while its host and port still came from `$HOST`/`$PORT` is the
+# split-brain PM1.b/PM1.c have to make impossible, and PM1.b is where they get
+# values of their own, from the record, not from the air.
+EM_PROVIDER="$PROVIDER"
+ED_PROVIDER="$PROVIDER"
 DEADLINE_S="${PIBAR_DEADLINE_S:-3600}"
 # Measured on this box (docs/schema-a-b.md): main leg to Ready 21.7 s
 # (15-25 s), delegate leg 7 s, weights read 2-12 s. The launcher's own 30-minute
@@ -263,7 +278,35 @@ lease_renew() {
   exit 5
 }
 
-key_of() { "$CTL/splash-ctl" key --show "$PORT" 2>/dev/null | head -1; }
+# A refusal logged on stdout by a function whose stdout IS data would be captured
+# AS data — `id=$(served_id "$(key_of)" 5)` would read the log line as a key — so a
+# verdict goes to the log FILE and to stderr, and stdout stays the value.
+log_err() {
+  local line
+  line="$(date -u '+%H:%M:%S')  [$WHO]  $*"
+  [ -n "$LOG" ] && printf '%s\n' "$line" >>"$LOG"
+  printf '%s\n' "$line" >&2
+}
+
+# The leg's API key, resolved the way pi resolves it: the provider's OWN `apiKey`
+# command, read out of models.json by `lib/leg.py` (PM1.a — before this pibar read
+# no declaration at all, and `$CTL/splash-ctl key --show $PORT` was the only
+# provider it could authenticate to). A refusal prints its verdict — no-file,
+# no-provider, resolver-missing, key-refused, key-timeout — and NO key, and the
+# verdict is logged, because "no models.json" and "nobody home" are different
+# answers even though the caller gets an empty key for both (SU3's shape).
+key_of() { # [provider] -> the key; empty and non-zero on a refusal
+  local p="${1:-$PROVIDER}" err out rc=0
+  err="$HOME_DIR/key.err"
+  mkdir -p "$HOME_DIR" 2>/dev/null || true
+  : >"$err" 2>/dev/null || err=/dev/null
+  out=$("$PY" "$LIB/leg.py" key --provider "$p" --file "$MODELS_JSON" 2>"$err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    log_err "  ! no key for provider $p: $(head -1 "$err" 2>/dev/null | cut -c1-140)"
+    return "$rc"
+  fi
+  printf '%s\n' "$out" | head -1
+}
 
 served_id() { # timeout -> prints the id the engine really serves
   "$PY" "$LIB/engine.py" served-id --host "$HOST" --port "$PORT" --key "${1:-}" \
@@ -285,8 +328,14 @@ same_weights() { [ -n "$1" ] && [ "$(sig "$1")" = "$(sig "$2")" ]; }
 # Decided 13: one provider name for both legs, so the ONLY control that says
 # which box served a round is this line. The pid is the local serve process:
 # a silent run on the remote box cannot produce one.
+leg_provider() { case "$1" in ED) printf '%s' "$ED_PROVIDER" ;; *) printf '%s' "$EM_PROVIDER" ;; esac; }
+
 accept_line() { # leg model pid note
-  log "ACCEPT  leg=$1 provider=$PROVIDER model=$2 port=$PORT base=$HOST:$PORT pid=${3:-?} $4"
+  # The provider named here is the provider THIS leg resolved through, not the one
+  # the shell defaulted to: Decided 13 makes this line the only control that says
+  # which provider served a round, so it may not read from a different source than
+  # the key did. Same value on both legs today — one provider name is Schema B.
+  log "ACCEPT  leg=$1 provider=$(leg_provider "$1") model=$2 port=$PORT base=$HOST:$PORT pid=${3:-?} $4"
 }
 
 serve_pid() { "$CTL/splash-ctl" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
@@ -295,7 +344,7 @@ serve_pid() { "$CTL/splash-ctl" status "$PORT" 2>/dev/null | awk '/^pid/{print $
 # now. Weights from the other leg are a no — a delegate engine is not an EM.
 em_standing() {
   local id
-  id=$(served_id "$(key_of)" 5) || id=""
+  id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || id=""
   [ -n "$id" ] || return 1
   same_weights "$id" "$EM_MODEL" || { log ":$PORT serves $id, not the main leg"; return 1; }
   return 0
@@ -333,9 +382,9 @@ run_cmd() { # description, command string
   return "$rc"
 }
 
-wait_ready() { # timeout -> served id
-  local lim="$1" key t0 id
-  key=$(key_of)
+wait_ready() { # timeout [provider] -> served id
+  local lim="$1" p="${2:-$EM_PROVIDER}" key t0 id
+  key=$(key_of "$p")
   t0=$(now)
   while :; do
     # Renew FIRST: the fast path — engine already answering — used to return
@@ -404,7 +453,7 @@ preflight() { # read-only; refuses before anything is stopped
     return 2
   fi
   log "PRECHECK  engine binary: $eng"
-  key=$(key_of)
+  key=$(key_of "$EM_PROVIDER")
   id=$(served_id "$key" 5) || id=""
   if [ -z "$id" ]; then
     log "PRECHECK FAIL  no engine answers on $HOST:$PORT — nothing to swap away from"
@@ -813,7 +862,7 @@ exit_rule() { # reason, terminal phase (done|failed)
 restore_em() {
   local key id t0
   t0=$(now)
-  key=$(key_of)
+  key=$(key_of "$EM_PROVIDER")
   id=$(served_id "$key" 5) || id=""
   if same_weights "$id" "$EM_MODEL"; then
     log "EM is already up on the main leg: $PROVIDER:$PORT serving $id"
@@ -1002,7 +1051,7 @@ cmd_run() {
   # first verb, and stopping a hand-started engine is the harm the operator took — so the
   # same rule `restore_em` applies is applied here, before the verb rather than after.
   local swap_id
-  swap_id=$(served_id "$(key_of)" 5) || swap_id=""
+  swap_id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || swap_id=""
   if [ -n "$swap_id" ] && ! same_weights "$swap_id" "$EM_MODEL"; then
     # Round 2: this line must not claim `NOT MINE TO STOP` for the delegate weights, which
     # the exit rule DOES replace. The exit rule says which of the two it is doing.
@@ -1034,8 +1083,8 @@ cmd_run() {
     log "  ! could not declare the unattended window — the guard keeps its default grace"
   lease_renew
   run_cmd "start ED" "$(cmd_up "$ED_MODEL")" || { exit_rule "ED start failed"; return 1; }
-  key=$(key_of)
-  id=$(wait_ready "$READY_S") || id=""
+  key=$(key_of "$ED_PROVIDER")
+  id=$(wait_ready "$READY_S" "$ED_PROVIDER") || id=""
   if [ -z "$id" ]; then
     log "ED never answered on :$PORT within ${READY_S} s"
     exit_rule "ED never ready"
@@ -1561,7 +1610,7 @@ cmd_ask() {
   leg_preflight "$role" "$task" "$handoff" || return $?
 
   local key id
-  key=$(key_of)
+  key=$(key_of "$EM_PROVIDER")
   id=$(served_id "$key" 5) || id=""
   accept_line ED "$ED_MODEL" "?" "planned — resolved for real only after ED is ready"
 
@@ -1993,7 +2042,7 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
   #    SU2 rule pointed at this file. A disagreement is SAID, never silently followed: this
   #    command starts the main session, and starting it on the delegate weights is the
   #    silent wrong leg this schema exists to make impossible.
-  now_id=$(served_id "$(key_of)" 5) || now_id=""
+  now_id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || now_id=""
   if [ -z "$MAIN_MODEL" ]; then
     if [ -n "$now_id" ]; then
       MAIN_MODEL="$now_id"
@@ -2424,6 +2473,7 @@ Seams and defaults:
   PIBAR_HOME=$HOME_DIR
   PIBAR_CTL=$CTL
   PIBAR_PROVIDER=$PROVIDER PIBAR_PORT=$PORT PIBAR_HOST=$HOST
+  PIBAR_MODELS_JSON=$MODELS_JSON  the declarations a leg's key is resolved from
   PIBAR_EM_MODEL=$EM_MODEL
   PIBAR_ED_MODEL=$ED_MODEL
   PIBAR_PI=$PI   the client \`pibar main\` execs

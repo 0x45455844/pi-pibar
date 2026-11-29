@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""A leg's provider triple, resolved from pi's `models.json` — read-only.
+
+Before this, pibar knew exactly one provider: the one whose `*-ctl` it shelled out
+to for a key, on the one port in `$PORT`. "Which provider is THIS leg" was not a
+question the conductor could ask. `models.json` is what pi itself reads, and it
+already declares everything a leg is made of — host and port in `baseUrl`, the
+credential as a COMMAND in `apiKey`, the `api`, and the model rows. This resolves
+that declaration and nothing else: no state, no swap, no engine verb, no key
+minted, nothing written.
+
+Usage:
+  leg.py resolve   --provider P [--model M]   -> provider/host/port/key_cmd/model/api
+  leg.py key       --provider P [--model M]   -> the key, from the provider's OWN command
+  leg.py providers                            -> the declared provider names, one per line
+
+Common options:
+  --file F     the declaration file. Default `$PIBAR_MODELS_JSON`, else
+               `$PI_CODING_AGENT_DIR/models.json`, else `~/.pi/agent/models.json` —
+               the resolution `splash-ctl` and `strata-ctl` already use, so pibar,
+               pi and the launchers read ONE file.
+  --timeout S  (`key` only) how long the key command may take   10
+
+Verdicts, each its own exit code and its own word. `refused` and `nobody home`
+being ONE answer is the SU3 failure shape, so nothing here collapses two of them:
+
+  2 bad-call           the command line is wrong (argparse's own code)
+  3 no-file            no models.json there, or not JSON, or no `providers` object
+  4 no-provider        that name is not declared — the declared names are printed
+  5 no-baseUrl         declared, but no `baseUrl` that splits into host and port
+  6 no-model           no such model row under that provider — the ids are printed
+  7 key-refused        the provider's own key command failed, or printed nothing
+  8 resolver-missing   the provider declares no `!command` key: nothing to ask
+  9 key-timeout        the key command never answered
+
+`key_cmd` is the DECLARATION with the `!` dropped, verbatim — `$HOME` and all. It
+is printed for a human and for a log line, so `resolve` never executes it and
+never expands it; `key` is the verb that runs it, through `/bin/sh -c`, which is
+how pi runs it too (the `$HOME` in the string is expanded by THAT shell, not by
+whoever read the file). A provider whose `apiKey` is a literal is refused with
+`resolver-missing`: a key on this box is a command reference (docs/repo-split.md
+pins zero literals), and the verb whose output gets quoted into a log is not the
+one that prints a secret.
+
+The host comes back verbatim — `localhost` and `127.0.0.1` are one socket and two
+strings to a cache namespace, a CORS check, and whoever reads the log.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+BAD_CALL = 2
+NO_FILE = 3
+NO_PROVIDER = 4
+NO_BASEURL = 5
+NO_MODEL = 6
+KEY_REFUSED = 7
+NO_RESOLVER = 8
+KEY_TIMEOUT = 9
+
+FIELDS = ("provider", "host", "port", "key_cmd", "model", "api")
+
+
+class Verdict(Exception):
+    """A named refusal. The word is the verdict, the detail says WHICH one."""
+
+    def __init__(self, code, word, detail):
+        super().__init__(f"{word}: {detail}")
+        self.code, self.word, self.detail = code, word, detail
+
+
+def models_path():
+    """The one declaration file, resolved the way the box's ctls resolve it."""
+    for candidate in (os.environ.get("PIBAR_MODELS_JSON"),
+                      os.environ.get("PI_CODING_AGENT_DIR")):
+        if candidate and candidate.strip():
+            p = os.path.expanduser(candidate.strip())
+            return p if candidate.strip().endswith(".json") else os.path.join(p, "models.json")
+    return os.path.join(os.path.expanduser("~/.pi/agent"), "models.json")
+
+
+def load_providers(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except FileNotFoundError:
+        raise Verdict(NO_FILE, "no-file", f"no models.json at {path}")
+    except OSError as exc:
+        raise Verdict(NO_FILE, "no-file",
+                      f"models.json at {path} is not readable: {exc.strerror or exc}")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise Verdict(NO_FILE, "no-file", f"models.json at {path} is not JSON: {exc}")
+    if not isinstance(doc, dict) or not isinstance(doc.get("providers"), dict):
+        raise Verdict(NO_FILE, "no-file", f"{path} declares no `providers` object")
+    return doc["providers"]
+
+
+def provider_row(providers, name):
+    row = providers.get(name)
+    if not isinstance(row, dict):
+        declared = " ".join(sorted(k for k, v in providers.items() if isinstance(v, dict)))
+        raise Verdict(NO_PROVIDER, "no-provider",
+                      f"provider {name} is not declared; declared: {declared or '(none)'}")
+    return row
+
+
+def split_base(base, where):
+    """`http://localhost:8100/v1` -> (`localhost`, `8100`), the host VERBATIM.
+
+    `urlsplit().hostname` lowercases, so the netloc is cut by hand: the spelling in
+    the declaration is the spelling a leg is asked to answer to.
+    """
+    if not isinstance(base, str) or not base.strip():
+        raise Verdict(NO_BASEURL, "no-baseUrl", f"{where} declares no baseUrl")
+    base = base.strip()
+    try:
+        parts = urlsplit(base)
+    except ValueError as exc:
+        raise Verdict(NO_BASEURL, "no-baseUrl", f"{where} baseUrl {base} does not parse: {exc}")
+    scheme = (parts.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise Verdict(NO_BASEURL, "no-baseUrl",
+                      f"{where} baseUrl {base} is not an http(s) URL")
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = netloc.rsplit("@", 1)[1]  # a userinfo is not part of the host
+    host, port, rest = netloc, "", ""
+    if netloc.startswith("["):  # IPv6: [::1]:8080
+        end = netloc.find("]")
+        if end == -1:
+            raise Verdict(NO_BASEURL, "no-baseUrl", f"{where} baseUrl {base} has no closing ]")
+        host, rest = netloc[: end + 1], netloc[end + 1:]
+        if rest.startswith(":"):
+            port = rest[1:]
+    elif ":" in netloc:
+        host, _, port = netloc.rpartition(":")
+    if not host:
+        raise Verdict(NO_BASEURL, "no-baseUrl", f"{where} baseUrl {base} names no host")
+    if not port:
+        port = "80" if scheme == "http" else "443"
+    if not port.isdigit():
+        raise Verdict(NO_BASEURL, "no-baseUrl", f"{where} baseUrl {base} port {port} is not a number")
+    return host, port
+
+
+def model_id(row, want, where):
+    rows = row.get("models")
+    ids = [m["id"] for m in rows if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]] \
+        if isinstance(rows, list) else []
+    if not ids:
+        raise Verdict(NO_MODEL, "no-model", f"{where} declares no model row")
+    if want is None:
+        return ids[0]
+    if want not in ids:
+        raise Verdict(NO_MODEL, "no-model",
+                      f"{where} does not declare model {want}; declared: {' '.join(ids)}")
+    return want
+
+
+def key_cmd(row, where):
+    """The provider's OWN key command, `!` dropped, unexpanded and unexecuted."""
+    declared = row.get("apiKey")
+    if not isinstance(declared, str) or not declared.strip():
+        raise Verdict(NO_RESOLVER, "resolver-missing",
+                      f"{where} declares no apiKey — nothing to ask for a key")
+    declared = declared.strip()
+    if not declared.startswith("!"):
+        raise Verdict(NO_RESOLVER, "resolver-missing",
+                      f"{where} declares a literal key, not a `!command`; a key on this box "
+                      "is a command reference and this verb's output is quoted into a log")
+    cmd = declared[1:].strip()
+    if not cmd:
+        raise Verdict(NO_RESOLVER, "resolver-missing",
+                      f"{where} declares `!` and no command after it")
+    return cmd
+
+
+def resolve(args):
+    row = provider_row(load_providers(args.file), args.provider)
+    host, port = split_base(row.get("baseUrl"), args.provider)
+    cmd = key_cmd(row, args.provider)
+    model = model_id(row, args.model, args.provider)
+    api = row.get("api") if isinstance(row.get("api"), str) else ""
+    values = {"provider": args.provider, "host": host, "port": port,
+              "key_cmd": cmd, "model": model, "api": api}
+    for field in FIELDS:
+        print(f"{field}={values[field]}")
+    return 0
+
+
+def cmd_key(args):
+    """Run the provider's own `apiKey` command and print the key it answers with.
+
+    pi hands that string to `/bin/sh -c` on EVERY request, so this does too: the
+    `$HOME` in the declaration is expanded by that shell. A non-zero exit is
+    `key-refused` and the command's STDERR is what gets quoted — its stdout is
+    where a key would have been.
+    """
+    row = provider_row(load_providers(args.file), args.provider)
+    cmd = key_cmd(row, args.provider)
+    model_id(row, args.model, args.provider)  # a leg naming an undeclared model is refused here too
+    try:
+        proc = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True,
+                              timeout=args.timeout)
+    except subprocess.TimeoutExpired:
+        raise Verdict(KEY_TIMEOUT, "key-timeout",
+                      f"{args.provider}'s key command did not answer within {args.timeout:g} s")
+    except OSError as exc:
+        raise Verdict(KEY_REFUSED, "key-refused",
+                      f"{args.provider}'s key command could not run: {exc.strerror or exc}")
+    if proc.returncode != 0:
+        why = (proc.stderr or "").strip().splitlines()
+        raise Verdict(KEY_REFUSED, "key-refused",
+                      f"{args.provider}'s key command exited {proc.returncode}"
+                      + (f": {why[0][:160]}" if why else ""))
+    lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+    if not lines:
+        raise Verdict(KEY_REFUSED, "key-refused",
+                      f"{args.provider}'s key command exited 0 and printed no key")
+    sys.stdout.write(lines[0] + "\n")
+    return 0
+
+
+def cmd_providers(args):
+    for name in sorted(k for k, v in load_providers(args.file).items() if isinstance(v, dict)):
+        print(name)
+    return 0
+
+
+VERBS = {"resolve": resolve, "key": cmd_key, "providers": cmd_providers}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="leg.py", description=__doc__.split("\n")[2])
+    sub = ap.add_subparsers(dest="verb", required=True)
+    for verb in ("resolve", "key"):
+        p = sub.add_parser(verb, help="resolve a declared provider into its leg triple")
+        p.add_argument("--provider", required=True)
+        p.add_argument("--model", default=None, help="a declared row; default the first")
+        p.add_argument("--file", default=None, help="default $PIBAR_MODELS_JSON or ~/.pi/agent/models.json")
+        if verb == "key":
+            p.add_argument("--timeout", type=float, default=10.0)
+    sub.add_parser("providers", help="the declared provider names").add_argument(
+        "--file", default=None)
+    args = ap.parse_args(argv)
+    args.file = args.file or models_path()
+    try:
+        return VERBS[args.verb](args)
+    except Verdict as verdict:
+        sys.stderr.write(f"leg.py: {verdict.word}: {verdict.detail}\n")
+        return verdict.code
+    except BrokenPipeError:
+        return BAD_CALL
+
+
+if __name__ == "__main__":
+    sys.exit(main())

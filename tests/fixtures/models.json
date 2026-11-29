@@ -1,0 +1,56 @@
+{
+  "_comment": [
+    "The declaration file the pibar suite reads. `bin/pibar` resolves a leg's API key",
+    "out of pi's models.json (PM1.a), so a suite that set no PIBAR_MODELS_JSON would",
+    "authenticate its fake engine with the OPERATOR's real key: the row below named",
+    "Splash would say whatever the box says today, and a hand-edit to the box's file",
+    "would fail the whole suite for a reason no case is about.",
+    "",
+    "The rows mirror this box's declarations — same baseUrl, same model ids — with ONE",
+    "change: the key command is `$PIBAR_CTL/...`, not `$HOME/.local/bin/...`. pi hands an",
+    "`!command` apiKey to /bin/sh, so $PIBAR_CTL expands from the suite's own env and the",
+    "key comes from tests/fake-bin, which is how the suite already shadows splash-ctl.",
+    "",
+    "Only the providers a leg here can be pointed at. The box's OMLX/MTPLX pair shares",
+    ":8000 and is EP1's subject, not the conductor's; tests/leg-resolve.test.mjs reads",
+    "the box's own file for the five-provider claim."
+  ],
+  "providers": {
+    "Splash": {
+      "baseUrl": "http://localhost:8100/v1",
+      "api": "openai-completions",
+      "apiKey": "!$PIBAR_CTL/splash-ctl key --show 8100",
+      "models": [
+        {
+          "id": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL",
+          "reasoning": true,
+          "input": ["text", "image"]
+        }
+      ]
+    },
+    "Splash2": {
+      "baseUrl": "http://100.90.65.49:8100/v1",
+      "api": "openai-completions",
+      "apiKey": "!$PIBAR_CTL/splash-ctl key --show m2-8100",
+      "models": [
+        {
+          "id": "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL",
+          "reasoning": true,
+          "input": ["image", "text"]
+        }
+      ]
+    },
+    "Strata": {
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "api": "openai-completions",
+      "apiKey": "!$PIBAR_CTL/strata-ctl key --show 8080",
+      "models": [
+        {
+          "id": "qwen3.8-flash-next-unsloth-ud-q4_k_xl",
+          "reasoning": true,
+          "input": ["text", "image"]
+        }
+      ]
+    }
+  }
+}

@@ -227,6 +227,10 @@ function env(over = {}) {
     PIBAR_PY: PY,
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
+    // The declaration file a leg's key is resolved from (PM1.a): the fixture, so no
+    // case authenticates with the operator's key and no edit to the box's models.json
+    // can fail the suite for a reason no case is about.
+    PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
     PIBAR_EM_MODEL: EM,

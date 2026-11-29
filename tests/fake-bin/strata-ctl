@@ -1,0 +1,11 @@
+#!/bin/sh
+# Fake strata-ctl for the pibar suite, so a leg declared on the Strata provider can
+# resolve ITS OWN key command (tests/fixtures/models.json) without reaching the
+# operator's real strata-ctl. The key is the same `fakekey` tests/fake-engine.mjs
+# answers to: one engine, one credential, whichever provider asked for it.
+set -u
+printf 'cmd=%s port=%s\n' "${1:-status}" "${2:-8080}" >> "${FAKE_CALLS:-/dev/null}"
+case "${1:-}" in
+  key) echo fakekey; exit 0 ;;
+  *) echo "fake strata-ctl: $* not implemented" >&2; exit 2 ;;
+esac
