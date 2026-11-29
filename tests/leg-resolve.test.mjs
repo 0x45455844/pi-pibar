@@ -261,6 +261,27 @@ test("the shell's default file and the resolver's default file are one resolutio
   assert.equal(asDir.status, NO_FILE,
     "a directory-valued seam resolved: the resolver appended a filename the shell never passed");
   assert.ok(asDir.stderr.includes(dir), `the verdict does not name the seam as given: ${asDir.stderr}`);
+
+  // And a leading `~` is ONE path, not two. A shell does NOT expand a `~` inside a
+  // variable assignment, so `bin/pibar` hands the resolver the raw `~/models.json` and
+  // the resolver expands it — for the passed `--file` and for its own default alike.
+  // Expand only the default and one seam value becomes two paths: the conductor refuses
+  // every key with `no-file` while a direct call works, and the shape of that bug is a
+  // file that is plainly there and cannot be read.
+  const tildeHome = join(root, "tilde-home");
+  mkdirSync(tildeHome, { recursive: true });
+  writeFileSync(join(tildeHome, "models.json"), JSON.stringify({
+    providers: { Splash: { baseUrl: "http://localhost:7777/v1", apiKey: "!true", models: [{ id: "t" }] } },
+  }));
+  const tildeSeam = leg(["resolve", "--provider", "Splash"],
+    { HOME: tildeHome, PIBAR_MODELS_JSON: "~/models.json" });
+  assert.equal(tildeSeam.status, 0, `a ~-valued seam did not resolve: ${tildeSeam.stderr}`);
+  assert.equal(parsed(tildeSeam.stdout).port, "7777");
+  const tildeFile = leg(["resolve", "--provider", "Splash", "--file", "~/models.json"],
+    { HOME: tildeHome });
+  assert.equal(tildeFile.status, 0, `a ~-valued --file did not resolve: ${tildeFile.stderr}`);
+  assert.equal(parsed(tildeFile.stdout).port, "7777",
+    "`--file` and the seam resolved two different paths for one value");
 });
 
 // ---------------------------------------------------------------- the host, verbatim
@@ -524,6 +545,7 @@ test("the verdicts are five distinct answers, not one word with five spellings",
     `verdict codes collapsed into each other: ${codes.join(",")}`);
   assert.equal(new Set(codes).size, codes.length, "two verdicts share one exit code");
 });
+
 // ---------------------------------------------------------------- what did NOT move
 
 // ------------------------------------------------------ the conductor's own key

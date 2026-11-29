@@ -110,7 +110,10 @@ OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
 # The declaration file a leg is resolved from (PM1.a). The same two names
 # `splash-ctl` and `strata-ctl` resolve, restated here so `pibar help` prints the
 # default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
-# `PI_CODING_AGENT_DIR` is a directory, and `lib/leg.py` applies the same rule.
+# `PI_CODING_AGENT_DIR` is a directory, and `lib/leg.py` applies the same rule. A
+# leading `~` is expanded THERE, not here: a shell does not expand one inside a
+# variable assignment, so the resolver is the side that sees the raw value, and it
+# expands the passed `--file` and its own default alike.
 MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json}"
 # The provider each LEG resolves its declaration through. Schema B runs BOTH legs
 # under one provider name (Decided 13), so both are `$PROVIDER` and every call site

@@ -19,7 +19,9 @@ Common options:
                `$PI_CODING_AGENT_DIR/models.json`, else `~/.pi/agent/models.json` —
                the resolution `splash-ctl` and `strata-ctl` already use, so pibar,
                pi and the launchers read ONE file. The seam is a FILE path; the
-               agent-dir variable is a directory, and only that one.
+               agent-dir variable is a directory, and only that one. A leading `~`
+               is expanded here, for the passed `--file` and the default alike, so
+               one seam value is one path however it arrives.
   --timeout S  (`key` only) how long the key command may take   10
 
 Verdicts, each its own exit code and its own word. `refused` and `nobody home`
@@ -252,16 +254,16 @@ def main(argv=None):
     sub.add_parser("providers", help="the declared provider names").add_argument(
         "--file", default=None)
     args = ap.parse_args(argv)
-    args.file = args.file or models_path()
+    # `~` is expanded HERE, once, for every path this file opens — the passed `--file`
+    # and the default alike. `bin/pibar` hands it the seam value verbatim (a shell does
+    # NOT expand a leading `~` in a variable assignment), so expanding only the default
+    # would give one seam value two paths depending on who looked.
+    args.file = os.path.expanduser(args.file or models_path())
     try:
         return VERBS[args.verb](args)
     except Verdict as verdict:
         sys.stderr.write(f"leg.py: {verdict.word}: {verdict.detail}\n")
         return verdict.code
-    except BrokenPipeError:
-        # `resolve | head -1` is a caller's business, not a bad call: the answer was
-        # right and the reader stopped reading. Exit 0 and say nothing.
-        return 0
 
 
 if __name__ == "__main__":
