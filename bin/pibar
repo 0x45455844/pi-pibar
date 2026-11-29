@@ -1556,9 +1556,14 @@ cmd_ask() {
   # the path a dry run prints is the path the real call would use.
   if [ -n "$handoff" ]; then
     log "  brief: adopt $handoff  # the leg reads it; \`run\` asks the linter about it again"
-  else
+  elif [ -n "$task" ]; then
     log "  brief: compose $HOME_DIR/handoff/$ID.md from $task, receipt beside it"
     log "         # §0 from this call and the repo's HEAD, §4 from the rung below"
+  else
+    # Reachable only in a dry run — a live call with no brief is refused above. Say there is
+    # no brief rather than naming an empty path as one: a plan that prints `from ,` describes
+    # a call that would never write a byte.
+    log "  brief: NONE — a live call wants --task BODY or --handoff FILE"
   fi
   log "  $(cmd_stop)                                  # EM down"
   log "  wait for RAM to stop climbing"
@@ -1677,14 +1682,23 @@ cmd_ask() {
       # came on stderr: re-logged, so the log file holds the whole story and not just the
       # fact that something refused. The exit code is the write path's, unflattened — 1 says
       # "fix the brief", 2 says "fix the call", 3 says "a handoff exists with no receipt",
-      # and folding the three would cost the operator exactly the sentence they need.
-      log "REFUSED  the handoff was refused (exit $crc) — nothing written: no state file, no job, no handoff, no receipt"
+      # and folding the three would cost the operator exactly the sentence they need. 3 is
+      # the one that must NOT be described as "nothing written": the file is there and
+      # sendable, and only its record is missing, which is what the operator has to clear.
+      if [ "$crc" = 3 ]; then
+        log "REFUSED  the handoff was WRITTEN but not receipted (exit 3) — no state file, no job; the file stands and its receipt does not"
+      else
+        log "REFUSED  the handoff was refused (exit $crc) — nothing written: no state file, no job, no handoff, no receipt"
+      fi
       local cline
       while IFS= read -r cline; do
         [ -n "$cline" ] && log "  ! $cline"
       done <"$compose_err"
       return "$crc"
     fi
+    # The reasons arrived on stderr and are now in the log; the empty file that a successful
+    # write leaves behind is not evidence of anything, so it does not stay.
+    rm -f "$compose_err"
     # The RESOLVED path, from the writer that wrote it — the same string the receipt records,
     # so the pane, the boundary and the receipt cannot name different files.
     handoff="$HANDOFF_FILE"
@@ -2182,9 +2196,12 @@ handoff_write() {
 # and this runs none: the path writes two files under $PIBAR_HOME and execs nothing but the
 # runner, which refuses an engine verb before it execs (`measure.engine_verb`).
 #
-# A refusal names the VERB that is writing, not the pen: `ask` is a caller now, and a line
-# that opens `pibar handoff:` while the operator typed `pibar ask` sends them to the wrong
-# usage line. WHO is the verb's own name (`ask`, `handoff`), which every cmd_* that logs sets.
+# A refusal from THIS path names the VERB that is writing, not the pen: `ask` is a caller
+# now, and a line that opens `pibar handoff:` while the operator typed `pibar ask` sends them
+# to the wrong usage line. WHO is the verb's own name (`ask`, `handoff`), which every cmd_*
+# that logs sets. The pen's OWN parser refusals (its `--id`, its one-file rule) keep the
+# `pibar handoff:` prefix in `cmd_handoff`/`handoff_write`: there is no other verb that can
+# answer them, and `ask` refuses the same shapes before it ever gets here.
 handoff_commit() {
   local who="pibar $WHO:"
   # A caller that never named itself leaves WHO at the file default; blame the write path
@@ -2195,7 +2212,7 @@ handoff_commit() {
   # the call is checked (R1-F2: the arity guard used to return 2 with the names still unset).
   HANDOFF_FILE="" HANDOFF_RECEIPT="" HANDOFF_BYTES="" HANDOFF_VERDICT="" HANDOFF_STAMP=""
   if [ "$#" -lt 7 ]; then
-    echo "pibar handoff: handoff_commit wants <id> <body> <repo> <role> <session>" \
+    echo "$who handoff_commit wants <id> <body> <repo> <role> <session>" \
          "<deadline> <out> [publish.py args]" >&2
     return 2
   fi
@@ -2203,8 +2220,8 @@ handoff_commit() {
   shift 7
   # Both defaults belong to the CALLER, so an empty one here is a caller that forgot its own
   # job: a bad call, said as one, rather than a write to `$PIBAR_HOME/handoff/.md`.
-  [ -n "$id" ] || { echo "pibar handoff: no id — the caller owns it" >&2; return 2; }
-  [ -n "$out" ] || { echo "pibar handoff: no --out — the caller owns the default" >&2; return 2; }
+  [ -n "$id" ] || { echo "$who no id — the caller owns it" >&2; return 2; }
+  [ -n "$out" ] || { echo "$who no --out — the caller owns the default" >&2; return 2; }
 
   # The receipt is named after the FILE it receipts, in the pen's own directory — so two
   # writes in the same second to two different --out get two receipts, and the default path
@@ -2237,16 +2254,16 @@ handoff_commit() {
       # message used to assert the file was still there without looking, which lied exactly
       # when the user had deleted it and needed to know what to clear).
       if [ -z "$held" ]; then
-        echo "pibar handoff: $receipt exists but records no handoff.path — the write it" >&2
+        echo "$who $receipt exists but records no handoff.path — the write it" >&2
         echo "  belongs to never finished. Delete it to write again." >&2
       elif [ "$held" != "$file" ]; then
-        echo "pibar handoff: $receipt already receipts $held, and the name for $file is" >&2
+        echo "$who $receipt already receipts $held, and the name for $file is" >&2
         echo "  taken beside it. Choose a different --out." >&2
       elif [ -e "$file" ]; then
-        echo "pibar handoff: $receipt already receipts $file, which is still there — one" >&2
+        echo "$who $receipt already receipts $file, which is still there — one" >&2
         echo "  handoff, one receipt." >&2
       else
-        echo "pibar handoff: $receipt already receipts $file, and that file is gone: a" >&2
+        echo "$who $receipt already receipts $file, and that file is gone: a" >&2
         echo "  stale receipt. Delete it to write again." >&2
       fi
       echo "  Nothing was written." >&2
@@ -2278,14 +2295,14 @@ handoff_commit() {
   # file is the artifact and the receipt is its evidence; the reverse order would record a
   # handoff that does not exist.
   if ! "$PY" "$LIB/state.py" new "$receipt" >/dev/null; then
-    echo "pibar handoff: wrote $hpath but could not record the receipt: $receipt" >&2
+    echo "$who wrote $hpath but could not record the receipt: $receipt" >&2
     echo "  the handoff is complete and linted — only the record of the write is missing." >&2
     return 3
   fi
   if ! "$PY" "$LIB/state.py" set "$receipt" --as handoff --pid "$$" \
       "handoff.path=$hpath" "handoff.bytes=$hbytes" "handoff.verdict=$hverdict" \
       "handoff.stamped=$hstamped"; then
-    echo "pibar handoff: wrote $hpath but the receipt stayed empty: $receipt" >&2
+    echo "$who wrote $hpath but the receipt stayed empty: $receipt" >&2
     return 3
   fi
   return 0

@@ -3,10 +3,11 @@
  *
  * Since T4b.3c2b-ii `ask` WRITES the brief: `--task` is the BODY (§1/§2/§3/§5/§6 — no §0,
  * no §4, nothing above §1) and the handoff the leg reads is composed from it on the pen's
- * one write path. So a call that names no brief is a bad call, and 89 of this suite's 102
+ * one write path. So a call that names no brief is a bad call, and most of this suite's
  * `ask` sites predate the body: they were written when `ask` recorded a pointer to a file
  * somebody else had written. THIS module is what those sites are provisioned with, so the
- * suites say what they mean about the swap and not about the plumbing.
+ * suites say what they mean about the swap and not about the plumbing. A case whose subject
+ * IS the missing brief opts out with `brief: false`.
  *
  * The body is deliberately pointer-free and number-free: it is composed into a handoff in
  * EVERY fixture repo and in this repo, and `handoff.check` resolves `file:line` and `§`
