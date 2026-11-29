@@ -17,7 +17,7 @@ Usage:
 
 There is no `turn` any more: the dummy turn that used to sit in the `running` phase is
 gone, and the leg that replaced it generates through its own session, not through a
-request the conductor makes on its behalf (spike P3, T3).
+request the conductor makes on its behalf (docs/decisions.md).
 """
 
 import argparse

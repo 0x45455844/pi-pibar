@@ -31,7 +31,7 @@
 #   and PREVIEWS the rung with `measure.py rung`, which names the commands it WOULD run and
 #   EXECUTES NOTHING: the READINGS come from the write path, never from the preview
 #
-# Schema B (spike P3, Decided 11/13): BOTH legs are provider `Splash` on :8100 —
+# Schema B (docs/decisions.md rulings 11/13): BOTH legs are provider `Splash` on :8100 —
 # one server, weights swapped. EM is the main leg (…Flash-Next…), ED the delegate
 # leg (…27B…). There is no second engine: two do not fit on 128 GB.
 #
@@ -106,7 +106,7 @@ EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
 ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
 OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
 DEADLINE_S="${PIBAR_DEADLINE_S:-3600}"
-# Measured on this box (spike notes/schema-a-b.md): main leg to Ready 21.7 s
+# Measured on this box (docs/schema-a-b.md): main leg to Ready 21.7 s
 # (15-25 s), delegate leg 7 s, weights read 2-12 s. The launcher's own 30-minute
 # `up` cap is for a download or a build, not for a load, so it is not the yardstick.
 LEASE_S="${PIBAR_LEASE_S:-90}"
@@ -511,14 +511,14 @@ resume_line() {
 # ------------------------------------------------------------- the delegate leg
 
 # SD is a WINDOW in SM's tmux session, not a child of this process
-# (notes/watchable-sd.md). The conductor types the launch line and drives the pane
+# (docs/watchable-sd.md). The conductor types the launch line and drives the pane
 # afterwards; the window survives pi exiting because the pane's process is the shell
 # and pi is its child, which is also why a killed SD costs nothing — the pane goes
 # back to a prompt and the exit rule runs exactly as it does for a finished leg.
 #
 # The launch line is built here, by no launcher (PB2): provider and model come from
 # the RECORD and the port, and the rest of the surface comes from the role's own
-# profile JSON (notes/trial-machinery.md). What the profile is NOT read for is its
+# profile JSON (docs/trial-machinery.md). What the profile is NOT read for is its
 # `model`: a profile naming the remote box would put the leg there silently, and a leg
 # that ran on the remote box measures nothing. The resolved triple is printed instead.
 
@@ -565,7 +565,7 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # --no-extensions / --no-skills / --no-mcp are the conductor's, not the profile's:
   # without them SD inherits whatever this box's settings discover, and a reviewer
   # holding a browser tool or an MCP server is a reviewer with a wider surface than the
-  # role was given (notes/trial-machinery.md). Sessions stay SAVED: SD's session file is
+  # role was given (docs/trial-machinery.md). Sessions stay SAVED: SD's session file is
   # the artifact a later session does archaeology on.
   SD_LINE=$(printf 'env %s %s %s %s --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s' \
     "$(q "PIBAR_RESULT=$RESULT_FILE")" "$(q "PIBAR_RESULT_CHECK=$LIB/result.py")" \
@@ -1455,7 +1455,7 @@ cmd_ask() {
       return 2
     fi
     # With --handoff the §4 is already IN the file the pen wrote, and §4 is not mutable after
-    # the send (notes/handoff-protocol.md). A measure recorded beside it would be a reading
+    # the send (docs/handoff-protocol.md). A measure recorded beside it would be a reading
     # the record claims and no process ever took.
     if [ -n "$handoff" ]; then
       echo "pibar ask: --measure with --handoff records a reading that never runs — the" >&2

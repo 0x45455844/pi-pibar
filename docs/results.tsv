@@ -1,0 +1,114 @@
+# 2026-11-23 14:22  schema=A  splash=1.7.0  strata=0.1.66-metal spec=4 drafting=mtp prefill_cap=1024  box=Apple M5 Max 128 GB
+2026-11-23 14:23	A	M1	stop_EM_s	11.8	s	EM was strata
+2026-11-23 14:23	A	M1	ram_settle_s	8.9	s	free 1.7 -> 21.4 GB
+2026-11-23 14:23	A	M1	ED_ready_s	13.7	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL
+2026-11-23 14:23	A	M1	ED_prefill_8000_tok_s	945	tok/s	15458 tok in 16.4s, one token out
+2026-11-23 14:25	A	M1	ED_prefill_32000_tok_s	702	tok/s	66262 tok in 94.4s, one token out
+2026-11-23 14:25	A	M1	ED_rss_gb	3.6	GB	27B resident
+2026-11-23 14:25	A	M2	stop_ED_s	1.8	s	ED was splash:unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL
+2026-11-23 14:25	A	M2	ram_settle_s	4.8	s	free 0.9 -> 32.4 GB
+2026-11-23 14:25	A	M2	EM_ready_s	13.1	s	id=qwen3.8-flash-next-unsloth-ud-q4_k_xl
+2026-11-23 14:25	A	M2	EM_prefill_8000_tok_s	1263	tok/s	15458 tok in 12.2s, one token out
+2026-11-23 14:26	A	M2	EM_prefill_32000_tok_s	1103	tok/s	66262 tok in 60.1s, one token out
+# 2026-11-23 14:27  schema=B  splash=1.7.0  strata=0.1.66-metal spec=4 drafting=mtp prefill_cap=1024  box=Apple M5 Max 128 GB
+# 2026-11-23 14:30  schema=B  splash=1.7.0  strata=0.1.66-metal spec=4 drafting=mtp prefill_cap=1024  box=Apple M5 Max 128 GB
+2026-11-23 14:30	B	M1	stop_EM_s	1.5	s	EM was splash:unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
+2026-11-23 14:31	B	M1	ram_settle_s	4.5	s	free 0.4 -> 83.2 GB
+2026-11-23 14:31	B	M1	ED_ready_s	32.9	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL
+2026-11-23 14:31	B	M1	ED_prefill_8000_tok_s	984	tok/s	15458 tok in 15.7s, one token out
+2026-11-23 14:33	B	M1	ED_prefill_32000_tok_s	699	tok/s	66262 tok in 94.8s, one token out
+2026-11-23 14:33	B	M1	ED_rss_gb	3.6	GB	27B resident
+2026-11-23 14:33	B	M2	stop_ED_s	1.7	s	ED was splash:unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL
+2026-11-23 14:33	B	M2	ram_settle_s	4.8	s	free 49.7 -> 82.4 GB
+2026-11-23 14:33	B	M2	EM_ready_s	19.3	s	id=unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
+2026-11-23 14:33	B	M2	EM_prefill_8000_tok_s	1867	tok/s	15458 tok in 8.3s, one token out
+2026-11-23 14:34	B	M2	EM_prefill_32000_tok_s	1644	tok/s	66262 tok in 40.3s, one token out
+# 2026-11-23 15:17  schema=A  splash_build=1.7.0  legs: strata:8080=0.1.66-metal spec=4 drafting=mtp prefill_cap=1024, splash:8100=down  resident=8080:strata  box=Apple M5 Max 128 GB
+2026-11-23 15:18	A	M1	stop_EM_s	11.2	s	EM was strata
+2026-11-23 15:18	A	M1	ram_settle_s	4.3	s	free 2.8 -> 22.6 GB
+2026-11-23 15:18	A	M1	ED_ready_s	13.2	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL
+2026-11-23 15:18	A	M1	ED_prefill_8000_tok_s	986	tok/s	15458 tok in 15.7s, one token out
+2026-11-23 15:20	A	M1	ED_prefill_32000_tok_s	698	tok/s	66262 tok in 95.0s, one token out
+2026-11-23 15:20	A	M1	ED_rss_gb	3.6	GB	27B resident
+2026-11-23 15:20	A	M2	stop_ED_s	1.1	s	ED was splash:unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL
+2026-11-23 15:20	A	M2	ram_settle_s	4.2	s	free 2.2 -> 33.7 GB
+2026-11-23 15:20	A	M2	EM_ready_s	10.4	s	id=qwen3.8-flash-next-unsloth-ud-q4_k_xl
+2026-11-23 15:20	A	M2	EM_prefill_8000_tok_s	1347	tok/s	15458 tok in 11.5s, one token out
+2026-11-23 15:21	A	M2	EM_prefill_32000_tok_s	1236	tok/s	66262 tok in 53.6s, one token out
+# 2026-11-23 15:32  schema=B  splash_build=1.7.0  legs: splash:8100=1.7.0 ctx=262144 kv=int8 draft=yes  resident=8100:splash  box=Apple M5 Max 128 GB
+2026-11-23 15:32	B	M1	stop_EM_s	1.6	s	EM was splash:unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
+2026-11-23 15:33	B	M1	ram_settle_s	6.7	s	free 2.6 -> 84.6 GB
+2026-11-23 15:33	B	M1	ED_ready_s	13.3	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL
+2026-11-23 15:33	B	M1	ED_prefill_8000_tok_s	983	tok/s	15458 tok in 15.7s, one token out
+2026-11-23 15:35	B	M1	ED_prefill_32000_tok_s	706	tok/s	66262 tok in 93.8s, one token out
+2026-11-23 15:35	B	M1	ED_rss_gb	3.6	GB	27B resident
+2026-11-23 15:35	B	M2	stop_ED_s	1.1	s	ED was splash:unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL
+2026-11-23 15:35	B	M2	ram_settle_s	6.2	s	free 52.7 -> 84.1 GB
+2026-11-23 15:35	B	M2	EM_ready_s	18.8	s	id=unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
+2026-11-23 15:35	B	M2	EM_prefill_8000_tok_s	1672	tok/s	15458 tok in 9.2s, one token out
+2026-11-23 15:36	B	M2	EM_prefill_32000_tok_s	1398	tok/s	66262 tok in 47.4s, one token out
+# 2026-11-29 20:04  schema=B  L1 LIVE delegate leg (first one ever run)  box=Apple M5 Max 128 GB  run=r-2026-11-29-200442  deadline=300s  gate=L1 PASS 16/16  log=~/Tmp/logs/pibar-l1l2-2026-11-29-200425.log
+2026-11-29 20:05	B	L1	stop_EM_s	1.6	s	r-2026-11-29-200442 TIMING row
+2026-11-29 20:05	B	L1	ram_settle_s	5.0	s	same
+2026-11-29 20:05	B	L1	ED_ready_s	11.1	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL off /v1/models
+2026-11-29 20:05	B	L1	EM_ready_s	15.5	s	main leg restored, pid 41122
+2026-11-29 20:05	B	L1	swap_total_s	33.2	s	1.6+5.0+11.1+15.5
+2026-11-29 20:05	B	L1	leg_s	24	s	phase running -> RESULT: end=finished state=valid findings=0
+2026-11-29 20:05	B	L1	deadline_s	300	s	not reached — the leg finished first
+2026-11-29 20:05	B	M4	prefix_reuse_pct	0	%	same bytes new process: cached 0 of 24652, state_source null, TTFT 11.8s = cold prefill
+# 2026-11-29 20:07  schema=B  L1 LIVE delegate leg, run 2  run=r-2026-11-29-200725  deadline=60s  gate=L1 PASS 16/16  log=~/Tmp/logs/pibar-l1l2-2026-11-29-200622.log
+2026-11-29 20:08	B	L1	stop_EM_s	2.1	s	r-2026-11-29-200725 TIMING row
+2026-11-29 20:08	B	L1	ram_settle_s	4.4	s	same
+2026-11-29 20:08	B	L1	ED_ready_s	11.2	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL off /v1/models
+2026-11-29 20:08	B	L1	EM_ready_s	14.9	s	main leg restored, pid 43734
+2026-11-29 20:08	B	L1	swap_total_s	32.6	s	2.1+4.4+11.2+14.9
+2026-11-29 20:08	B	L1	leg_s	13	s	running -> RESULT: end=finished state=valid findings=0
+2026-11-29 20:08	B	L1	deadline_s	60	s	NOT REACHED — the leg landed in 13s, so the deadline arm is still owed
+2026-11-29 20:08	B	M4	prefix_reuse_pct	99.9	%	cached 24512 of 24541, state_source disk, TTFT 0.1s = the SSD index served a new process
+# 2026-11-29 20:09  SM's first request on the restored engine — the resume the operator actually paid (run r-2026-11-29-200725)
+2026-11-29 20:11	B	M4	sm_resume_input_tok	184087	tok	serve-8100.log request 2, 69s after the probe above hit disk
+2026-11-29 20:11	B	M4	sm_resume_cached_tok	0	tok	SM's states did NOT survive the swap
+2026-11-29 20:11	B	M4	sm_resume_TTFT_s	108.6	s	cold prefill of 184k; the 24541-token probe hit disk at 0.1s the same minute
+# 2026-11-29 20:32  schema=B  L1 LIVE delegate leg, DEADLINE arm (the arm run 2 left owed)  run=r-2026-11-29-203114  deadline=8s  gate=L1 PASS 16/16  log=~/Tmp/logs/pibar-l1l2-2026-11-29-203047.log
+2026-11-29 20:32	B	L1	stop_EM_s	1.6	s	r-2026-11-29-203114 TIMING row
+2026-11-29 20:32	B	L1	ram_settle_s	5.1	s	same
+2026-11-29 20:32	B	L1	ED_ready_s	15.2	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL off /v1/models
+2026-11-29 20:32	B	L1	EM_ready_s	16.7	s	main leg restored, pid 48951
+2026-11-29 20:32	B	L1	swap_total_s	38.6	s	1.6+5.1+15.2+16.7
+2026-11-29 20:32	B	L1	leg_s	9.5	s	running -> RESULT: end=deadline state=none findings=0; exit rule "delegate leg: SD deadline after 9.5s"; phase failed
+2026-11-29 20:32	B	L1	deadline_s	8	s	FIRED — the arm run 2 left owed: "the leg's deadline (8s) passed with the pane on 'node'"
+2026-11-29 20:32	B	L1	leg_awake_at_cut	2	requests	ED served requests 1-2 at 20:31:38/40 (input 6,923 / 7,439, output 134) before the pane died — cut mid-answer, not never-started; kill-pane logged no failure and tmux has no pi:pibar-r-2026-11-29-203114, and the deadline path logged no engine verb: EM came back from the exit rule (pid 48951)
+2026-11-29 20:32	B	M4	prefix_reuse_pct	99.9	%	same bytes new process: cached 24,544 of 24,580, state_source disk, TTFT 0.1s
+2026-11-29 20:32	B	M4	sm_resume_input_tok	69872	tok	serve-8100.log request 2 at 20:32:10 — SM's first request on the restored EM
+2026-11-29 20:32	B	M4	sm_resume_cached_tok	69216	tok	99.1% cached at 69.9k, TTFT 0.6s: SM came back WARM where the 184k session came back cached 0
+2026-11-29 20:32	B	M4	sm_resume_TTFT_s	0.6	s	no cold prefill paid: the launcher asked the engine nothing during the 49 s lockout (EM down 20:31:15 -> EM ready 20:32:04), so SM never saw a failed request
+# 2026-11-29 21:33  schema=B  T6 FIRST REAL REVIEW ROUND, forward mode (the trial's evidence row)  box=Apple M5 Max 128 GB  run=r-2026-11-29-212033  scope=pibar 57884ac..b30256b (2 files +192/-16)  deadline=1800s  gate=bash -n + --selftest 5/5  log=~/Tmp/logs/pibar-t6-fire.log
+2026-11-29 21:33	B	T6	stop_EM_s	1.5	s	r-2026-11-29-212033 TIMING row (leg log 10:33:34)
+2026-11-29 21:33	B	T6	ram_settle_s	5.0	s	same TIMING row
+2026-11-29 21:33	B	T6	ED_ready_s	11.0	s	27B Q6_K_XL verified on :8100 at 20:20:58
+2026-11-29 21:33	B	T6	EM_ready_s	15.2	s	EM READY 20:33:31 pid 70944; exit rule attempt 1/3, no retry needed
+2026-11-29 21:33	B	T6	swap_total_s	32.7	s	1.5+5.0+11.0+15.2 — the cheapest swap yet on this box (the B rows above are 48-65 s)
+2026-11-29 21:33	B	T6	leg_s	735	s	running 20:20:59 -> RESULT 20:33:14: 37 bash + 4 read + finish, for 2 files +192/-16
+2026-11-29 21:33	B	T6	RESULT_findings	2	count	minor 1 + trivial 1, verdict safe to reintegrate; RESULT state=valid end=finished
+2026-11-29 21:33	B	T6	cliff_signal	no	-	session_before_compact fired neither and could not: parent peaked at 116,773 of a 200,000 window, trigger 175,000 (adaptive-compaction.ts: trigger = window - reserve)
+2026-11-29 21:33	B	T6	dial_tool_spam_fraction	0.486	ratio	parent at handoff: 163,003 of 335,145 bytes over 46 results; the command is in ~/Tmp/logs/pibar-t6-parent-dial.md
+2026-11-29 21:33	B	T6	dial_handoff_bytes	6890	bytes	handoff/r-2026-11-29-212033.md, composed by the pen from the body
+2026-11-29 21:33	B	T6	dial_compression	48.6	ratio	parent transcript 335,145 B -> handoff 6,890 B, and the leg still returned 2 findings and caught the brief's own §7 defect
+2026-11-29 21:33	B	T6	dial_rederivation_count	2	count	the child re-ran the two §4 rungs (bash -n, --selftest) though §4 stamped both PASS; its 4 serve-log reads re-derived the numbers UNDER review, so those are verification, not thinness
+2026-11-29 21:33	B	T6	dial_compaction_hit	no	-	child peaked at 79,182 tokens, no compaction record in its transcript
+2026-11-29 21:33	B	T6	sd_log_bytes	0	bytes	status names result/r-2026-11-29-212033.sd.log and no such file exists, so the child's session file is the only record of the pane — T7/T11 material
+2026-11-29 22:03	B	M4	sm_resume_input_tok	0	tok	the resume line printed 20:33:34 and the session opened on it 90 min later aborted its first turn (usage 0, Request was aborted): this run paid no resume and measures nothing — the 20:32 warm row stands as the warm arm
+# 2026-11-29 22:48  REMOTE delta review round — the old slow path, the other arm for T7's cost rule  box=Apple M5 Max 128 GB -> M2 Max remote  reviewer profile on Splash2  scope=pibar b30256b..e8169ca (1 file +27/-3)  log=~/.pi/agent/logs/delegate/20261129T113028.871Z-72506-reviewer.jsonl
+2026-11-29 22:48	B	T7	remote_delta_wall_s	1080	s	22:30:28 -> 22:48:25; 22 turns, peak 40,955 tokens; verdict safe to reintegrate, 0 new defects at any tier
+2026-11-29 22:48	B	T7	remote_box_lockout_s	0	s	the remote arm asked this box for no engine verb: it costs wall clock and locks nothing, where the same-box arm costs 32.7 s of swap and locks the box for the whole leg (735 s in the T6 rows)
+# 2026-11-29 23:20  schema=B  T8 / M3 — does the probe name the leg's weights, BOTH legs  box=Apple M5 Max 128 GB  run=r-2026-11-29-231925 (L1 machinery leg, return, deadline 300s, end=finished, RESULT valid findings=0)  log=~/Tmp/logs/pibar-t8-ed-probe.log + pibar log r-2026-11-29-231925.log
+2026-11-29 23:19	B	M3	ed_served_id	unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL	id	GET /v1/models on :8100 at 23:19:43 while ED was resident; the engine names its own weight in the row it serves
+2026-11-29 23:20	B	M3	em_served_id	unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL	id	the same read at 23:20:09, after the exit rule restored EM (pid 25627)
+2026-11-29 23:19	B	M3	probe_names_the_id	on mismatch only	-	`engine-sync.py --provider Splash` (no --write) prints `engine serves <27B>, models.json does not list it` and `listed <Flash> is NOT served` on the ED leg, and NO id line at all on the EM leg where the row agrees — so the probe answers M3 by reporting disagreement, not by naming the leg
+2026-11-29 23:19	B	M3	conductor_names_the_id	every leg	-	the ACCEPT lines name provider/id/port/pid on all three transitions: EM `resolved now (pre-flight)` pid 70944, ED `planned` then `resolved after ready` pid 24283, EM `restored` pid 25627 — per-leg identity is the conductor's, and state.json is where it is kept
+2026-11-29 23:19	B	M3	file_floor	none	-	models.json Splash carries `contextWindow: None` on the provider AND on the row, so `is the floor <= the engine's cap` is vacuous on this box: there is no floor to compare, and the probe's own answer is `contextWindow None -> 262144`
+2026-11-29 23:20	B	M3	engine_cap	262144	tok	max_model_len and context_length both 262144 on BOTH weights, and both Ready lines read `context 256K` — the number the probe would write is the same on either leg, so the swap needs no floor writer (notes/models-json.md, measured)
+2026-11-29 23:20	B	T8	swap_total_s	33.1	s	1.9+5.2+11.0+15.0 (TIMING 12:20:13) — the third B-schema row in a 32.6-33.1 s band, against the 48-65 s rows the table carried
+2026-11-29 23:20	B	M4	sm_resume_input_tok	163763	tok	SM's first request on the restored EM (pid 25627) at 23:20:31 — this session, which asked the engine for NOTHING during the ~40 s lockout (serve-8100.log 31484)
+2026-11-29 23:20	B	M4	sm_resume_cached_tok	162368	tok	99.1% cached: the largest context yet to come back WARM, and it beats the 184,087-tok COLD arm, so fullness is not the discriminator
+2026-11-29 23:20	B	M4	sm_resume_TTFT_s	1.1	s	no cold prefill paid, on the same restored process whose request 1 (the run's own 24.5k probe) hit disk at 0.1 s — the probe and the session are different requests, and only one of them was ever cold

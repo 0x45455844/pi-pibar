@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The composer: the heading list is the authorship boundary.
 
-A handoff has two authors and one file (`notes/handoff-protocol.md`). SM writes the brief
+A handoff has two authors and one file (`docs/handoff-protocol.md`). SM writes the brief
 — §1 TASK, §2 REASONING, §3 JOB, §5 RULINGS, §6 NEXT. The conductor writes §0 front
 matter and §4 STATE: §0 because it names the session, the scope and the gate the tool was
 handed, §4 because every line of it is a READING a program took (`lib/measure.py`), not a

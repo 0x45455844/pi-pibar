@@ -3,7 +3,7 @@
  *
  * `lib/measure.py` writes the one line §4 STATE accepts, and the line's authority is that
  * a PROGRAM took the reading — §4 is the section the model does not write
- * (`notes/handoff-protocol.md`). The classes the task names are all here: exit 0, exit 1,
+ * (`docs/handoff-protocol.md`). The classes the task names are all here: exit 0, exit 1,
  * a hang stopped at its timeout, an output past the cap, and an engine verb refused before
  * it execs.
  *

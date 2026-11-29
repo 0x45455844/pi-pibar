@@ -9,8 +9,8 @@ class of defect is on the record in pi-patchkit (`patch -R --dry-run` and a per-
 check calling one half-applied tree two different things), and here the two sides of the
 drift are a draft and a swap.
 
-WHAT IS CHECKED IS SHAPE, NEVER QUALITY. The protocol is `notes/handoff-protocol.md`
-(spike P3) and this program is the only place its rules are implemented. A handoff is
+WHAT IS CHECKED IS SHAPE, NEVER QUALITY. The protocol is `docs/handoff-protocol.md`, and this program is the only
+place its rules are implemented. A handoff is
 valid when:
 
   * §0–§6 are present and non-empty and §7 RESULT is ABSENT — the conductor appends the

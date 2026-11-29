@@ -1,16 +1,16 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.4 KB → ok: the verb-doc ruling came in as a clause in § Commands, so a new
-     verb costs a `bin/pibar` header line and no line here; the launchd facts and the PB5
-     restatement went out, each in the code comment that acts on it. Check: ~/.pi/scripts/doc-budget -->
+     At 120 / 7.4 KB → ok, at the line cap: a new fact here is an eviction, not a wrap; the
+     verb-doc ruling came in as a clause in § Commands, so a new verb costs a `bin/pibar`
+     header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
 # pibar — the same-box conductor
 
-One box, one resident engine, ping-pong (spike P3, schema B). The main session
+One box, one resident engine, ping-pong (schema B). The main session
 (SM) runs on **EM**, the main leg; a review needs the 27B, so pibar stops EM,
 starts the same server on the delegate weights (**ED**), opens the delegate leg
 (**SD**) in a tmux window, stops it, brings EM back, and prints the line that
 brings SM back — a new session on the RESULT, or the old one resumed. Two engines
-do not fit on 128 GB: no warm path, no overlap.
+do not fit on 128 GB: no warm path, no overlap. Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
 
 **Both legs are provider `Splash` on `:8100`** — one server, weights swapped. A model id
 cannot say which box served a round, so every round logs the resolved `provider / model

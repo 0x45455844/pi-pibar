@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read the conductor's SD role profile and answer what the leg's command line is.
 
-The conductor interprets the profile JSON ITSELF (spike P3, notes/trial-machinery.md):
+The conductor interprets the profile JSON ITSELF (docs/decisions.md, docs/trial-machinery.md):
 the leg's tools, extensions, thinking level and prompt are declared once, in a profile,
 and the launch line is derived from that declaration rather than typed into `bin/pibar`.
 The profile's HOME is this repo's `profiles/sd.json`, not the box's

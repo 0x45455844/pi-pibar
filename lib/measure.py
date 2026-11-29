@@ -2,7 +2,7 @@
 """The §4 runner and the ladder: run the command, stamp the line, NEVER read the output.
 
 §4 STATE is the one section of a handoff the model does not write
-(`notes/handoff-protocol.md`): every line is a reading, and its authority is that a
+(`docs/handoff-protocol.md`): every line is a reading, and its authority is that a
 program took it. This is that program. It runs one command and prints the one line
 the section accepts:
 
@@ -45,7 +45,7 @@ later. If the linter cannot be imported or crashes, nothing was decided: the quo
 stays and `lint` reads `unchecked` — a crash is not a verdict.
 
 ENGINE VERBS ARE REFUSED BEFORE EXEC. One engine is resident and stopping it kills the
-session that asked (spike P3 Decided 2, and the AGENTS.md rule), so a measurement may
+session that asked (docs/decisions.md ruling 2, and the AGENTS.md rule), so a measurement may
 not reach the engine: `splash*`, `strata*`, `*-up`, `launchctl`, and the `pibar` verbs
 that reach the same port through another door (`restore`, `run`, `stop-jobs`, …). The
 test is on the whole command STRING, not on word 0, because the runner cannot know what
@@ -64,7 +64,7 @@ it: `pibar handoff` writes the file from its answer (`ladder`), `pibar ask` prev
   1. DECLARED — `--measure "label::command"`, repeatable: every spec runs through `run`
      above and comes back stamped — or, under `rung`, is checked and NAMED, which is the
      only difference between the two callers. The declaration is the source of truth
-     (`notes/handoff-protocol.md`, "Who declares the measurement").
+     (`docs/handoff-protocol.md`, "Who declares the measurement").
   2. INHERITED — the repo's own gate file, discovered in ONE order: `<repo>/.gate`, else a
      non-empty `scripts.test` in `<repo>/package.json` (roadmap N3: the command lives in
      `package.json`, not in prose). §4 then carries `- inherited: <path>`, the protocol's
