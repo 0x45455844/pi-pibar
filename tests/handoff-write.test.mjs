@@ -20,6 +20,12 @@
  *   * the receipt is a record with one writer. `handoff.` is in `state.py`'s WRITERS and
  *     the four fields are its subtree, so `run` cannot stamp a handoff it did not write.
  *
+ * The one half-state the path allows is exit 3 — the file written, the receipt not — and it
+ * is pinned here rather than argued: the receipt always lands under `$PIBAR_HOME/handoff`
+ * while `--out` is the caller's, so a home directory that cannot be written still lets the
+ * handoff be written and forces the receipt to fail. Every refusal below asserts the ABSENCE
+ * of all four artifacts; this one asserts the opposite of exactly one of them.
+ *
  * What each case pins about the refusals is the NUMBERING too: a reason from the linter
  * names a line of the COMPOSED file, and what SM has to fix is a line of the BODY, so the
  * reason has to say which file it names (`compose.relocate`). And what each pins about
@@ -31,7 +37,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { before, test } from "node:test";
@@ -363,6 +369,35 @@ test("a taken path is refused, not overwritten: one handoff, one receipt", () =>
   assert.equal(readFileSync(out, "utf8"), before, "still the bytes it was written as");
   assert.ok(!existsSync(join(elsewhere, "handoff")),
             "and no receipt was recorded for a file it did not write");
+});
+
+test("exit 3 is the half-state it names: the handoff stands, only its receipt is missing", () => {
+  // The receipt is the LAST thing the write path does, so there is exactly one window in
+  // which the file exists and its record does not. It is normally a disk fault or a race,
+  // and it is inducible here without either: the receipt always lands in
+  // `$PIBAR_HOME/handoff`, while `--out` is the caller's — so a home directory that cannot
+  // be written still writes the handoff elsewhere, and then cannot receipt it.
+  const home = freshHome();
+  const dir = join(home, "handoff");
+  mkdirSync(dir, { recursive: true });
+  chmodSync(dir, 0o500);            // r-x: the receipt cannot be created; the file elsewhere can
+  const out = join(root, "unreceipted.md");
+  let r;
+  try {
+    r = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true", "--out", out]);
+  } finally {
+    chmodSync(dir, 0o700);          // the temp root has to stay removable
+  }
+  assert.equal(r.status, 3, `exit 3 is the half-state, and this fixture forces it: ${r.stdout}${r.stderr}`);
+  // The FILE stands — it is the artifact, it was written first, and it is linted and
+  // sendable. A refusal that said "nothing written" here would send the operator to clear a
+  // handoff that does not exist and leave the one that does.
+  assert.ok(existsSync(out), "the handoff is written FIRST; exit 3 is about its record, not its bytes");
+  assert.equal(readdirSync(dir).length, 0, "a receipt was recorded where the refusal says none could be");
+  // And the answer names the caller (WHO is the pen here) and the half-state, in that order.
+  assert.match(r.stderr, /^pibar handoff: wrote .* but could not record the receipt/m,
+               `the refusal names neither the verb nor the file it wrote:\n${r.stderr}`);
+  assert.match(r.stderr, /the handoff is complete and linted — only the record of the write is missing/);
 });
 
 test("a date in a gate command is not the receipt's stamp", () => {  // `handoff.STAMP` is the linter's "does this line carry a stamp", and it takes a bare

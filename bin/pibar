@@ -1681,12 +1681,18 @@ cmd_ask() {
       # The reasons are publish.py's and handoff_commit's, in the BODY's numbering, and they
       # came on stderr: re-logged, so the log file holds the whole story and not just the
       # fact that something refused. The exit code is the write path's, unflattened — 1 says
-      # "fix the brief", 2 says "fix the call", 3 says "a handoff exists with no receipt",
-      # and folding the three would cost the operator exactly the sentence they need. 3 is
-      # the one that must NOT be described as "nothing written": the file is there and
-      # sendable, and only its record is missing, which is what the operator has to clear.
-      if [ "$crc" = 3 ]; then
-        log "REFUSED  the handoff was WRITTEN but not receipted (exit 3) — no state file, no job; the file stands and its receipt does not"
+      # "fix the brief", 2 says "fix the call" — and folding them would cost the operator
+      # exactly the sentence they need.
+      #
+      # WHICH half-state a 3 is cannot be answered by the code, because 3 has two sources:
+      # `handoff_commit` returns it when the write succeeded and only the receipt failed (the
+      # file stands, sendable, and what has to be cleared is the missing record), and
+      # `publish.py`'s own internal error is a 3 too, on which NOTHING was written.
+      # `HANDOFF_FILE` is set only after a successful write, so it is the one fact that tells
+      # them apart; branching on `crc` alone would send the operator to clear a file that was
+      # never created.
+      if [ -n "$HANDOFF_FILE" ]; then
+        log "REFUSED  the handoff was WRITTEN but not receipted (exit $crc) — no state file, no job; $HANDOFF_FILE stands and its receipt does not"
       else
         log "REFUSED  the handoff was refused (exit $crc) — nothing written: no state file, no job, no handoff, no receipt"
       fi
@@ -1696,8 +1702,8 @@ cmd_ask() {
       done <"$compose_err"
       return "$crc"
     fi
-    # The reasons arrived on stderr and are now in the log; the empty file that a successful
-    # write leaves behind is not evidence of anything, so it does not stay.
+    # Reasons only arrive when something refuses, and by then they are in the log; what a
+    # successful write leaves at this path is an empty file, which is not evidence.
     rm -f "$compose_err"
     # The RESOLVED path, from the writer that wrote it — the same string the receipt records,
     # so the pane, the boundary and the receipt cannot name different files.
@@ -2199,9 +2205,10 @@ handoff_write() {
 # A refusal from THIS path names the VERB that is writing, not the pen: `ask` is a caller
 # now, and a line that opens `pibar handoff:` while the operator typed `pibar ask` sends them
 # to the wrong usage line. WHO is the verb's own name (`ask`, `handoff`), which every cmd_*
-# that logs sets. The pen's OWN parser refusals (its `--id`, its one-file rule) keep the
-# `pibar handoff:` prefix in `cmd_handoff`/`handoff_write`: there is no other verb that can
-# answer them, and `ask` refuses the same shapes before it ever gets here.
+# that logs sets. The pen's OWN parser refusals (its `--id`, its one-file rule, its `--repo`)
+# keep the `pibar handoff:` prefix in `cmd_handoff`/`handoff_write`: `ask` has no `--id` and
+# no positional file to guess about, so it cannot reach them, and no other verb is written by
+# this function.
 handoff_commit() {
   local who="pibar $WHO:"
   # A caller that never named itself leaves WHO at the file default; blame the write path
