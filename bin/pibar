@@ -1686,11 +1686,12 @@ cmd_ask() {
       #
       # WHICH half-state a 3 is cannot be answered by the code, because 3 has two sources:
       # `handoff_commit` returns it when the write succeeded and only the receipt failed (the
-      # file stands, sendable, and what has to be cleared is the missing record), and
-      # `publish.py`'s own internal error is a 3 too, on which NOTHING was written.
-      # `HANDOFF_FILE` is set only after a successful write, so it is the one fact that tells
-      # them apart; branching on `crc` alone would send the operator to clear a file that was
-      # never created.
+      # file stands, sendable, and what has to be cleared is the missing record), while
+      # `publish.py`'s own internal error is a 3 too, on which no SENDABLE handoff exists —
+      # it says "nothing was written", and a fault part-way through the write can leave a
+      # partial file behind under that same message. `HANDOFF_FILE` is set only after the
+      # write returned 0, so it is the fact that tells the two apart: branching on `crc`
+      # alone would promise a file the internal path does not have.
       if [ -n "$HANDOFF_FILE" ]; then
         log "REFUSED  the handoff was WRITTEN but not receipted (exit $crc) — no state file, no job; $HANDOFF_FILE stands and its receipt does not"
       else
@@ -2206,9 +2207,9 @@ handoff_write() {
 # now, and a line that opens `pibar handoff:` while the operator typed `pibar ask` sends them
 # to the wrong usage line. WHO is the verb's own name (`ask`, `handoff`), which every cmd_*
 # that logs sets. The pen's OWN parser refusals (its `--id`, its one-file rule, its `--repo`)
-# keep the `pibar handoff:` prefix in `cmd_handoff`/`handoff_write`: `ask` has no `--id` and
-# no positional file to guess about, so it cannot reach them, and no other verb is written by
-# this function.
+# keep the `pibar handoff:` prefix in `cmd_handoff`/`handoff_write`: this function writes for
+# two verbs, `ask` and the pen, and only the pen goes through that parser — `ask` has no
+# `--id` to desync and no positional file to guess about, so it cannot reach them.
 handoff_commit() {
   local who="pibar $WHO:"
   # A caller that never named itself leaves WHO at the file default; blame the write path
