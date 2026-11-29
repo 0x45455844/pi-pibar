@@ -59,8 +59,8 @@
 #   PIBAR_CTL         dir holding *-ctl; PREPENDED to PATH, which is also how the
 #                     suite shadows ps / tmux / lsof / vm_stat
 #   PIBAR_PROVIDER PIBAR_PORT PIBAR_HOST PIBAR_EM_MODEL PIBAR_ED_MODEL
-#   PIBAR_MODELS_JSON  pi's provider declarations, the file a leg's key is resolved
-#                     from   default $PI_CODING_AGENT_DIR/models.json
+#   PIBAR_MODELS_JSON  pi's provider declarations FILE, the file a leg's key is
+#                     resolved from   default $PI_CODING_AGENT_DIR/models.json
 #   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
 #   PIBAR_DEADLINE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX  PIBAR_STARTUP_S
 #   PIBAR_READY_S   how long a leg may take to answer /v1/models    120
@@ -107,9 +107,10 @@ HOST="${PIBAR_HOST:-127.0.0.1}"
 EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
 ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
 OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
-# The declaration file a leg is resolved from (PM1.a). The same resolution
-# `splash-ctl` and `strata-ctl` use, restated here so `pibar help` prints the
-# default the resolver uses and the two cannot drift.
+# The declaration file a leg is resolved from (PM1.a). The same two names
+# `splash-ctl` and `strata-ctl` resolve, restated here so `pibar help` prints the
+# default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
+# `PI_CODING_AGENT_DIR` is a directory, and `lib/leg.py` applies the same rule.
 MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json}"
 # The provider each LEG resolves its declaration through. Schema B runs BOTH legs
 # under one provider name (Decided 13), so both are `$PROVIDER` and every call site
@@ -305,7 +306,9 @@ key_of() { # [provider] -> the key; empty and non-zero on a refusal
     log_err "  ! no key for provider $p: $(head -1 "$err" 2>/dev/null | cut -c1-140)"
     return "$rc"
   fi
-  printf '%s\n' "$out" | head -1
+  # One line, by `leg.py key`'s contract: the first non-blank line the provider's
+  # command printed, and nothing else on stdout.
+  printf '%s\n' "$out"
 }
 
 served_id() { # timeout -> prints the id the engine really serves

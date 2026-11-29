@@ -35,6 +35,8 @@ import { after, before, test } from "node:test";
 const REPO = resolve(import.meta.dirname, "..");
 const LEG = join(REPO, "lib", "leg.py");
 const BIN = join(REPO, "bin", "pibar");
+const FAKE_BIN = join(REPO, "tests", "fake-bin");
+const FIXTURE_MODELS = join(REPO, "tests", "fixtures", "models.json");
 const PY = process.env.PY || "python3";
 const HOME = process.env.HOME ?? "";
 const BOX_MODELS = join(HOME, ".pi", "agent", "models.json");
@@ -47,6 +49,7 @@ const NO_BASEURL = 5;
 const NO_MODEL = 6;
 const KEY_REFUSED = 7;
 const NO_RESOLVER = 8;
+const KEY_TIMEOUT = 9;
 
 const root = mkdtempSync(join(tmpdir(), "pibar-leg-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -189,6 +192,10 @@ const seamDefault = (name, help = pibarHelp()) => {
 };
 
 test("REGRESSION: the default leg resolves to today's $PROVIDER, $PORT, $EM_MODEL", () => {
+  // NO skip clause, and that is on purpose: on a box with no `models.json` the default
+  // leg resolves NOTHING, so the claim this case states is FALSE there and the case
+  // must fail. The five-provider case above skips because its claim is about five named
+  // providers — a box fact, not a conductor fact.
   const help = pibarHelp();
   const provider = seamDefault("PIBAR_PROVIDER", help);
   const port = seamDefault("PIBAR_PORT", help);
@@ -230,13 +237,30 @@ test("the shell's default file and the resolver's default file are one resolutio
   assert.equal(seamDefault("PIBAR_MODELS_JSON", help.stdout), file,
     "pibar help prints a default file leg.py does not read");
 
-  // And the seam wins over both, which is how the suite stays off the operator's file.
+  // And the seam wins over both, which is how the suite stays off the operator's
+  // file — and the seam is a FILE in both readers: the shell passes it to `--file`
+  // verbatim and `models_path()` returns it verbatim, so there is no directory-valued
+  // seam for the two to disagree about.
   const seam = declare({ Splash: { baseUrl: "http://localhost:9999/v1", apiKey: "!true", models: [{ id: "s" }] } });
   const viaSeam = leg(["resolve", "--provider", "Splash"], {
     PIBAR_MODELS_JSON: seam, PI_CODING_AGENT_DIR: dir,
   });
   assert.equal(viaSeam.status, 0, viaSeam.stderr);
   assert.equal(parsed(viaSeam.stdout).port, "9999", "PIBAR_MODELS_JSON did not win");
+  const seamHelp = spawnSync(BIN, ["help"], {
+    encoding: "utf8",
+    env: { PATH: "/bin:/usr/bin:/usr/sbin:/sbin", HOME, PIBAR_MODELS_JSON: seam },
+  });
+  assert.equal(seamDefault("PIBAR_MODELS_JSON", seamHelp.stdout), seam,
+    "the shell and the resolver read the seam differently");
+  // And a DIRECTORY in the seam is a file path that is not there, in both readers: the
+  // shell hands it to `--file` verbatim and `models_path()` returns it verbatim. A
+  // resolver that quietly appended `models.json` would read a different file than the
+  // `pibar help` line above names, and the two defaults would drift by behaviour.
+  const asDir = leg(["resolve", "--provider", "Splash"], { PIBAR_MODELS_JSON: dir });
+  assert.equal(asDir.status, NO_FILE,
+    "a directory-valued seam resolved: the resolver appended a filename the shell never passed");
+  assert.ok(asDir.stderr.includes(dir), `the verdict does not name the seam as given: ${asDir.stderr}`);
 });
 
 // ---------------------------------------------------------------- the host, verbatim
@@ -258,10 +282,17 @@ test("localhost and 127.0.0.1 are different answers, and both come back verbatim
   assert.equal(resolveLeg("Odd", { file }).host, "LocalHost", "the host was lowercased");
   assert.equal(resolveLeg("Six", { file }).host, "[::1]", "an IPv6 host lost its brackets");
   assert.equal(resolveLeg("Six", { file }).port, "8080");
-  // A path after the host is not part of the host, and an https URL with no port is
-  // still a leg — 443, not a refusal and not 80.
+  // A path after the host is not part of the host.
   assert.equal(resolveLeg("Remote", { file }).host, "box.example");
   assert.equal(resolveLeg("Remote", { file }).port, "8100");
+  // And a URL with NO port is still a leg: the scheme's own port, not a refusal and
+  // not a silent 80 on an https endpoint.
+  const noPort = declare({
+    Secure: { baseUrl: "https://box.example/v1", apiKey: "!true", models: [{ id: "a" }] },
+    Plain: { baseUrl: "http://127.0.0.1/v1", apiKey: "!true", models: [{ id: "b" }] },
+  });
+  assert.equal(resolveLeg("Secure", { file: noPort }).port, "443");
+  assert.equal(resolveLeg("Plain", { file: noPort }).port, "80");
 });
 
 // ---------------------------------------------------------------- the key command
@@ -389,6 +420,27 @@ test("no model: --model names a row the provider does not declare, and the ids a
   assert.equal(leg(["key", "--provider", "P", "--model", "third", "--file", file]).status, NO_MODEL);
 });
 
+test("key timeout: a key command that never answers is its own verdict", () => {
+  // The old `splash-ctl key --show` call had NO ceiling, so a ctl that hung hung the
+  // conductor inside `wait_ready`'s loop. The resolver caps the command, and the cap
+  // is a verdict of its own — `key-timeout`, not `key-refused` — because "it did not
+  // answer" and "it answered no" are the two answers SU3 refuses to collapse.
+  const dir = join(root, "timeout");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "models.json");
+  writeFileSync(file, JSON.stringify({
+    providers: { Slow: { baseUrl: "http://localhost:8100/v1", apiKey: "!sleep 5", models: [{ id: "m" }] } },
+  }, null, 2));
+  const t0 = Date.now();
+  const r = leg(["key", "--provider", "Slow", "--file", file, "--timeout", "0.5"]);
+  const waited = Date.now() - t0;
+  assert.equal(r.status, KEY_TIMEOUT, `a hung key command was not a timeout: exit ${r.status}`);
+  assert.match(r.stderr, /key-timeout/);
+  assert.doesNotMatch(r.stderr, /key-refused/, "a timeout read as a refusal");
+  assert.equal(r.stdout, "");
+  assert.ok(waited < 3000, `the ceiling did not cut the call short: ${waited} ms`);
+});
+
 test("key refused: the provider's command said no, and its stderr is the reason", () => {
   const dir = join(root, "refused");
   mkdirSync(dir, { recursive: true });
@@ -472,7 +524,6 @@ test("the verdicts are five distinct answers, not one word with five spellings",
     `verdict codes collapsed into each other: ${codes.join(",")}`);
   assert.equal(new Set(codes).size, codes.length, "two verdicts share one exit code");
 });
-
 // ---------------------------------------------------------------- what did NOT move
 
 // ------------------------------------------------------ the conductor's own key
@@ -539,6 +590,37 @@ test("the conductor's key comes from the declaration, not from the ctl it hardco
   const hardcoded = existsSync(r.ctlCalls) ? readFileSync(r.ctlCalls, "utf8") : "";
   assert.doesNotMatch(hardcoded, /key/,
     `splash-ctl was asked for a key again — the seam did not move: ${hardcoded}`);
+});
+
+test("a leg declared on a SECOND provider keys with THAT provider's ctl, not splash-ctl's", () => {
+  // The fixture's Strata row and `tests/fake-bin/strata-ctl` exist to be ASKED here.
+  // `key_of` could once ask exactly one ctl for exactly one port; the whole claim of
+  // PM1.a is that a leg's credential comes from the row ITS provider declares, so the
+  // proof is a conductor run whose provider is not Splash, read off which ctl was
+  // called and with what. Port 1 again: pre-flight resolves the key, then refuses an
+  // unanswered port with 3, and no engine verb runs.
+  const dir = join(root, "shell-strata");
+  mkdirSync(dir, { recursive: true });
+  const calls = join(dir, "calls");
+  const res = spawnSync(BIN, ["ask", "--dry-run"], {
+    encoding: "utf8",
+    env: bare({
+      PATH: `${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,
+      PIBAR_HOME: join(dir, "home"),
+      PIBAR_CTL: FAKE_BIN,
+      PIBAR_MODELS_JSON: FIXTURE_MODELS,
+      PIBAR_PROVIDER: "Strata",
+      PIBAR_PORT: "1",
+      PIBAR_HOST: "127.0.0.1",
+      FAKE_CALLS: calls,
+    }),
+  });
+  assert.equal(res.status, 3, `pre-flight should refuse an unanswered port:\n${res.stdout}${res.stderr}`);
+  const asked = existsSync(calls) ? readFileSync(calls, "utf8") : "";
+  assert.match(asked, /^strata-ctl key --show 8080$/m,
+    `the declared provider's own ctl was never asked for the key: ${asked}`);
+  assert.doesNotMatch(asked, /^cmd=key /m,
+    `splash-ctl was asked for a Strata leg's key — the seam is still hardcoded:\n${asked}`);
 });
 
 test("an undeclared $PROVIDER is refused by name, on stderr, and the log keeps the verdict", () => {

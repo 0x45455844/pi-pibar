@@ -18,7 +18,8 @@ Common options:
   --file F     the declaration file. Default `$PIBAR_MODELS_JSON`, else
                `$PI_CODING_AGENT_DIR/models.json`, else `~/.pi/agent/models.json` —
                the resolution `splash-ctl` and `strata-ctl` already use, so pibar,
-               pi and the launchers read ONE file.
+               pi and the launchers read ONE file. The seam is a FILE path; the
+               agent-dir variable is a directory, and only that one.
   --timeout S  (`key` only) how long the key command may take   10
 
 Verdicts, each its own exit code and its own word. `refused` and `nobody home`
@@ -74,13 +75,17 @@ class Verdict(Exception):
 
 
 def models_path():
-    """The one declaration file, resolved the way the box's ctls resolve it."""
-    for candidate in (os.environ.get("PIBAR_MODELS_JSON"),
-                      os.environ.get("PI_CODING_AGENT_DIR")):
-        if candidate and candidate.strip():
-            p = os.path.expanduser(candidate.strip())
-            return p if candidate.strip().endswith(".json") else os.path.join(p, "models.json")
-    return os.path.join(os.path.expanduser("~/.pi/agent"), "models.json")
+    """The one declaration file, resolved the way the box's ctls resolve it.
+
+    `PIBAR_MODELS_JSON` is a FILE and `PI_CODING_AGENT_DIR` is a DIRECTORY, and that
+    is the whole rule: `bin/pibar` builds the same value with the same two names, so
+    the shell's `--file` and this default cannot disagree about what the seam holds.
+    """
+    seam = (os.environ.get("PIBAR_MODELS_JSON") or "").strip()
+    if seam:
+        return os.path.expanduser(seam)
+    agent = (os.environ.get("PI_CODING_AGENT_DIR") or "").strip() or "~/.pi/agent"
+    return os.path.join(os.path.expanduser(agent), "models.json")
 
 
 def load_providers(path):
@@ -254,7 +259,9 @@ def main(argv=None):
         sys.stderr.write(f"leg.py: {verdict.word}: {verdict.detail}\n")
         return verdict.code
     except BrokenPipeError:
-        return BAD_CALL
+        # `resolve | head -1` is a caller's business, not a bad call: the answer was
+        # right and the reader stopped reading. Exit 0 and say nothing.
+        return 0
 
 
 if __name__ == "__main__":
