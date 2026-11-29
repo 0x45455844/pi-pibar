@@ -1561,19 +1561,34 @@ cmd_ask() {
       # Dump the brief this call produced to stdout, after the log lines. Opt-in: a handoff is
       # a page of text and the log already names the path, so it never prints unasked.
       --print) print_out=1 ;;
-      --role) role="$1"; shift ;;
-      --task) task="$1"; shift ;;
-      --handoff) handoff="$1"; shift ;;
-      --repo) repo="$1"; shift ;;
-      --deadline) deadline="$1"; shift ;;
-      --mode) mode="$1"; shift ;;
-      --session) session="$1"; shift ;;
-      # PM1.b: the provider each leg resolves its declaration through, and the id the
-      # delegate leg asks for. Validated against the declaration file below, before anything
-      # is written or probed.
-      --em-provider) em_provider="$1"; em_from='--em-provider'; shift ;;
-      --ed-provider) ed_provider="$1"; ed_from='--ed-provider'; shift ;;
-      --ed-model) ed_model="$1"; shift ;;
+      # EVERY value-taking flag answers a missing value with the bad-call code and the words
+      # "wants a value" — the answer `pibar handoff` already gives (pinned by
+      # handoff-write.test.mjs). `ask` was the odd verb out: `pibar ask --role` at the end of
+      # a line died with bash's `unbound variable` from `set -u`, which is a crash where the
+      # header promises exit 2 and a reason. One rule for ten flags rather than a guard on
+      # the three new ones, so the next flag added here has an idiom to copy and the verb does
+      # not answer two ways about one fault.
+      # The pattern is ONE line: bash 3.2 will not read a case pattern continued past a
+      # newline after `|` (measured: `syntax error near unexpected token newline`), so the
+      # width here is the shell's rule, not a style choice — wrapping it breaks the verb.
+      --role | --task | --handoff | --repo | --deadline | --mode | --session | --em-provider | --ed-provider | --ed-model)
+        [ $# -gt 0 ] || { echo "pibar ask: $arg wants a value" >&2; return 2; }
+        case "$arg" in
+          --role) role="$1" ;;
+          --task) task="$1" ;;
+          --handoff) handoff="$1" ;;
+          --repo) repo="$1" ;;
+          --deadline) deadline="$1" ;;
+          --mode) mode="$1" ;;
+          --session) session="$1" ;;
+          # PM1.b: the provider each leg resolves its declaration through, and the id the
+          # delegate leg asks for. Validated against the declaration file below, before
+          # anything is written or probed.
+          --em-provider) em_provider="$1"; em_from='--em-provider' ;;
+          --ed-provider) ed_provider="$1"; ed_from='--ed-provider' ;;
+          *) ed_model="$1" ;;
+        esac
+        shift ;;
       # "§4 is empty and that is meant." Recorded on the REQUEST, never assumed: the
       # boundary check in `run` is waived for the request that carries it, and for no other
       # (T4b.3b Q3). It is not a licence to write anything — the pen writes nothing the
@@ -2071,11 +2086,6 @@ leg_preflight() { # role, body file, handoff file
 cmd_status() {
   WHO="status"
   local latest
-  # A record written before PM1.b names no host for either leg; the box's is the honest
-  # fallback for one of those, and every record written since carries its own.
-  local em_host ed_host
-  em_host=$(st engine.em.host 2>/dev/null); [ -n "$em_host" ] || em_host="$HOST"
-  ed_host=$(st engine.ed.host 2>/dev/null); [ -n "$ed_host" ] || ed_host="$HOST"
   mkdir -p "$STATE_DIR" "$LOG_DIR"
   latest=$(ls -1t "$STATE_DIR"/*.json 2>/dev/null | head -1)
   if [ -z "$latest" ]; then
@@ -2084,7 +2094,9 @@ cmd_status() {
     ID=$(basename "$latest" .json)
     STATE_FILE="$latest"
     # A record written before PM1.b names no host for either leg; the box's is the honest
-    # fallback for one of those, and every record written since carries its own.
+    # fallback for one of those, and every record written since carries its own. Read HERE,
+    # after the record is open: `st` before `STATE_FILE` is set answers nothing, and a
+    # fallback computed there is dead code that spawns two subprocesses to be overwritten.
     local em_host ed_host
     em_host=$(st engine.em.host); [ -n "$em_host" ] || em_host="$HOST"
     ed_host=$(st engine.ed.host); [ -n "$ed_host" ] || ed_host="$HOST"

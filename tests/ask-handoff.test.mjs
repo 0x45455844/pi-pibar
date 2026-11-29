@@ -450,6 +450,24 @@ test("ask refuses a call that names no brief, and --dry-run stays available", as
   assert.equal(existsSync(join(home, "handoff")), false, "a dry run wrote a handoff");
 });
 
+test("a flag with no value is a bad call, not a crash from `set -u`", async () => {
+  // `ask` reads its flags under `set -u`, and until PM1.b's fix round only `--measure` asked
+  // whether a value was there: `pibar ask --role` at the end of a line died with bash's
+  // `unbound variable`, which is a crash where the header promises exit 2 and a reason. The
+  // pen (`pibar handoff`) already answers this way — same words, pinned in
+  // handoff-write.test.mjs — so this is one rule for the verb that had ten unguarded flags,
+  // three of them new in PM1.b. Nothing is written and no engine is asked, either.
+  for (const flag of ["--role", "--task", "--handoff", "--repo", "--deadline", "--mode",
+                      "--session", "--em-provider", "--ed-provider", "--ed-model"]) {
+    const r = await pibar(["ask", flag], { brief: false });
+    assert.equal(r.status, 2, `${flag} at the end did not answer 2: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`${flag} wants a value`),
+                 `${flag}: the refusal did not name the flag`);
+    assert.deepEqual(recorded(), [], `${flag} left a state file behind`);
+    assert.deepEqual(swapVerbs(), [], `${flag} asked the box for an engine verb`);
+  }
+});
+
 test("a dry run WITH a brief emits the handoff, and the frozen checker accepts the bytes", async () => {
   // T4b.3c3: `--dry-run` is not a preview OF a write, it IS the write — at a name that cannot
   // be mistaken for a sent one. §4 is a READING, so the only dry run that can fill it is one
