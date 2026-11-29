@@ -15,7 +15,8 @@
 #    RAM settle / ED ready / EM ready; 29 Nov, r-2026-11-29-200725: 32.6 s. The RESUME is the
 #    other cost and it is the big one. On 26 Nov SM came back warm (113,504 of its 114,040 input
 #    tokens cached, TTFT 0.6 s); on 29 Nov it came back COLD — 184,087 tokens, `cached 0`, TTFT
-#    108.6 s — in the SAME MINUTE this script's own 24.5k probe hit disk at 0.1 s. So reuse
+#    108.6 s — 69 s after this script's own 24.5k probe hit disk at 0.1 s (serve log: probe Done
+#    20:08:18, SM's request Started 20:09:27). So reuse
 #    across a swap is not a property of the box, it is a race, and the fuller the session the
 #    more it costs: budget a full cold prefill of SM's context, not the 0.6 s case. The serve log
 #    prints no `state_source`, so calling a hit a DISK read is an inference — a sound one: the
@@ -788,6 +789,16 @@ for _n, line in (sections.get(4) or {"body": []})["body"]:
 PY
 }
 
+# §0's parent id, compared as BYTES. The id arrives from `--session`, and the first version
+# interpolated it into grep's BRE — so an id carrying a regex metacharacter made grep find
+# nothing (or exit 2 on an unbalanced one) and FAILed a handoff that was fine. `-xF` asks for one
+# whole line equal to `parent_session: <id>`, which is what `publish.py` writes, and it closes the
+# other hole the pattern had: an unanchored match let a PREFIX of the id pass as the id. The three
+# cases are pinned by `--selftest`, which needs no pibar and no engine.
+parent_named() { # file id -> 0 only when a line IS `parent_session: <id>`
+  grep -qxF -- "parent_session: $2" "$1" 2>/dev/null
+}
+
 # The dry leg is the WRITE PATH, not a picture of it. Since T4b.3c3 `ask --dry-run` runs the
 # declared measures (§4 is a reading, and a stamp is a time a command finished) and writes
 # handoff/dry-<id>.md with its receipt — so a dry run earns the compose and the rung, and the
@@ -819,7 +830,7 @@ verdict_dry() { # name id
   # The key that made this verdict exist: a leg whose §0 names no parent is refused before an
   # engine verb, and the refusal reads "the linter refused the body" — so the gate checks the
   # key itself instead of trusting the shell it was started from.
-  grep -q "parent_session:[[:space:]]*$SESSION" "$h" 2>/dev/null
+  parent_named "$h" "$SESSION"
   check "§0 names the session the leg resumes ($SESSION)" $?
   grep -q 'DRY RUN — wrote' "$(req_log "dry-$id")" 2>/dev/null
   check "the dry log names what it wrote, in those words" $?
@@ -903,7 +914,7 @@ check_main_line() {
 # that turns terminal, and a stand-in conductor whose command line is what the pkill
 # matches. No pibar, no engine, no job.
 selftest() {
-  hdr "self-test — the L2 trigger and the phase watcher (nothing is started)"
+  hdr "self-test — the L2 trigger, the phase watcher, and §0's parent id (nothing is started)"
   local root id log st dummy rc writer
   root=$(mktemp -d "$RUN_DIR/selftest-XXXXXX") || die "mktemp failed"
   mkdir -p "$root/log" "$root/state"
@@ -950,6 +961,19 @@ selftest() {
   if pgrep -f "pibar run $id" >/dev/null 2>&1; then check "the guard's command line is NOT matched by the run pattern" 1
   else check "the guard's command line is NOT matched by the run pattern" 0; fi
   kill -9 "$g" 2>/dev/null; wait "$g" 2>/dev/null
+
+  # §0's parent id, as data. The id comes from `--session`; the first version put it in a BRE,
+  # so an id carrying metacharacters matched nothing and FAILed a handoff that was fine, and the
+  # unanchored pattern let a PREFIX of the id pass as the id. Both holes are checked here.
+  local pf="$root/parent.md"
+  printf '%s\n' '---' 'id: r-1999-01-01-000000' 'parent_session: 01a2(x)+[5]' '---' > "$pf"
+  parent_named "$pf" '01a2(x)+[5]'; rc=$?
+  [ "$rc" = 0 ];  check "an id with regex metacharacters is DATA, and it still matches" $?
+  parent_named "$pf" '01a2'; rc=$?
+  [ "$rc" != 0 ]; check "a PREFIX of the id is not the id (the check can still refuse)" $?
+  parent_named "$pf" 'deadbeef'; rc=$?
+  [ "$rc" != 0 ]; check "a different id is refused" $?
+
   [ -n "$root" ] && [ -d "$root" ] && rm -rf "$root"
   return 0
 }
