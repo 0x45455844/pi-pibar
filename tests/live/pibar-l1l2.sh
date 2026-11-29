@@ -11,15 +11,18 @@
 # WHAT IT COSTS YOU: it stops the engine SM (your main session) sits on; its next
 # request fails, and the box is unserved for minutes. Do NOT close the SSH
 # window; when it ends, `tmux attach` and run the resume line it prints.
-#   (measured 26 Nov, r-2026-11-26-195017: the swap is 1.9 + 7.5 + 11.2 + 17.1 = 37.7 s
-#    of stop / RAM settle / ED ready / EM ready, and SM's first request after the restore
-#    cost TTFT 0.6 s with 113,504 of its 114,040 input tokens cached. The serve log prints
-#    no `state_source`, so calling that read a DISK read is an inference — a sound one: the
-#    same process had just answered the runner's own prompt with `state_source disk`, and a
-#    new process cannot be holding the dead one's KV in RAM. A swap is NOT a cold prefill
-#    when the states reached the index before the stop; when they had not, the same request
-#    paid 42.0 s with `cached 0`. The SC1 block is how you tell which one you just did, and
-#    it prints the answer on every real L1 run.)
+#   (measured 26 Nov, r-2026-11-26-195017: the swap is 1.9 + 7.5 + 11.2 + 17.1 = 37.7 s of stop /
+#    RAM settle / ED ready / EM ready; 29 Nov, r-2026-11-29-200725: 32.6 s. The RESUME is the
+#    other cost and it is the big one. On 26 Nov SM came back warm (113,504 of its 114,040 input
+#    tokens cached, TTFT 0.6 s); on 29 Nov it came back COLD — 184,087 tokens, `cached 0`, TTFT
+#    108.6 s — in the SAME MINUTE this script's own 24.5k probe hit disk at 0.1 s. So reuse
+#    across a swap is not a property of the box, it is a race, and the fuller the session the
+#    more it costs: budget a full cold prefill of SM's context, not the 0.6 s case. The serve log
+#    prints no `state_source`, so calling a hit a DISK read is an inference — a sound one: the
+#    same process had just answered the runner's own prompt with `state_source disk`, and a new
+#    process cannot be holding the dead one's KV in RAM. SC1 prints what the PROBE got; the next
+#    request in the serve log is what SM paid. Read both, and run the engine windows from a
+#    LIGHT session — that 108.6 s is what a near-full session hands back.)
 #
 # THE SC1 BLOCK (on by default for a real L1; `--no-sc1` skips it): the swap is also the
 # only place the SSD prefix cache can be seen across a process change, so the runner
