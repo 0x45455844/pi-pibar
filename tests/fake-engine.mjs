@@ -117,10 +117,12 @@ export function startFakeEngine(stateDir, bindPort = 0) {
     if (req.method === "GET" && req.url === "/status") {
       const id = served();
       if (!id) return send(503, { error: "no engine" });
-      consumeDie();
       // An engine with no status door at all: the models route still answers, so the
       // leg gate finds its id and then discovers nobody can say whether it is mid-turn.
+      // A 404 spends nothing: no-status + dies never spend the die marker on a door
+      // that does not exist. The /api/status route 404s the same way.
       if (existsSync(here("no-status"))) return send(404, { error: "no status route" });
+      consumeDie();
       const busy = read(join(stateDir, "busy")) || read(here("busy"));
       const body = {
         active_requests: busy ? ["req-1"] : [],

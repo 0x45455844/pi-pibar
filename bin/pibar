@@ -689,7 +689,7 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
   fi
   id=$(served_id "$key" 5 "$host" "$port") || id=""
   if [ -z "$id" ]; then
-    log "LEG-GATE FAIL  nothing answers /v1/models on $host:$port (provider $provider)"
+    log "LEG-GATE FAIL  no door answers with an id on $host:$port — /api/status, /status, /v1/models (provider $provider)"
     log "  pibar does not START ED. On an \`unload\` or \`none\` leg ED's owner starts it, and a leg"
     log "  typed against a port nobody answers is a leg that fails in the pane instead of here."
     return 1
@@ -1602,8 +1602,11 @@ run_quiet_leg() { # unload | none
         *) ;;
       esac
       [ "$waited" -ge "$IDLE_WAIT_S" ] && break
-      sleep "$POLL_S"
-      waited=$((waited + POLL_S))
+      local remaining=$((IDLE_WAIT_S - waited))
+      local this_sleep=$POLL_S
+      [ "$remaining" -lt "$this_sleep" ] && this_sleep=$remaining
+      sleep "$this_sleep"
+      waited=$((waited + this_sleep))
     done
     if [ "${state%% *}" = busy ]; then
       log "REFUSED  EM is still busy after ${waited}s: $state"

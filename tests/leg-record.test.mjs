@@ -368,11 +368,11 @@ test("run re-asks the leg gate, and an ED that went away is refused before any v
   assert.equal(s.phase, "failed");
 
   const log = readLog(id);
-  assert.match(log, new RegExp(`LEG-GATE FAIL  nothing answers /v1/models on localhost:${edPort}`));
+  assert.match(log, new RegExp(`LEG-GATE FAIL  no door answers with an id on localhost:${edPort}`));
   assert.match(log, /pibar does not START ED/);
   // The gate is asked of ED's triple, never of the box's socket: a leg keyed from provider X and
   // probed on `$HOST:$PORT` is the split-brain, and this line is the proof it was not.
-  assert.ok(!new RegExp(`nothing answers /v1/models on 127\.0\.0\.1:${port}`).test(log),
+  assert.ok(!new RegExp(`no door answers with an id on 127\.0\.0\.1:${port}`).test(log),
     "the leg was gated on the box's socket instead of ED's declared triple");
   // Decided 9: the resume line prints on EVERY exit path, a refusal included.
   assert.match(log, /RESUME  pi --session sess-parent-1/);
