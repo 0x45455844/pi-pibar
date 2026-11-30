@@ -10,17 +10,36 @@
  * on.
  *
  * Knobs, all files in the state directory:
- *   busy        non-empty -> /status reports an active request (the pre-flight gate)
- *   dies-<port> integer   -> answer that many ready reads, then stop answering: the
- *                            process died AFTER it was ready. Armed by a MAIN-leg start
- *                            (tests/fake-bin/splash-ctl) and spent when it fires.
+ *   busy          non-empty -> /status reports an active request (the pre-flight gate) AND
+ *                             POST /v1/memory/release answers 409: one fact — a request is in
+ *                             service — and the two routes that know it say the same thing.
+ *   busy-<port>             -> the same, for ONE engine: the shape of a leg whose EM is
+ *                             mid-turn while its ED sits idle.
+ *   no-weights    present   -> /status carries NO `weights` block and the release route 404s:
+ *                             an engine without the PM1.c door, which is a different answer
+ *                             from one that has it and says no.
+ *   released-<port>         -> the weights are released. WRITTEN by POST /v1/memory/release
+ *                             and removed by nothing but the suite: the real engine restores
+ *                             on the next GENERATION request, and this fake serves no
+ *                             generation route, so a case that wants the weights back takes
+ *                             the marker away. That is the restore, scripted, and it is why
+ *                             the exit rule cannot prove `resident` by asking the port.
+ *   release-hits            -> one line per POST /v1/memory/release, whatever it answered:
+ *                              the counter a case counts to prove a refusal was not polled.
+ *   restoring-<port>        -> a restore is under way (both flags true on the real engine).
+ *   dies-<port>   integer   -> answer that many ready reads, then stop answering: the
+ *                              process died AFTER it was ready. Armed by a MAIN-leg start
+ *                              (tests/fake-bin/splash-ctl) and spent when it fires.
  *
  * There is no chat-completions route: the conductor stopped making a request of its own
  * when the dummy turn became a delegate leg, and a route nobody calls is a route whose
- * bugs nobody finds.
+ * bugs nobody finds. `/v1/models` deliberately does NOT restore the weights: on the real
+ * server that route is answered by the frontend from app config and never reaches the
+ * engine, which is the trap docs/transition.md names — a probe of the models route reports a
+ * released engine as restored, so `weights` is read from `/status` and nowhere else.
  */
 import http from "node:http";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const KEY = "fakekey";
@@ -33,8 +52,18 @@ const read = (file) => {
   }
 };
 
-export function startFakeEngine(stateDir) {
+export function startFakeEngine(stateDir, bindPort = 0) {
   const served = () => read(join(stateDir, String(server.address().port)));
+  const here = (name) => join(stateDir, `${name}-${server.address().port}`);
+  // The `weights` block of the real /status, shaped as this box's 1.7.2 answers it, so a
+  // reader that looks for `released` / `restoring` finds what the product sends.
+  const weights = () => ({
+    idle_release_seconds: 600,
+    released: existsSync(here("released")),
+    restoring: existsSync(here("restoring")),
+    restores: 1,
+    restore_failures: 0,
+  });
 
   const server = http.createServer((req, res) => {
     const auth = req.headers.authorization || "";
@@ -72,18 +101,44 @@ export function startFakeEngine(stateDir) {
     if (req.method === "GET" && req.url === "/status") {
       const id = served();
       if (!id) return send(503, { error: "no engine" });
-      const busy = read(join(stateDir, "busy"));
-      return send(200, {
+      const busy = read(join(stateDir, "busy")) || read(here("busy"));
+      const body = {
         active_requests: busy ? ["req-1"] : [],
         admission: { waiting: busy ? 1 : 0 },
         scheduler: { queued: 0 },
-      });
+      };
+      // `no-weights` is the door-less engine: the block is ABSENT, not false, because an
+      // engine that does not speak of weights and an engine whose weights are resident are
+      // two answers and `engine.py weights` must be able to tell them apart.
+      if (!existsSync(join(stateDir, "no-weights"))) body.weights = weights();
+      return send(200, body);
+    }
+
+    if (req.method === "POST" && req.url === "/v1/memory/release") {
+      // Counted, because "a refusal is a normal answer, not a retry loop" is only pinned if
+      // someone counts the retries. One line per call, whatever the answer was.
+      appendFileSync(join(stateDir, "release-hits"), `release ${req.url}\n`);
+      // No engine, no release: the socket of a stopped server is closed, and a fake that
+      // answered 200 here would let a conductor book a release against a box with nothing on it.
+      if (!served()) return send(503, { error: "no engine" });
+      if (existsSync(join(stateDir, "no-weights"))) return send(404, { error: "no route" });
+      // The same fact /status reports, answered the same way: an engine mid-turn releases
+      // nothing, and a fake that let the verb succeed over a `busy` status would let a
+      // conductor pass by releasing weights under a live request. `busy` is the box's (every
+      // engine on it is busy); `busy-<port>` is one engine's, which is what a leg that needs
+      // EM mid-turn and ED idle is made of.
+      if (read(join(stateDir, "busy")) || read(here("busy"))) {
+        return send(409, { error: { code: "engine_busy", message: "serving requests" } });
+      }
+      // Idempotent, as the real route is: a repeat call on a released engine answers 200.
+      writeFileSync(here("released"), "released");
+      return send(200, { released: true, weights: weights() });
     }
 
     return send(404, { error: "no route" });
   });
 
-  server.listen(0, "127.0.0.1");
+  server.listen(bindPort, "127.0.0.1");
   return server;
 }
 

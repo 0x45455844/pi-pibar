@@ -14,12 +14,14 @@
  *     `models.json` is a leg pibar could record and no session could ever answer, so it is
  *     refused at the boundary with `lib/leg.py`'s own verdict word (`no-provider`), before the
  *     record exists, before a handoff is composed, and before any port is probed;
- *   * a leg may name only what this conductor DRIVES. What it drives is one engine —
- *     `$PROVIDER` on `$HOST:$PORT` through `$CTL/splash-ctl` — so an EM naming another
+ *   * a leg may name only what this conductor DRIVES. What it drives with VERBS is one engine
+ *     — `$PROVIDER` on `$HOST:$PORT` through `$CTL/splash-ctl` — so an EM naming another
  *     provider is refused by `ask` (a record whose EM is not the box's engine is one
- *     `pibar restore` away from an engine verb aimed at the wrong server), and an ED naming
- *     another provider is RECORDED — that record is what PM1.c branches on and what PM1.e's
- *     live leg leaves behind — and refused by `run` before its first engine verb.
+ *     `pibar restore` away from an engine verb aimed at the wrong server). An ED naming another
+ *     provider is DERIVED INTO A TRANSITION (PM1.c): the pair says `unload` or `none`, the
+ *     record carries that word, and the leg runs against ED's own declared triple with no
+ *     `$CTL` verb anywhere. What still refuses is an ED that does not ANSWER — pibar does not
+ *     start ED, its owner does — and that is the `run refuses …` case below.
  *
  * The refusal is the load-bearing case, not the happy path: a record naming `:8000` while
  * every verb went to `:8100` is a record that describes a swap nobody ran, and the box paying
@@ -27,11 +29,14 @@
  * `$PROVIDER`, one engine, weights swapped — must not move, so the default leg's record is
  * pinned here and its verb sequence is pinned in conductor.test.mjs.
  *
- * The ports in these assertions are the ones the FIXTURE declares (`Splash` :8100, `OMLX`
- * :8000), not the random port the fake engine binds: the record is the DECLARED triple, and
- * the gap between a declaration and the port the conductor drives is exactly PM1.c's subject.
- * `OMLX` is in the fixture on the box's own `:8000`, share with `MTPLX` and all — telling
- * those two apart is EP1, and no case here pretends they are told apart.
+ * THE DECLARATION THESE CASES READ IS GENERATED, not the fixture verbatim: it is the fixture
+ * with ONE row's `baseUrl` rewritten to the port of a second fake engine this suite owns. The
+ * fixture declares `OMLX` on the box's own `:8000` (share with `MTPLX` and all — telling those
+ * two apart is EP1) and a suite may not bind a fixed port it does not own: oMLX runs on `:8000`
+ * on the box that runs this suite. PM1.c added a gate that ASKS ED's declared triple before it
+ * records a leg, so the declared port has to be a port something answers, and the record then
+ * carries the port the leg was really gated on. Every other row, every id, and every key
+ * command is the fixture's, verbatim.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -61,6 +66,10 @@ const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 let server;
 let port;
+// ED's own engine, and the declaration file that points the fixture's `OMLX` row at it.
+let edServer;
+let edPort;
+let modelsFile;
 let root;
 let engineState;
 let home;
@@ -88,10 +97,21 @@ before(async () => {
   server = startFakeEngine(engineState);
   await new Promise((done) => server.once("listening", done));
   port = server.address().port;
+  // ED's engine, on a port of its own: an `unload` leg is gated on ED's DECLARED triple, so
+  // the declaration has to name a socket this suite answers. One row changes; the rest of the
+  // fixture is copied verbatim, ids and key commands included.
+  edServer = startFakeEngine(engineState);
+  await new Promise((done) => edServer.once("listening", done));
+  edPort = edServer.address().port;
+  const fixture = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "models.json"), "utf8"));
+  fixture.providers.OMLX.baseUrl = `http://localhost:${edPort}/v1`;
+  modelsFile = join(root, "models.json");
+  writeFileSync(modelsFile, JSON.stringify(fixture));
 });
 
 after(() => {
   server.close();
+  edServer.close();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -105,9 +125,10 @@ function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", `dies-${port}`, "pane-seq", "pane-line"])
+  for (const junk of ["busy", `dies-${port}`, `dies-${edPort}`, "pane-seq", "pane-line", "no-weights"])
     rmSync(join(engineState, junk), { force: true });
   writeFileSync(join(engineState, String(port)), EM);
+  writeFileSync(join(engineState, String(edPort)), OMLX_MODEL);
 });
 
 function env(over = {}) {
@@ -116,7 +137,7 @@ function env(over = {}) {
     HOME: process.env.HOME,
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
-    PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
+    PIBAR_MODELS_JSON: modelsFile,
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
     PIBAR_EM_MODEL: EM,
@@ -215,8 +236,13 @@ test("the default leg records its own provider, host, port, and the model it ask
   const log = readLog(id);
   assert.match(log, new RegExp(`legs  EM Splash/${re(EM)} @ localhost:8100`));
   assert.match(log, new RegExp(`ED Splash/${re(ED)} @ localhost:8100`));
-  assert.ok(!/! ED is provider/.test(log),
-    "the default leg is drivable and must not carry the not-drivable warning");
+  // PM1.c: the pair EM=Splash ED=Splash is ONE socket, so the transition is the swap the box
+  // has always done, and the quiet-leg warning — "pibar drives no engine on this leg" — is the
+  // thing that must NOT print here. It is the warning for a leg that issues no verbs, and this
+  // leg issues four.
+  assert.equal(s.engine.em.transition, "restart", "the default pair derives the swap");
+  assert.ok(!/pibar drives NO engine on this leg/.test(log),
+    "the default leg is the swap and must not carry the no-verbs warning");
 });
 
 // ---------------------------------------------------------------- a second provider
@@ -229,17 +255,25 @@ test("--ed-provider names the delegate's provider, and the record carries two po
 
   assert.equal(s.engine.ed.provider, "OMLX");
   assert.equal(s.engine.em.provider, "Splash", "the main leg is still the box's engine");
-  assert.equal(s.engine.ed.port, 8000);
+  assert.equal(s.engine.ed.port, edPort);
   assert.equal(s.engine.em.port, 8100);
   assert.notEqual(s.engine.ed.port, s.engine.em.port,
     "one port written into both legs is the fiction this task exists to end");
   assert.equal(s.engine.ed.host, "localhost");
 
-  // The ask says so out loud: the record names a door this conductor does not drive, and the
-  // operator reads that BEFORE the swap rather than in the run log afterwards.
+  // PM1.c: two different sockets on a local host derive `unload`, and the door the derivation
+  // needed was ASKED of the engine (`engine.py weights`), not read off a declaration — so the
+  // record carries the word the engine answered as well as the transition it implies.
+  assert.equal(s.engine.em.transition, "unload");
+  assert.equal(s.engine.em.door, "resident",
+    "the door was not probed, or the probe's answer was not recorded");
+
+  // The ask says so out loud, before the swap rather than in the run log afterwards: the
+  // transition, the reason, and the fact that no `$CTL` verb will be named on this leg.
   const log = readLog(id);
-  assert.match(log, /! ED is provider OMLX on localhost:8000/);
-  assert.match(log, /`run` will refuse it before its/);
+  assert.match(log, new RegExp(`transition\\s+unload — ED is local \\(localhost:${edPort}\\) and not the EM socket`));
+  assert.match(log, /pibar drives NO engine on this leg/);
+  assert.match(log, new RegExp(`every ED-side probe goes to localhost:${edPort}`));
 });
 
 test("--ed-model records the id the delegate leg asks for, and the plan targets it", async () => {
@@ -286,23 +320,35 @@ test("an EM the conductor cannot drive is refused at ask, before the record exis
   assert.deepEqual(swapVerbs(), []);
 });
 
-test("run refuses a leg it cannot drive, and the box never hears about it", async () => {
+test("run re-asks the leg gate, and an ED that went away is refused before any verb", async () => {
+  // PM1.c replaced the PM1.b refusal ("this conductor cannot drive another provider") with a
+  // branch, and this is the half of the new behavior that has to stay a refusal: `ask` gated
+  // ED's triple and passed, and by the time `run` starts ED is gone — its OWNER starts and
+  // stops it, and pibar starts nothing. So `run` asks the same gate again and refuses there:
+  // before any engine verb, with EM standing exactly where it was.
   const asked = await pibar(["ask", "--ed-provider", "OMLX"]);
   assert.equal(asked.status, 0, asked.stderr);
   const id = requestId(asked.stdout);
+  // ED's owner took it down between the two verbs: the file the fake engine serves IS the
+  // engine's state, and emptying it is the port going silent.
+  writeFileSync(join(engineState, String(edPort)), "");
 
   const ran = await pibar(["run", id]);
-  assert.notEqual(ran.status, 0, "a leg on a provider nobody drives ran anyway");
+  assert.notEqual(ran.status, 0, "a leg against a port nobody answers ran anyway");
   assert.deepEqual(swapVerbs(), [],
-                   "EM was stopped for a leg this conductor cannot drive");
+                   "EM was stopped for a leg that never reached its own engine");
   assert.equal(served(), EM, "the main leg is where it was: nothing was swapped");
 
   const s = readState(id);
   assert.equal(s.phase, "failed");
 
   const log = readLog(id);
-  assert.match(log, /REFUSED  the record names providers this conductor cannot drive: EM=Splash ED=OMLX/);
-  assert.match(log, /PM1\.c/);
+  assert.match(log, new RegExp(`LEG-GATE FAIL  nothing answers /v1/models on localhost:${edPort}`));
+  assert.match(log, /pibar does not START ED/);
+  // The gate is asked of ED's triple, never of the box's socket: a leg keyed from provider X and
+  // probed on `$HOST:$PORT` is the split-brain, and this line is the proof it was not.
+  assert.ok(!new RegExp(`nothing answers /v1/models on 127\.0\.0\.1:${port}`).test(log),
+    "the leg was gated on the box's socket instead of ED's declared triple");
   // Decided 9: the resume line prints on EVERY exit path, a refusal included.
   assert.match(log, /RESUME  pi --session sess-parent-1/);
 });
@@ -313,6 +359,6 @@ test("status prints each leg's own triple, so the record is readable without a J
   const st = await pibar(["status"]);
   assert.equal(st.status, 0, st.stderr);
   assert.match(st.stdout, new RegExp(`EM\\s+Splash/${re(EM)} @ localhost:8100`));
-  assert.match(st.stdout, new RegExp(`ED\\s+OMLX/${re(ED)} @ localhost:8000`));
+  assert.match(st.stdout, new RegExp(`ED\\s+OMLX/${re(ED)} @ localhost:${edPort}`));
   assert.ok(st.stdout.includes(id), "status is about the latest request");
 });

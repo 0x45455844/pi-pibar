@@ -741,6 +741,11 @@ test("pibar help still prints the whole verb list, both handoff modes included",
   // when `usage()`'s `sed` range stops short of the header it is printing.
   assert.match(h.stdout, /the id the engine actually served, beside/);
   assert.match(h.stdout, /A LEG NAMES ITS PROVIDER \(PM1\.b\)/);
+  // PM1.c's paragraph is inside the same range: the transition is the thing an operator needs
+  // from help at the moment a leg names a second provider, and a range that stops short of it
+  // is the same silent cut this case exists to catch.
+  assert.match(h.stdout, /THE PAIR DERIVES A TRANSITION \(PM1\.c\)/);
+  assert.match(h.stdout, /PIBAR_LOCAL_HOSTS=/, "the local-hosts seam is not in the seam list");
 });
 
 test("a flag with no value is a bad call, not a crash", () => {

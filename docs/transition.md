@@ -1,6 +1,6 @@
 <!-- budget: ≤ 170 lines / 11 KB — the PM1.c design: read whole before editing run_phase, the exit
      rule, or preflight. Caps are dykzei's, given for this file with its first commit.
-     At 139 / 9.9 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 156 / 11.0 KB → ok, no room: the next line evicts. Check: ~/.pi/scripts/doc-budget -->
 
 # The transition: how EM gets out of ED's way, derived per pair
 
@@ -59,7 +59,10 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
    on an already-released engine answers 200, so the verb is idempotent.
 2. **The next request restores the weights** (`backend.py:957`, `runtime.py:751`). So SM's return
    reloads `MD` by itself: the exit rule for `unload` has **no reload verb to issue**, only a
-   state to prove. `--idle-release` (default 10m) does the same thing on a timer.
+   state to prove — and the state is *the door speaks*, not *the weights are back*. SM is idle
+   until a human presses Enter on the resume line, so at exit time the honest answer is still
+   `released`, and a gate that demanded `resident` would fail every unload leg on a healthy box.
+   `--idle-release` (default 10m) does the same thing on a timer.
 3. **The door is readable without releasing anything.** `GET /status` carries `weights`:
    measured live on `:8100` — `{"idle_release_seconds": 600, "released": false, "restoring":
    false, "restores": 1, "restore_failures": 0}`. Re-take:
@@ -90,7 +93,7 @@ flexible.
 | record | `ask` writes both triples | `ask` also writes `engine.em.transition`. It rides in on `state.py new` (the base), so `WRITERS` needs no entry — the base is written once by `ask` and never passes `check_write` |
 | preflight | one `preflight` `bin/pibar:508` | split: **box-gates** (engine binary, bystanders, one live session, EM idle) run **only when `restart`**; **leg-gates** (ED answers `/v1/models`, id matches, idle *if it can say so*) run for every leg |
 | run | refuses a record whose legs are not both `$PROVIDER` `bin/pibar:1046-1058` | branches on `engine.em.transition`. `restart` keeps the existing sequence untouched; `unload` = `release` → wait for ED on **its own** triple → leg → exit; `none` = leg-gates → leg → exit |
-| exit rule | `restore_em` `bin/pibar:925` hardcodes "EM is a splash engine on `$PORT` that I stopped" | reads `engine.em.transition`: `restart` → the existing path; `unload` → prove `weights` is not `released`, issue nothing; `none` → prove nothing was touched and issue nothing |
+| exit rule | `restore_em` `bin/pibar:925` hardcodes "EM is a splash engine on `$PORT` that I stopped" | reads `engine.em.transition`: `restart` → the existing path; `unload` → prove the engine answers AND the door speaks (`resident|released|restoring`), issue nothing, and `unknown` is a failure; `none` → prove nothing was touched and issue nothing |
 
 ## Hazards the implementing session must not walk into
 
@@ -122,14 +125,28 @@ flexible.
    existing conductor cases and pin it, so a regression there is a test failure, not a dead engine;
 3. a pair whose EM cannot unload is refused naming `unload`, before any engine verb.
 
-The fake engine needs two routes added: `POST /v1/memory/release` (200 / 409 behind a knob, and
-it must flip the `weights` state the `/status` route reports) and `weights` in `/status`. Add them
-to `tests/fake-engine.mjs`; keep the invariant that the ctl verb and the served id cannot
-disagree, which is what that file exists for.
+The fake engine carries `POST /v1/memory/release` (200 / 409 behind a knob, and it flips the
+`weights` state `/status` reports) and `weights` in `/status`, in `tests/fake-engine.mjs`, under
+the invariant that the ctl verb and the served id cannot disagree.
 
 `npm test` is the whole-suite gate. Row 1's live behavior is proved by pibar `docs/results.tsv`
 rows; PM1.e owes the first live leg on a non-`Splash` provider, and `EP1` lands before it, or the
 record cannot tell `OMLX` from `MTPLX` on `:8000`.
+
+## As built (PM1.c)
+
+The `unload` exit rule ACCEPTS `released` and says so: prove the engine answers and the door
+speaks, issue no verb: SM's return is the restore. The three paths are
+`restore_em_restart` / `restore_em_unload` / `restore_em_none`, chosen by
+`engine.em.transition`; a record that names none takes `restart`, because an exit rule that
+refuses to act is the one that leaves the box with no engine.
+
+- `ask` REFUSES a quiet leg whose ED does not answer `/v1/models`: pibar does not start ED, so a
+  recorded-but-unrunnable leg is a request that dies in the pane, and a leg cannot be booked
+  against an engine the operator has not started.
+- The leg gate compares ids VERBATIM first, then by `sig()`, which knows two families. A side
+  that sigs to `other/…` is a WARNING naming PM1.d, not a refusal: refusing there is the leg
+  refused for its own existence.
 
 ## Not PM1.c's
 

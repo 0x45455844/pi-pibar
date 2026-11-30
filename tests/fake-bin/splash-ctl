@@ -44,6 +44,10 @@ gate() {
 }
 start() {
   [ -z "${FAKE_UP_FAILS:-}" ] || { echo "fake splash-ctl: start refused" >&2; return 1; }
+  # A freshly started engine has its weights resident: it just read them. Clearing the
+  # released marker here is what keeps the ctl verb and the served `weights` state from
+  # telling two stories — the same rule the header states for the model id.
+  rm -f "${FAKE_STATE:?}/released-$port" "${FAKE_STATE:?}/restoring-$port"
   # FAKE_NO_LOADING_MARK: a conductor frozen inside `up` with nothing answering the
   # port — the case the guard must call a wedge, not a load.
   [ -n "${FAKE_NO_LOADING_MARK:-}" ] || : > "$loading"
@@ -91,6 +95,7 @@ case "$cmd" in
       [ -f "$FAKE_STOP_GATE" ] || { echo "fake splash-ctl: stop gate never opened" >&2; exit 1; }
     fi
     rm -f "$loading"
+    rm -f "${FAKE_STATE:?}/released-$port" "${FAKE_STATE:?}/restoring-$port"
     : > "$state"; echo "stopped; port :$port is free"; exit 0 ;;
   model) echo "model  $(served)"; exit 0 ;;
   *) echo "fake splash-ctl: $cmd not implemented" >&2; exit 2 ;;
