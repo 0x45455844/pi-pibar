@@ -326,7 +326,10 @@ test("the swap walks every phase, prints both acceptance lines, and hands EM bac
   // FAKE_TMUX_EXEC), so the honest answer is a leg that never started — and the swap
   // still ends with EM on the main leg and the parent resumed.
   assert.match(callsText(), /tmux new-window -d -t pi -n pibar-r-/);
-  assert.match(callsText(), /tmux send-keys -t pi:pibar-.* -l env PIBAR_RESULT=/);
+  // The pane is typed a PATH, not the command: a single typed line past about a kilobyte loses
+  // its tail in the pane's pty, and a lost tail is a leg that never starts (measured: 1020
+  // bytes lands, 1070 does not). The full command lives in the script and in `sd.launch`.
+  assert.match(callsText(), new RegExp(`tmux send-keys -t pi:pibar-${id} -l sh .*launch/${id}\\.sh`));
   assert.match(log, /RESULT  state=none mode=return findings=0 end=never_started/);
   for (const key of ["em_stop_s", "ram_settle_s", "ed_ready_s", "delegate_wall_s", "em_ready_s"]) {
     assert.notEqual(state.timing[key], undefined, `timing.${key} was never recorded`);
@@ -452,7 +455,9 @@ test("the leg's argv is the profile's surface on the leg's model — never the p
 
   // The RESULT path travels on the command line: the pane's environment is whatever
   // this line carries, and nothing else.
-  assert.match(callsText(), new RegExp(`send-keys -t pi:pibar-${id} -l env PIBAR_RESULT=`));
+  // The typed line is the launch script's path; the SURFACE is what the script execs, which is
+  // what the fake `pi` recorded below.
+  assert.match(callsText(), new RegExp(`send-keys -t pi:pibar-${id} -l sh .*launch/${id}\\.sh`));
   // The brief is handed over as a path to READ, not pasted into a shell line: one argv
   // value, and the recorded exec line is what carries it (it has spaces in it, so the
   // split token is not where it shows up). And since c2b-ii the path is the COMPOSED
@@ -717,6 +722,40 @@ test("the leg's record names the window, the launch line, and how the pane ended
   assert.match(state.sd.launch, /^env PIBAR_RESULT=.* --no-extensions/);
   assert.match(state.sd.log, new RegExp(`${id}\\.sd\.log$`), "the pane is logged to a file the operator can tail");
   assert.equal(state.result.path, join(home, "result", `${id}.md`));
+
+  // WHAT IS TYPED IS A PATH, NOT THE COMMAND. A pane's pty drops the tail of a single typed
+  // line past about a kilobyte (measured on this box: 1020 lands, 1070 does not), and a dropped
+  // tail is a leg that never starts while the pane looks merely slow — r-2026-11-30-134243 at
+  // 1044 bytes. The record keeps the FULL command; the typing keeps the margin.
+  const typed = readLog(id).split("\n").find((line) => line.includes("send-keys") && line.includes(" -l ")) || "";
+  assert.ok(typed.includes("-l sh"), `the pane was not typed a script path:\n${typed}`);
+  assert.ok(typed.includes(join(home, "launch", `${id}.sh`)),
+    `the typed line does not name the launch script:\n${typed}`);
+  assert.ok(!typed.includes("--provider"), "the whole command is still being typed into the pane");
+  assert.ok(typed.length < 512, `the typed line is ${typed.length} bytes; the cliff is ~1024`);
+
+  const script = readFileSync(join(home, "launch", `${id}.sh`), "utf8");
+  assert.match(script, /^#!\/bin\/sh/, "the launch file is not a script");
+  assert.match(script, new RegExp(`^exec env PIBAR_RESULT=`, "m"), "the script does not exec the leg command");
+  assert.match(script, /--provider Splash --model unsloth\/Qwen3\.8-27B-GGUF/,
+    "the script lost the leg's surface");
+  assert.match(state.sd.launch, /--append-system-prompt/, "the record no longer carries the full command");
+});
+
+test("a leg that never starts says so and quotes what the pane printed", async () => {
+  // The failure this file could not see for a month: the line was typed, the shell never ran
+  // it, and the log said only `never_started` — the reason was a half-line sitting at a prompt
+  // in a window nobody was watching.
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("zsh");
+  const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_SD_START_S: "2" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /end=never_started/);
+  assert.match(log, /the leg never started: the pane is a shell/);
+  // The pane log exists (pipe-pane ran) and its content is quoted into the run log, so the
+  // operator reads the reason without opening a window that may already be closed.
+  assert.match(log, /last the pane printed \([^)]*\.sd\.log\): pane output/);
 });
 
 // THE PANE'S ENVIRONMENT AND ITS LOG FILE, both proven by what lands on disk.

@@ -777,6 +777,7 @@ q() { printf '%q' "$1"; }
 
 SD_END=""      # finished | exited | deadline | never_started | no_window
 SD_STATE=""    # valid | invalid | none — what the RESULT file turned out to be
+SD_TYPED=""    # what is TYPED into the pane: a path, not the command (see `sd_launch`)
 SD_TARGET=""
 SD_LINE=""
 SD_LOG=""
@@ -847,6 +848,23 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # pane, the linter and the receipt name one file whatever cwd reads them from.
   brief=$(st request.handoff_file)
   SD_LINE="$SD_LINE $(q "Read $brief and do the job it describes. Call finish with the RESULT when it is done.")"
+
+  # THE LINE IS NOT TYPED; A PATH IS. A pane's pty drops the tail of a single typed line past
+  # about a kilobyte — measured on this box, 1020 bytes lands and 1070 does not — and a dropped
+  # tail leaves the shell sitting on a half-line that never runs, with the pane looking exactly
+  # like a launch that is slow. r-2026-11-30-134243 lost its leg at 1044 bytes (987 before a
+  # 57-byte TMPDIR was added to the line), and the only trace was a truncated command at a
+  # prompt in a window nobody was watching. The record still carries the FULL command; only the
+  # typing changes, and it changes to something that cannot outgrow the pipe.
+  local script="$HOME_DIR/launch/$ID.sh"
+  mkdir -p "$HOME_DIR/launch" 2>/dev/null || true
+  if ! printf '#!/bin/sh\n# pibar %s — the leg command line, in a FILE because a typed line this\n# long loses its tail in the pane pty. The pane is typed: sh %s\nexec %s\n' \
+        "$ID" "$script" "$SD_LINE" >"$script" 2>/dev/null; then
+    log "  ! cannot write the leg's launch script at $script — the leg cannot be launched"
+    return 1
+  fi
+  chmod 600 "$script" 2>/dev/null || true
+  SD_TYPED="sh $(q "$script")"
 }
 
 sd_open() { # the resolved ED id -> 0 once the window is up and the line has been run
@@ -868,8 +886,9 @@ sd_open() { # the resolved ED id -> 0 once the window is up and the line has bee
     || log "  ! no pane log at $SD_LOG — the leg runs, but nothing will show what the pane printed"
   sd_launch "$id" || return 1
   # Typed, then Enter: the `send-keys` form is what makes the window outlive pi, and
-  # it is the only way to drive a pane the conductor does not own.
-  run_cmd "type the SD launch" "tmux send-keys -t $(q "$SD_TARGET") -l $(q "$SD_LINE")" || return 1
+  # it is the only way to drive a pane the conductor does not own. WHAT is typed is the short
+  # path, not the command — see `sd_launch` for the kilobyte this line used to lose.
+  run_cmd "type the SD launch" "tmux send-keys -t $(q "$SD_TARGET") -l $(q "$SD_TYPED")" || return 1
   run_cmd "run it" "tmux send-keys -t $(q "$SD_TARGET") Enter" || return 1
   tmux select-window -t "$SD_TARGET" 2>/dev/null
   return 0
@@ -914,7 +933,18 @@ sd_watch() { # the pane target, the epoch the leg must end by
         # something else first, or a launch that never woke up reads as a finished one.
         if [ "$seen" = 1 ]; then SD_END=exited; return 0; fi
         if [ "$(( $(now) - SD_T0 ))" -ge "$SD_START_S" ]; then
-          SD_END=never_started; return 0
+          # A leg that never woke is the failure this file could not see for a month: the line
+          # was typed, the shell never ran it, and the log said only `never_started`. The pane
+          # log is the artifact that says WHY — a half-line sitting at a prompt is a launch that
+          # lost its tail — so its last line is quoted here instead of left for a hunt.
+          SD_END=never_started
+          log "  the leg never started: the pane is a shell and no delegate process was seen"
+          if [ -s "$SD_LOG" ]; then
+            log "  last the pane printed ($(basename "$SD_LOG")): $(LC_ALL=C tr -d '\000\r' <"$SD_LOG" | sed "s/$(printf '\033')\[[0-9;?]*[a-zA-Z]//g" | tail -1 | cut -c1-200)"
+          else
+            log "  no pane log at $SD_LOG — nothing to quote about why"
+          fi
+          return 0
         fi ;;
       "") ;;   # the target answered nothing on the first confirmation: poll again
       *) seen=1 ;;

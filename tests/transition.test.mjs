@@ -227,10 +227,13 @@ const serve = (p, id) => writeFileSync(join(stateDir, String(p)), id);
 const released = (p) => existsSync(join(stateDir, `released-${p}`));
 const releaseHits = () => (existsSync(join(stateDir, "release-hits"))
   ? readFileSync(join(stateDir, "release-hits"), "utf8").split("\n").filter(Boolean).length : 0);
-const sdLine = () => {
-  const m = /send-keys -t \S+ -l (.*)/.exec(callsText().split("\n").reverse()
-    .find((line) => line.includes("PIBAR_RESULT=")) || "");
-  return m ? m[1] : "";
+// What the pane RUNS. The typed line is a PATH now — a single typed line past about a kilobyte
+// loses its tail in the pane's pty, and a lost tail is a leg that never starts — so the leg's
+// surface is read from the launch script the conductor wrote: that file IS the command, and
+// `sd.launch` in the record is its twin.
+const sdCommand = (id) => {
+  const p = join(home, "launch", `${id}.sh`);
+  return existsSync(p) ? readFileSync(p, "utf8") : "";
 };
 const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -297,8 +300,8 @@ test("an `unload` leg releases EM over HTTP, runs on ED's own triple, and names 
   // have written the MAIN leg into the delegate's field and called it resolved.
   assert.equal(state.engine.ed.model, ED_LOCAL, "ED's id is not the id ED's own triple served");
   assert.equal(state.engine.ed.resolved_from, "/v1/models");
-  assert.match(sdLine(), new RegExp(`--provider Local27B --model ${re(ED_LOCAL)}`),
-               "the pane was typed a session on the wrong provider or model");
+  assert.match(sdCommand(id), new RegExp(`--provider Local27B --model ${re(ED_LOCAL)}`),
+               "the leg was launched on the wrong provider or model");
   // The exit rule proved the state it could prove and issued nothing: the weights are still
   // released (nothing has hit EM since), and that is the honest answer, not `restored`.
   assert.match(log, /EM's weights are RELEASED on :/);
