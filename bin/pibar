@@ -586,9 +586,16 @@ wait_settle() { # -> GB free when it stops climbing
 # gate would pass with ten sessions running. Measured on this box.
 live_sessions() { ps -axo pid=,args= | awk '$2=="pi"{print $1}'; }
 
-bystanders() { # listeners on ports this schema does not own
-  local p out=""
+bystanders() { # listeners on ports this schema does not own, skipping the ports the legs declare
+  # A port a leg DECLARES is that leg's own existence — skipping it is not an exemption from
+  # the refusal, it is the definition of it: a bystander is a listener this schema does not own.
+  local skip="${1:-}" p out="" s skip_this
   for p in $OTHER_PORTS; do
+    skip_this=0
+    for s in $skip; do
+      [ "$s" = "$p" ] && skip_this=1
+    done
+    [ "$skip_this" = 1 ] && continue
     if [ -n "$(lsof -nP -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null | head -1)" ]; then
       out="$out $p"
     fi
@@ -603,7 +610,8 @@ bystanders() { # listeners on ports this schema does not own
 # `OTHER_PORTS` = `8080 8000`, and an OMLX leg is DECLARED on `:8000`, so a box-gate that ran
 # for that leg would refuse it for its own existence.
 box_preflight() { # read-only; refuses before anything is stopped
-  local key id state sessions other eng
+  # The legs' declared ports are passed so a port a leg declares is not a bystander for itself.
+  local key id state sessions other eng em_port="${1:-}" ed_port="${2:-}"
   eng=$(engine_binary) || eng=""
   if [ -z "$eng" ]; then
     log "PRECHECK FAIL  no engine binary on the PATH the job gets: $JOB_PATH"
@@ -627,10 +635,16 @@ box_preflight() { # read-only; refuses before anything is stopped
   accept_line EM "$id" "$(serve_pid)" "resolved now (pre-flight)"
 
   state=$("$PY" "$LIB/engine.py" busy --host "$HOST" --port "$PORT" --key "$key")
-  if [ "$state" != idle ]; then
-    log "PRECHECK FAIL  the engine is not idle ($state) — someone is mid-turn"
-    return 4
-  fi
+  case "${state%% *}" in
+    busy)
+      log "PRECHECK FAIL  the engine is not idle ($state) — someone is mid-turn"
+      return 4 ;;
+    idle) ;;
+    *)
+      # A status this engine does not answer is not an engine that is busy: a `busy` is the
+      # only word that refuses, anything less is asked and logged, not believed.
+      log "PRECHECK  the engine cannot say whether it is idle ($state) — asked, not assumed" ;;
+  esac
 
   sessions=$(live_sessions | tr '\n' ' ')
   if [ "$(printf '%s' "$sessions" | wc -w | tr -d ' ')" != 1 ]; then
@@ -639,7 +653,7 @@ box_preflight() { # read-only; refuses before anything is stopped
     return 5
   fi
 
-  other=$(bystanders)
+  other=$(bystanders "$em_port $ed_port")
   if [ -n "$other" ]; then
     log "PRECHECK FAIL  a second engine is resident on: $other — two do not fit"
     return 6
@@ -674,21 +688,28 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
     return 1
   fi
   if [ "$id" != "$asked" ]; then
-    # VERBATIM first — one socket, one id, no matcher in between — and only then the family/quant
-    # signature, which is Splash's (`sig()` knows two families). A side that sigs to `other/…`
-    # is a pair the matcher CANNOT judge, and refusing there is the leg refused for its own
-    # existence; PM1.d owns the per-provider matcher, so PM1.c says the hole out loud instead
-    # of widening it into a gate.
-    if [ "$(sig "$id" | cut -d/ -f1)" = other ] || [ "$(sig "$asked" | cut -d/ -f1)" = other ]; then
-      log "LEG-GATE  $host:$port answers $id, asked $asked — the identity matcher cannot tell (PM1.d owns it)"
-    elif ! same_weights "$id" "$asked"; then
-      log "LEG-GATE FAIL  $host:$port answers $id, not the delegate leg $asked"
-      return 1
+    # A provider that declares exactly one model has exactly one answer — the served row IS the
+    # model, and the family matcher has nothing to judge. "single-model" sigs to `other/?`:
+    # that was a refusal-by-matcher, not a verdict about the engine. Nothing else is judged on
+    # the declaration alone; the rest of the matcher is unchanged.
+    if [ "$("$PY" "$LIB/leg.py" models --provider "$provider" 2>/dev/null | wc -l | tr -d ' ')" = 1 ]; then
+      log "LEG-GATE  $host:$port answers $id — single-model provider $provider confirms on the served row"
+    else
+      # VERBATIM first — one socket, one id, no matcher in between — and only then the family/quant
+      # signature, which is Splash's (`sig()` knows two families). A side that sigs to `other/…`
+      # is a pair the matcher CANNOT judge, and refusing there is the leg refused for its own
+      # existence; the hole is said out loud instead of widened into a gate.
+      if [ "$(sig "$id" | cut -d/ -f1)" = other ] || [ "$(sig "$asked" | cut -d/ -f1)" = other ]; then
+        log "LEG-GATE  $host:$port answers $id, asked $asked — the identity matcher cannot tell"
+      elif ! same_weights "$id" "$asked"; then
+        log "LEG-GATE FAIL  $host:$port answers $id, not the delegate leg $asked"
+        return 1
+      fi
     fi
   fi
   state=$("$PY" "$LIB/engine.py" busy --host "$host" --port "$port" --key "$key")
-  case "$state" in
-    busy*)
+  case "${state%% *}" in
+    busy)
       log "LEG-GATE FAIL  $host:$port is not idle ($state) — someone is mid-turn on ED"
       return 1 ;;
     idle) ;;
@@ -2215,7 +2236,7 @@ cmd_ask() {
   # :8000. The LEG gates ask ED, on ED's own recorded triple, and they run for both quiet legs.
   case "$transition" in
     restart)
-      box_preflight || return $? ;;
+      box_preflight "$em_port" "$ed_port" || return $? ;;
     *)
       log "gates   leg-only ($transition): no engine is stopped, so the box gates do not run"
       leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
@@ -2594,7 +2615,7 @@ cmd_status() {
   echo "engine now:"
   "$CTL/splash-ctl" status "$PORT" 2>&1 | sed 's/^/  /'
   local other
-  other=$(bystanders)
+  other=$(bystanders "$(st engine.em.port) $(st engine.ed.port)")
   [ -n "$other" ] && echo "  bystander engine on: $other"
   return 0
 }

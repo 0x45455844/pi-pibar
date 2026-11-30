@@ -13,7 +13,7 @@ and reports a live engine as unreachable.
 
 Usage:
   engine.py served-id --host H --port P --key K [--timeout S]
-  engine.py busy      --host H --port P --key K      -> idle | busy <detail>
+  engine.py busy      --host H --port P --key K      -> idle | busy <detail> | unknown <reason>
   engine.py weights   --host H --port P --key K      -> resident | released | restoring | unknown
   engine.py release   --host H --port P --key K      -> released | busy | unreachable | refused
 
@@ -81,15 +81,30 @@ def cmd_served_id(args):
 def cmd_busy(args):
     """Is anyone mid-request? `*-ctl status` prints readiness, not liveness of
     another session's turn, and stopping a server under a live request is the
-    failure this gate exists to prevent."""
+    failure this gate exists to prevent.
+
+    Three answers, never two: `idle` (the engine speaks and says nothing is in service),
+    `busy <reason>` (the engine speaks and something is), and `unknown <reason>` (the
+    engine does not answer /status, or answers a body that does not speak about requests).
+    A `unknown` is NOT a busy — an engine with no status door is not an engine that is
+    busy — so callers refuse only on the `busy` word."""
     try:
         status = request(args.host, args.port, args.key, "/status", timeout=args.timeout)
-    except Exception:
-        print("unreachable")
-        return 2
-    active = status.get("active_requests") or []
-    admission = status.get("admission") or {}
-    scheduler = status.get("scheduler") or {}
+    except Exception as exc:  # noqa: BLE001 - no door and no engine are one answer to this verb
+        print(f"unknown no-status ({type(exc).__name__})")
+        return 3
+    if not isinstance(status, dict):
+        print("unknown no-requests-block")
+        return 3
+    active = status.get("active_requests")
+    admission = status.get("admission")
+    scheduler = status.get("scheduler")
+    if not isinstance(active, list) and not isinstance(admission, dict) and not isinstance(scheduler, dict):
+        print("unknown no-requests-block")
+        return 3
+    active = active if isinstance(active, list) else []
+    admission = admission if isinstance(admission, dict) else {}
+    scheduler = scheduler if isinstance(scheduler, dict) else {}
     waiting = int(admission.get("waiting") or 0)
     queued = int(scheduler.get("queued") or 0)
     if active or waiting or queued:

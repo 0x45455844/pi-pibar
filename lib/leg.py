@@ -13,6 +13,7 @@ Usage:
   leg.py resolve    --provider P [--model M]   -> provider/host/port/key_cmd/model/api
   leg.py key        --provider P [--model M]   -> the key, from the provider's OWN command
   leg.py providers                             -> the declared provider names, one per line
+  leg.py models      --provider P             -> the declared model ids, one per line
   leg.py transition --em-provider P --ed-provider Q [--em-weights W] -> transition/reason/triple
 
 Common options:
@@ -290,6 +291,19 @@ def cmd_providers(args):
     return 0
 
 
+def cmd_models(args):
+    """The declared model ids of ONE provider, one per line — the declaration read, nothing
+    else. The identity matcher reads this: a single-model provider confirms on the served
+    row, so the count is the whole question and it is read here, not guessed at a call site."""
+    row = provider_row(load_providers(args.file), args.provider)
+    rows = row.get("models")
+    ids = [m["id"] for m in rows if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]] \
+        if isinstance(rows, list) else []
+    for i in ids:
+        print(i)
+    return 0
+
+
 def cmd_transition(args):
     """Which transition this PAIR of declared legs implies, and why.
 
@@ -353,7 +367,7 @@ def cmd_transition(args):
 
 
 VERBS = {"resolve": resolve, "key": cmd_key, "providers": cmd_providers,
-         "transition": cmd_transition}
+         "models": cmd_models, "transition": cmd_transition}
 
 
 def main(argv=None):
@@ -368,6 +382,9 @@ def main(argv=None):
             p.add_argument("--timeout", type=float, default=10.0)
     sub.add_parser("providers", help="the declared provider names").add_argument(
         "--file", default=None)
+    p = sub.add_parser("models", help="the declared model ids of one provider")
+    p.add_argument("--provider", required=True)
+    p.add_argument("--file", default=None, help="default $PIBAR_MODELS_JSON or ~/.pi/agent/models.json")
     tr = sub.add_parser("transition",
                         help="derive the EM transition from the two declared legs")
     tr.add_argument("--em-provider", required=True)

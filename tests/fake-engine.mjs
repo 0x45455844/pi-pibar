@@ -18,6 +18,9 @@
  *   no-weights    present   -> /status carries NO `weights` block and the release route 404s:
  *                             an engine without the PM1.c door, which is a different answer
  *                             from one that has it and says no.
+ *   no-status-<port>      -> /status answers 404 for ONE engine: an engine with no status
+ *                             route at all. The models route answers, so the leg gate finds
+ *                             its id and then discovers nobody can say whether it is mid-turn.
  *   released-<port>         -> the weights are released. WRITTEN by POST /v1/memory/release
  *                             and removed by nothing but the suite: the real engine restores
  *                             on the next GENERATION request, and this fake serves no
@@ -101,6 +104,9 @@ export function startFakeEngine(stateDir, bindPort = 0) {
     if (req.method === "GET" && req.url === "/status") {
       const id = served();
       if (!id) return send(503, { error: "no engine" });
+      // An engine with no status door at all: the models route still answers, so the
+      // leg gate finds its id and then discovers nobody can say whether it is mid-turn.
+      if (existsSync(here("no-status"))) return send(404, { error: "no status route" });
       const busy = read(join(stateDir, "busy")) || read(here("busy"));
       const body = {
         active_requests: busy ? ["req-1"] : [],

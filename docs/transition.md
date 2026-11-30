@@ -1,6 +1,6 @@
 <!-- budget: ≤ 170 lines / 11 KB — the PM1.c design: read whole before editing run_phase, the exit
      rule, or preflight. Caps are dykzei's, given for this file with its first commit.
-     At 156 / 11.0 KB → ok, no room: the next line evicts. Check: ~/.pi/scripts/doc-budget -->
+     At 158 / 11.0 KB → ok, ~24 B of room: the next line evicts. Check: ~/.pi/scripts/doc-budget -->
 
 # The transition: how EM gets out of ED's way, derived per pair
 
@@ -101,10 +101,6 @@ flexible.
   `accept_line` and `serve_pid` all read the globals. An `unload` or `none` leg must probe **ED's
   recorded triple**; a leg keyed from provider X and probed on `$HOST:$PORT` is the split-brain
   `bin/pibar:135` names. This is the actual fix, not the branch.
-- **`bystanders()` (`bin/pibar:386`) refuses a swap over `OTHER_PORTS` = `8080 8000`.** An OMLX
-  leg is *declared* on `:8000`, so the box-gate would refuse the leg for its own existence. The
-  split above already fixes it (box-gates run only for `restart`); do not "fix" it by editing
-  `OTHER_PORTS`. PM1.d owns the rest.
 - **The guard must not call a healthy leg wedged.** `engine_state`/`em_standing` (`bin/pibar:250`,
   `:410`) read `$PORT` through `splash-ctl`. On a `none` leg the box's engine is idle and correct
   and ED is a remote box; a takeover there stops EM for nobody. Keep the terminal-phase verify
@@ -144,13 +140,19 @@ refuses to act is the one that leaves the box with no engine.
 - `ask` REFUSES a quiet leg whose ED does not answer `/v1/models`: pibar does not start ED, so a
   recorded-but-unrunnable leg is a request that dies in the pane, and a leg cannot be booked
   against an engine the operator has not started.
-- The leg gate compares ids VERBATIM first, then by `sig()`, which knows two families. A side
-  that sigs to `other/…` is a WARNING naming PM1.d, not a refusal: refusing there is the leg
-  refused for its own existence.
+- The leg gate compares ids VERBATIM first, then by `sig()`, which knows two families. A
+  SINGLE-MODEL provider confirms on the served row instead — the served row is the only model
+  it can serve — and a side that sigs to `other/…` is a WARNING, not a refusal: refusing there
+  is the leg refused for its own existence.
 
-## Not PM1.c's
+## As built (PM1.d)
 
-`PM1.d` owns the per-provider identity matcher (`sig()` `bin/pibar:381` fails `MTPLX`'s
-`single-model` closed as `other/?`), `busy` gaining `unknown`, and a declared port stopping being
-a bystander. `PM1.e` owns the live leg. `PM2` owns the measured unload wall clock — PM1.c ships
+`sig()` is unchanged; a single-model provider confirms on the served row (`leg.py models` answers
+the count), a multi-model leg still refuses on a signature mismatch, and `busy` refuses only on
+`busy` — an engine that will not answer /status is `unknown`, logged, never refused. `bystanders`
+skips the ports the legs declare, so a leg is never refused for its own existence.
+
+## Not PM1.d's
+
+`PM1.e` owns the live leg. `PM2` owns the measured unload wall clock — PM1.c ships
 the path with **no timing claim attached**. `EP1` owns the `:8000` split.
