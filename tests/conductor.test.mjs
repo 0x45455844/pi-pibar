@@ -980,6 +980,33 @@ test("restore from a box left on the delegate weights uses restart, not up", asy
   assert.match(readLog(id), /ACCEPT  leg=EM .*restored/);
 });
 
+test("restore reads the recorded EM back, not the box default", async () => {
+  // A record whose main leg is not the box default — the box whose EM is not the
+  // built-in id, which is exactly what a submitter that named one leaves behind.
+  // A launchd one-shot inherits none of that shell's environment, so the restore
+  // has to come off the record or it brings the box back on the wrong weights.
+  const RECORDED_EM = "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_XL";
+  // Ask the box's real default for the request id, then pin the state by hand:
+  // `ask` refuses to swap away from a wrong-model EM, so a record whose EM is
+  // anything but `$PIBAR_EM_MODEL` is written, not asked for.
+  const id = requestId((await pibar(["ask"])).stdout);
+  serve("");
+  writeState(id, {
+    phase: "ed_ready", phase_at: 0, history: [], lease: {}, timing: {}, log: "",
+    request: { id, role: "reviewer", repo: REPO, deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "Splash", port: port, model: RECORDED_EM },
+              ed: { provider: "Splash", port: port, model: ED } },
+  });
+
+  const r = await pibar(["restore"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(callsText(), new RegExp(`cmd=up port=${port} MODEL=${re(RECORDED_EM)} `),
+    "the restore must start the recorded main leg, not the box default");
+  assert.equal(served(), RECORDED_EM, "the box ends on the recorded main leg");
+  assert.match(readLog(id), /ACCEPT  leg=EM .*restored/);
+});
+
 test("doctor finds the stalled request and --fix brings EM back", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   writeState(id, {

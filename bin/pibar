@@ -430,18 +430,22 @@ triple_field() { # k=v-lines, field -> the value (empty when the line is absent)
   printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1
 }
 
-# The model the delegate leg is ASKED for, off the record, over the box default. `ask` now
-# fills `engine.ed.model` with the asked id (PM1.b — it was empty in the base), and the ED
-# verbs have to target the id the record names or the record would describe a swap nobody
-# ran: `cmd_up`, and the `same_weights` question the exit rule asks before it decides whether
-# what is on the port is MINE TO STOP. Both read `$ED_MODEL`, so one override at the top of
-# every verb-carrying process moves them together. A record with the field empty — every
-# request written before PM1.b — keeps the env value, and after ED is ready the field holds
-# the id the engine SERVED, which is the same weights under the engine's own spelling.
-use_recorded_ed_model() { # reads the open request; no-op when it names no model
-  local asked
-  asked=$(st engine.ed.model)
-  [ -n "$asked" ] && ED_MODEL="$asked"
+# The legs this request was ASKED for, off the record, over the box default — ED by
+# PM1.b (it was empty in the base), EM by the same rule (the record was always
+# written with `engine.em.model`, but the restore used to fall back to the box default
+# in a launchd one-shot that inherits none of `ask`'s environment). The ED verbs
+# (`cmd_up`, `same_weights` at the exit rule) read `$ED_MODEL`, and the EM-side verbs
+# (`cmd_up`, `cmd_restart`, the restore's `same_weights`) read `$EM_MODEL`, so one
+# override at the top of every verb-carrying process moves the whole leg together.
+# A record with the field empty keeps the env value, and after ED is ready the ED
+# field holds the id the engine SERVED, which is the same weights under the engine's
+# own spelling.
+use_recorded_models() { # reads the open request; no-op when it names no model
+  local asked_em asked_ed
+  asked_em=$(st engine.em.model)
+  [ -n "$asked_em" ] && EM_MODEL="$asked_em"
+  asked_ed=$(st engine.ed.model)
+  [ -n "$asked_ed" ] && ED_MODEL="$asked_ed"
   return 0
 }
 
@@ -1277,8 +1281,8 @@ open_request() {
   [ -f "$STATE_FILE" ] || { echo "pibar: no such request: $STATE_FILE" >&2; exit 2; }
   mkdir -p "$LOG_DIR"
   # The record, not the submitting shell: a launchd one-shot inherits none of `ask`'s
-  # environment, so the delegate model this request ASKED for travels in the record.
-  use_recorded_ed_model
+  # environment, so the model this request ASKED for travels in the record — both legs.
+  use_recorded_models
 }
 
 cmd_run() {
@@ -2620,7 +2624,7 @@ cmd_doctor() {
     if "$PY" "$LIB/state.py" stale "$file"; then
       ID=$(basename "$file" .json)
       STATE_FILE="$file"
-      use_recorded_ed_model
+      use_recorded_models
       echo "STALLED  $ID  phase=$(st phase) lease=$(st lease.holder) expires=$(st lease.expires_at)"
       if [ "$fix" = 1 ]; then
         LOG="$LOG_DIR/$ID.log"
@@ -2643,7 +2647,7 @@ cmd_restore() {
   [ -n "$latest" ] || { echo "no state file to restore against"; return 2; }
   ID=$(basename "$latest" .json)
   STATE_FILE="$latest"
-  use_recorded_ed_model
+  use_recorded_models
   LOG="$LOG_DIR/$ID.log"
   RUNNER="restore/$$"
   lease_force "$RUNNER"
