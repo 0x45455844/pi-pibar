@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 118 / 8.3 KB → ok: a new ruling or a new
+     anyone changing how a leg is asked or ended. At 131 / 9.4 KB → ok: a new ruling or a new
      number pays in the same edit, and the number's home is `results.tsv`, not this file.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -72,6 +72,19 @@ and no overlap; the mode is chosen per call.
     #2 orders today. Its first phase is measuring that unload, because nothing here has measured
     it; the owed rows are `PM1` (the matrix), `SF1` (does a second family earn its keep), `PD1`
     (the pane debt #14 owes the code), and `HP1` (`hold` and the pen), all in pi-home's roadmap.
+
+17. **EM is the SM session's engine, never a constant — and the loop is provisioned from what the
+    engine offers, never from an engine name.** The review loop takes EM from the session that
+    launches it — provider/model from the session's own declaration, resolved like any leg
+    triple, the port's answer at ask time, pinned in the record — so EM is EM per session and
+    nothing anywhere names a weight. The ping-pong between sessions and models is engine-agnostic
+    by the same ruling: an engine offers a tier — readable (0), restart-capable (1), unload-capable
+    (2, the release door, probed not declared) — and the loop provisions from the tier, shelling
+    the engine's own ctl (`splash-ctl`, `strata-ctl`, …), never a hardcoded verb. The three
+    delegate ways — same-box restart, same-box forward-only (fresh SM on EM at the end), and
+    m2-box true parallel (no EM verbs) — are presentations of this one loop over this one record,
+    chosen per call. The full design: `docs/engines.md`; the task breakdown: `EM1` in pi-home's
+    roadmap.
 
 ## What the trial proved, and what it did not
 
