@@ -133,6 +133,11 @@ PORT="${PIBAR_PORT:-8100}"
 HOST="${PIBAR_HOST:-127.0.0.1}"
 EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
 ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
+# The env defaults, captured before any loop can mutate the globals: the readers
+# move the legs, and a per-record reset reads the env value at the top of a
+# record, not whatever the previous record happened to write.
+ENV_EM_MODEL="$EM_MODEL"
+ENV_ED_MODEL="$ED_MODEL"
 OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
 # The declaration file a leg is resolved from (PM1.a). The same two names
 # `splash-ctl` and `strata-ctl` resolve, restated here so `pibar help` prints the
@@ -2621,6 +2626,11 @@ cmd_doctor() {
   [ "$clean" = 1 ] && job_prune
   for file in "$STATE_DIR"/*.json; do
     [ -e "$file" ] || continue
+    # Per record, not per process: the reader writes the globals, and an earlier
+    # record's model must not survive into the next record — the "empty field
+    # keeps the env value" no-op reads the env value, not the previous record.
+    EM_MODEL="$ENV_EM_MODEL"
+    ED_MODEL="$ENV_ED_MODEL"
     if "$PY" "$LIB/state.py" stale "$file"; then
       ID=$(basename "$file" .json)
       STATE_FILE="$file"

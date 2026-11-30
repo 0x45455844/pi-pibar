@@ -1028,6 +1028,40 @@ test("doctor finds the stalled request and --fix brings EM back", async () => {
   assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
 });
 
+test("doctor --fix per record: an earlier record's model never leaks into the next", async () => {
+  // The reader writes the EM/ED globals and keeps the earlier value when a field
+  // is empty — so without a per-iteration reset, the second stale record's
+  // restore would treat the first one's recorded leg as its own.
+  const OTHER_EM = "unsloth/Other-Q4_K_XL:q4";
+  const idA = "r-2026-01-01-000001";
+  const idB = "r-2026-01-01-000002";
+  writeState(idA, {
+    phase: "em_stopped", phase_at: 0, history: [], lease: { holder: "run/999999", expires_at: 1 },
+    timing: {}, log: "", request: { id: idA, role: "reviewer", deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "Splash", port: port, model: OTHER_EM }, ed: {} },
+  });
+  writeState(idB, {
+    phase: "em_stopped", phase_at: 0, history: [], lease: { holder: "run/999999", expires_at: 1 },
+    timing: {}, log: "", request: { id: idB, role: "reviewer", deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "Splash", port: port, model: "" }, ed: {} },
+  });
+  serve("");
+
+  const fixed = await pibar(["doctor", "--fix"], { brief: false });
+  assert.equal(fixed.status, 0, fixed.stderr);
+  // The first record fixes against its own record; the second record's restore
+  // must read the ENV DEFAULT, not the first record's model. With the default
+  // kept, an engine standing on the first record's weights is neither the
+  // default nor the delegate leg, so the honest answer is NOT MINE TO STOP.
+  const logB = readLog(idB);
+  assert.match(logB, /NOT MINE TO STOP/,
+    "the empty-field record must not restore the earlier record's model");
+  assert.doesNotMatch(logB, /already up on the main leg/,
+    "the leak printed the earlier record's model as its own main leg");
+});
+
 // ---------------------------------------------------------------- preconditions
 
 test("pre-flight refuses before touching anything, and says why", async () => {
