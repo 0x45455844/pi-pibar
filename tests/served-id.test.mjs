@@ -99,3 +99,36 @@ test("an engine nothing serves answers nothing, exit 1, the honest failure", asy
     assert.equal(r.stdout, "");
   } finally { teardown(stateDir, server); }
 });
+
+test("a no-status 404 spends nothing — the die marker survives it", async () => {
+  // The die-marker is spent only on a ready read: a 404 spends nothing, so the
+  // dies-<port> + no-status-<port> pair never lets a 404 crash a readiness probe
+  // before the next ready read spends it.
+  const { stateDir, server, port } = await setup();
+  try {
+    serve(server, stateDir);
+    writeFileSync(join(stateDir, `dies-${port}`), "1");
+    writeFileSync(join(stateDir, `no-status-${port}`), "x");
+
+    const status404 = await fetch(`http://127.0.0.1:${port}/status`, {
+      headers: { authorization: "Bearer fakekey" },
+    });
+    assert.equal(status404.status, 404, `expected the no-status 404, got ${status404.status}`);
+
+    const marker = join(stateDir, `dies-${port}`);
+    assert.ok(
+      (await import("node:fs")).existsSync(marker),
+      "the die marker was spent by a 404 — a 404 is not a ready read",
+    );
+
+    const models = await fetch(`http://127.0.0.1:${port}/v1/models`, {
+      headers: { authorization: "Bearer fakekey" },
+    });
+    assert.equal(models.status, 200, `expected 200 on the models floor, got ${models.status}`);
+    assert.equal(
+      (await import("node:fs")).existsSync(marker),
+      false,
+      "the die marker should be spent now, on the first ready read",
+    );
+  } finally { teardown(stateDir, server); }
+});

@@ -478,6 +478,24 @@ test("an EM that is mid-turn refuses the release, and nothing is issued before i
   assert.match(log, /RESUME  pi --session sess-parent-1/);
 });
 
+test("a non-divisible wait window is capped to the window", async () => {
+  // The busy-wait's bound is an absolute cap, not a poll-step promise: with a window
+  // that is not a multiple of the poll (3s poll, 10s window), the naive loop sleeps
+  // 3+3+3+3+1 = 13... no. It must sleep 3+3+3+1 = 10 and log "after 10s", never a
+  // 12s overshoot. Pinning the pair a first review found unguarded.
+  writeFileSync(join(stateDir, `busy-${emPort}`), "one request in service");
+
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+
+  const ran = await pibar(["run", id], { env: { PIBAR_POLL_S: "3", PIBAR_IDLE_WAIT_S: "10" } });
+  assert.equal(ran.status, 1, "a refused release ran the leg anyway");
+  const log = readLog(id);
+  assert.match(log, /REFUSED  EM is still busy after 10s/);
+  assert.equal(releaseHits(), 0, "the release fired while the engine was busy");
+});
+
 test("an ED that is mid-turn is refused at the leg gate, before the release is even asked", async () => {
   // The other half of the same rule: pibar does not run a leg on top of someone's turn, and it
   // finds that out on ED's triple at `ask`, while the answer still costs nothing.
