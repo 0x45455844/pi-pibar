@@ -91,6 +91,9 @@
 #   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
 #   PIBAR_DEADLINE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX  PIBAR_STARTUP_S
 #   PIBAR_READY_S   how long a leg may take to answer /v1/models    120
+#   PIBAR_IDLE_WAIT_S how long the release waits for EM to go idle before
+#                   trying once, before refusing instead of asking at a moment
+#                   the SM is mid-turn   30
 #   PIBAR_SD_START_S how long the SD pane may stay a SHELL before the leg is
 #                   called never-started (the line is typed; pi has to wake up)  60
 #   PIBAR_SD_WARN_S how long before the leg's deadline to warn in-pane           120
@@ -172,6 +175,10 @@ READY_S="${PIBAR_READY_S:-120}"
 # returned. The second live swap wrote `restored` and `done` in the same second the engine
 # died: one probe is a point sample, so this is the second one.
 SETTLE_S="${PIBAR_SETTLE_S:-3}"
+# The one window the unload path waits out: the SM's quiet window between turns. Bounded —
+# a window long enough to wait for a session that never idles is a refusal wearing the same
+# coat, and the release must not be asked while the engine is mid-turn.
+IDLE_WAIT_S="${PIBAR_IDLE_WAIT_S:-30}"
 # How long the guard waits after a terminal `done` before it asks the port. The death it
 # is looking for happens when the RUN job exits, so a probe before that cannot see it.
 VERIFY_S="${PIBAR_VERIFY_S:-5}"
@@ -1579,16 +1586,37 @@ run_quiet_leg() { # unload | none
 
   if [ "$how" = unload ]; then
     # The one engine act of this transition, and it is HTTP: the engine keeps serving, nothing
-    # is stopped, and `$CTL/splash-ctl` is never named. A refusal is a NORMAL answer — 409 means
-    # someone is mid-turn — so it is refused here, not polled: a conductor that retried the
-    # release until it landed would be waiting on a turn it has no right to interrupt.
+    # is stopped, and `$CTL/splash-ctl` is never named. The SM is the engine's request-bearer,
+    # so a release timed at a random moment catches whatever turn is in service — the engine
+    # answers 409 and the leg goes nowhere. Wait for the engine to go idle first, then release:
+    # the same word the leg gates refuse on, one probe at a time, bounded by IDLE_WAIT_S.
     key=$(key_of "$EM_PROVIDER")
+    local waited=0 state=""
+    while :; do
+      # The probe exits 1 when the engine is busy — the word comes BEFORE the exit code,
+      # so the assignment carries it and the case reads the word.
+      state=$("$PY" "$LIB/engine.py" busy --host "$HOST" --port "$PORT" --key "$key" 2>/dev/null)
+      case "${state%% *}" in
+        idle) break ;;
+        unknown) break ;;  # no door: asked, not assumed — the release is the authority
+        *) ;;
+      esac
+      [ "$waited" -ge "$IDLE_WAIT_S" ] && break
+      sleep "$POLL_S"
+      waited=$((waited + POLL_S))
+    done
+    if [ "${state%% *}" = busy ]; then
+      log "REFUSED  EM is still busy after ${waited}s: $state"
+      log "  the SM is its request-bearer — the leg cannot proceed until it goes idle."
+      log "  Nothing was stopped, nothing was loaded, and no leg was launched."
+      exit_rule "EM refused the release (busy)" failed
+      return 1
+    fi
     rel=$(engine_release "$HOST" "$PORT" "$key")
     log "release EM $HOST:$PORT — $rel"
     if [ "${rel%% *}" != released ]; then
       log "REFUSED  EM would not give its weights back: $rel"
-      log "  \`busy\` means someone is mid-turn on :$PORT — pibar does not poll it, the human"
-      log "  decides. Nothing was stopped, nothing was loaded, and no leg was launched."
+      log "  Nothing was stopped, nothing was loaded, and no leg was launched."
       exit_rule "EM refused the release (${rel%% *})" failed
       return 1
     fi

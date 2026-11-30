@@ -105,8 +105,12 @@ flexible.
   `:410`) read `$PORT` through `splash-ctl`. On a `none` leg the box's engine is idle and correct
   and ED is a remote box; a takeover there stops EM for nobody. Keep the terminal-phase verify
   (`guard: post-run verify`) — for `none`, "EM still standing" is exactly the proof.
-- **`release` refusing is a normal answer, not a retry loop.** 409 means someone is mid-turn:
-  refuse naming it, do not poll it. `refused` and `nobody home` staying two answers is SU3.
+- **The release is attempted against an idle engine, once — not polled past one window.**
+  409 means someone is mid-turn, and the SM is the engine's request-bearer, so a release timed
+  at a random moment catches whatever turn is in flight. The unload path waits for the engine
+  to go idle — bounded by the same word the leg gates refuse on (`busy`), one probe at a time
+  — and then releases. The wait is bounded: a session that never idles is refused after the
+  window, the release is issued at most once, and `refused` and `nobody home` stay two answers (SU3).
 - **PD1 is open**: the deadline path still `kill-pane`s (`bin/pibar:1310`, pinned by
   `tests/conductor.test.mjs:539`) while ruling 14 says panes are kept. Do not fold that flip in
   here — it is a verdict-semantics change on the deadline contract and its own row.

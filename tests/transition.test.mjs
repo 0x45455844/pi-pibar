@@ -151,6 +151,7 @@ function env(over = {}) {
     PIBAR_EM_MODEL: EM,
     PIBAR_ED_MODEL: ED_REMOTE,
     PIBAR_POLL_S: "1",
+    PIBAR_IDLE_WAIT_S: "2",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
     PIBAR_READY_S: "4",
@@ -454,11 +455,11 @@ test("a pair whose EM cannot unload is refused naming `unload`, before any engin
   assert.equal(existsSync(join(home, "handoff")), false, "a refused pair composed a brief");
 });
 
-test("an EM that is mid-turn refuses the release, and the refusal is not polled", async () => {
-  // 409 is a normal answer: someone is mid-turn. `ask` still books the leg — the door is THERE,
-  // it just said no at the moment `run` asked — and `run` refuses at the verb, once, with EM
-  // standing and no leg launched. A conductor that retried the release until it landed would be
-  // waiting on a turn it has no right to interrupt.
+test("an EM that is mid-turn refuses the release, and nothing is issued before idle", async () => {
+  // The wait is bounded and the release is the ONE act this transition issues: a bounded
+  // window for the SM's natural quiet, refused the same way the restart path refuses a busy
+  // box. A conductor that retried the release until it landed would be waiting on a turn it
+  // has no right to interrupt.
   writeFileSync(join(stateDir, `busy-${emPort}`), "one request in service");
 
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
@@ -468,8 +469,8 @@ test("an EM that is mid-turn refuses the release, and the refusal is not polled"
   const ran = await pibar(["run", id]);
   assert.equal(ran.status, 1, "a refused release ran the leg anyway");
   const log = readLog(id);
-  assert.match(log, /REFUSED  EM would not give its weights back: busy http 409 engine_busy/);
-  assert.equal(releaseHits(), 1, "the release was polled — a busy engine is an answer, not a retry");
+  assert.match(log, /REFUSED  EM is still busy after 2s/);
+  assert.equal(releaseHits(), 0, "the release fired while the engine was busy — a busy engine is an answer, not a retry");
   assert.deepEqual(ctlCalls(), []);
   assert.equal(released(emPort), false);
   assert.equal(served(emPort), EM, "EM was touched on a leg that was refused");
