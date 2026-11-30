@@ -33,8 +33,11 @@
 #   A LEG NAMES ITS PROVIDER (PM1.b): --em-provider / --ed-provider must be a name the
 #   declaration file (models.json) declares — `lib/leg.py` answers, and its verdict word
 #   (no-file, no-provider, no-baseUrl) is the refusal. Each leg's provider/host/port/model is
-#   RECORDED from that declaration, so one record can name two different engines, and
-#   --ed-model records the id the delegate leg asks for (empty in the record before PM1.b).
+#   RECORDED from that declaration, so one record can name two different engines. THE MODEL
+#   COMES FROM THE SAME FILE: `--ed-provider OMLX` means OMLX's OWN declared model, and an
+#   `--ed-model` its provider does not declare is REFUSED — pi reads this file too, and an id it
+#   cannot find under that provider runs as a CUSTOM model id with NO context window, so the leg
+#   would work in pi's default window instead of the engine's.
 #   THE PAIR DERIVES A TRANSITION (PM1.c): `ask` asks `lib/leg.py transition` for the pair and
 #   records the answer in `engine.em.transition`, and every later verb reads THAT, never the
 #   box. `restart` is today's swap (EM stopped, ED loaded on the same port, EM restored);
@@ -396,12 +399,23 @@ leg_transition() { # em_provider, ed_provider [, door-word] -> k=v lines
 # that captured the verdict would read it as data. The verdict word is `leg.py`'s — no-file,
 # no-provider, no-baseUrl — and it is re-logged, because "that provider is not declared" and
 # "there is no models.json here" are different answers a caller must not collapse (SU3).
-leg_resolve() { # provider -> k=v lines; non-zero with the verdict logged on a refusal
-  local p="$1" err out rc=0
+# `lib/leg.py`'s `no-model` exit code, from the table at the top of that file. Named here
+# because the shell's refusal message differs for it: an undeclared PROVIDER is a typo in the
+# command line, an undeclared MODEL is a leg that would run at the wrong context window.
+LEG_NO_MODEL=6
+
+leg_resolve() { # provider [model] -> k=v lines; non-zero with the verdict logged on a refusal
+  # The MODEL is optional and asking for it is the point: `lib/leg.py resolve` refuses an id the
+  # provider does not declare, which is the only place that fact can be caught before the swap.
+  local p="$1" m="${2:-}" err out rc=0
   err="$HOME_DIR/leg.err"
   mkdir -p "$HOME_DIR" 2>/dev/null || true
   : >"$err" 2>/dev/null || err=/dev/null
-  out=$("$PY" "$LIB/leg.py" resolve --provider "$p" --file "$MODELS_JSON" 2>"$err") || rc=$?
+  if [ -n "$m" ]; then
+    out=$("$PY" "$LIB/leg.py" resolve --provider "$p" --model "$m" --file "$MODELS_JSON" 2>"$err") || rc=$?
+  else
+    out=$("$PY" "$LIB/leg.py" resolve --provider "$p" --file "$MODELS_JSON" 2>"$err") || rc=$?
+  fi
   if [ "$rc" != 0 ]; then
     log_err "  ! provider $p is not a leg pibar can record: $(head -1 "$err" 2>/dev/null | cut -c1-160)"
     return "$rc"
@@ -799,14 +813,23 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # env, not exported variables: the line is typed into a shell, and the only
   # environment it has is the one this command line carries.
   #
+  # TMPDIR rides along, because the pane's shell inherits the TMUX SERVER's environment and a
+  # server started by launchd hands its panes none: a leg whose instructions say "write temp
+  # files under $TMPDIR" then expands to a path at the filesystem root, and the reviewer of
+  # r-2026-11-30-120632 spent a turn discovering that ("TMPDIR might not be set in this shell").
+  # Resolved where a real answer exists — this process's value, else the per-user directory the
+  # OS hands out, else the conductor's own — and never carried as the empty string.
+  local sd_tmp="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)}"
+  [ -n "$sd_tmp" ] || sd_tmp="$HOME_DIR"
+  #
   # --no-extensions / --no-skills / --no-mcp are the conductor's, not the profile's:
   # without them SD inherits whatever this box's settings discover, and a reviewer
   # holding a browser tool or an MCP server is a reviewer with a wider surface than the
   # role was given (docs/trial-machinery.md). Sessions stay SAVED: SD's session file is
   # the artifact a later session does archaeology on.
-  SD_LINE=$(printf 'env %s %s %s %s --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s' \
+  SD_LINE=$(printf 'env %s %s %s %s %s --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s' \
     "$(q "PIBAR_RESULT=$RESULT_FILE")" "$(q "PIBAR_RESULT_CHECK=$LIB/result.py")" \
-    "$(q "PIBAR_PY=$PY")" "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
+    "$(q "PIBAR_PY=$PY")" "$(q "TMPDIR=$sd_tmp")" "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
     "$prof")
   # THE BRIEF IS THE ARTIFACT THAT WAS CHECKED. `run` asks the linter about
   # `request.handoff_file` at the boundary and refuses the swap when that file fails, so the
@@ -835,7 +858,14 @@ sd_open() { # the resolved ED id -> 0 once the window is up and the line has bee
   session="${SD_TARGET%%:*}"
   run_cmd "open the SD window" "tmux new-window -d -t $(q "$session") -n $(q "${SD_TARGET#*:}") \
     -c $(q "$(st request.repo)")" || return 1
-  run_cmd "log the SD pane" "tmux pipe-pane -t $(q "$SD_TARGET") -O $(q "cat >> $SD_LOG")" || true
+  # THE PATH IS QUOTED INSIDE THE PIPED COMMAND, not only outside it: `pipe-pane` hands its
+  # argument to `sh -c`, so the quoting the outer `eval` needs and the quoting THAT shell needs
+  # are two different ones. An unquoted path with a space in it (`Application Support`) sent a
+  # month of pane logs to `~/Library/Application` while `pibar status` printed the real name,
+  # and `|| true` swallowed the only evidence. The pane log is the artifact a later session
+  # reads when the RESULT is silent, so a missing one is said out loud — and the leg still runs.
+  run_cmd "log the SD pane" "tmux pipe-pane -t $(q "$SD_TARGET") -O $(q "cat >> $(q "$SD_LOG")")" \
+    || log "  ! no pane log at $SD_LOG — the leg runs, but nothing will show what the pane printed"
   sd_launch "$id" || return 1
   # Typed, then Enter: the `send-keys` form is what makes the window outlive pi, and
   # it is the only way to drive a pane the conductor does not own.
@@ -1845,6 +1875,9 @@ cmd_ask() {
   # are `$PROVIDER` (Decided 13) and the delegate model is `$ED_MODEL`. A flag moves the LEG,
   # never the box: `$HOST`/`$PORT`/`$CTL` still say which engine this process can drive.
   local em_provider="$EM_PROVIDER" ed_provider="$ED_PROVIDER" ed_model="$ED_MODEL"
+  # Whether the operator NAMED the delegate model, which decides where the model comes from:
+  # a named one is checked against the declaration, an unnamed one is read out of it.
+  local ed_model_asked=""
   # WHERE each name came from, for the sentence that refuses it: a name off the command line
   # is named by its flag, and a name the box supplied is named by `$PROVIDER`. Refusing with
   # "your --em-provider is bad" when nobody typed one blames a flag that was never typed, and
@@ -1889,7 +1922,7 @@ cmd_ask() {
           # anything is written or probed.
           --em-provider) em_provider="$1"; em_from='--em-provider' ;;
           --ed-provider) ed_provider="$1"; ed_from='--ed-provider' ;;
-          *) ed_model="$1" ;;
+          *) ed_model="$1"; ed_model_asked=1 ;;
         esac
         shift ;;
       # "§4 is empty and that is meant." Recorded on the REQUEST, never assumed: the
@@ -2000,17 +2033,47 @@ cmd_ask() {
   # exit code is ask's own 2, the bad-call code the header names, because naming an
   # undeclared provider IS a bad call; the word that says which is leg.py's line above it.
   # This runs BEFORE `held` and BEFORE the gates: it is a fact about the command line, not
-  # about the box, so it answers while held, and it answers without probing a port.
-  local em_trip ed_trip
+  # about the box, so it answers while held, and it answers without probing a port. The
+  # `no-model` code is the one this block branches on; `lib/leg.py` owns the table.
+  local em_trip ed_trip ed_rc
   if ! em_trip=$(leg_resolve "$em_provider"); then
     echo "pibar ask: $em_from $em_provider is not a provider $MODELS_JSON declares" >&2
     echo "  the verdict word is on the line above; nothing was written and no port was probed" >&2
     return 2
   fi
-  if ! ed_trip=$(leg_resolve "$ed_provider"); then
-    echo "pibar ask: $ed_from $ed_provider is not a provider $MODELS_JSON declares" >&2
+  # THE DELEGATE MODEL TRAVELS WITH ITS PROVIDER. `resolve` is asked for the MODEL when one was
+  # named, and that question is the only place this can be caught before the swap: pi reads the
+  # SAME file, so an id it cannot find under that provider becomes a CUSTOM model id with no
+  # `contextWindow`, and the leg runs at pi's default window however large the engine's is.
+  # Measured on r-2026-11-30-120632: the default delegate model is declared under `Splash2` (the
+  # other box) and the leg was asked of `Splash`, so a 27B serving 256K was reviewed through 128K
+  # with one warning line in a pane nobody was reading.
+  ed_trip=$(leg_resolve "$ed_provider" "${ed_model_asked:+$ed_model}"); ed_rc=$?
+  if [ "$ed_rc" != 0 ]; then
+    # The sentence names what was ASKED: blaming a model nobody typed is blaming a flag that
+    # was never typed, which is the fault this file calls out about `$em_from`.
+    if [ -n "$ed_model_asked" ]; then
+      echo "pibar ask: $ed_from $ed_provider does not carry the delegate model $ed_model" >&2
+    else
+      echo "pibar ask: $ed_from $ed_provider is not a provider $MODELS_JSON declares a leg for" >&2
+    fi
     echo "  the verdict word is on the line above; nothing was written and no port was probed" >&2
+    if [ "$ed_rc" = "$LEG_NO_MODEL" ] && [ -n "$ed_model_asked" ]; then
+      echo "  why it costs a leg: pi reads $MODELS_JSON too, and an id it does not find under" >&2
+      echo "  that provider runs as a CUSTOM model id with NO context window — the leg gets" >&2
+      echo "  pi's default, not the engine's. Declare the model under $ed_provider, or name the" >&2
+      echo "  provider that declares it: --ed-provider <name>." >&2
+    fi
     return 2
+  fi
+  # AN UNNAMED MODEL IS THE PROVIDER'S OWN. Naming a provider and inheriting THIS box's delegate
+  # model would ask OMLX for a Splash id — the same contradiction as naming both, one flag
+  # short. `resolve` answers with the provider's declared row when no model is asked for, so
+  # `--ed-provider OMLX` means "OMLX's model" and the record cannot name an engine and a model
+  # that were never declared together. The box default survives only for a leg nobody moved off
+  # `$PROVIDER`, where `$ED_MODEL` is the operator's own statement of what to load on the port.
+  if [ -z "$ed_model_asked" ] && [ "$ed_from" = '--ed-provider' ]; then
+    ed_model="$(triple_field "$ed_trip" model)"
   fi
   # EM IS the engine this process drives: `$CTL/splash-ctl stop|up|restart` on `$HOST:$PORT`,
   # and the same three verbs to put it back on every exit path. Naming another provider for
@@ -2020,13 +2083,15 @@ cmd_ask() {
   if [ "$em_provider" != "$PROVIDER" ]; then
     echo "pibar ask: $em_from $em_provider is refused: EM is the engine this box stops and" >&2
     echo "  starts on $HOST:$PORT through \$CTL/splash-ctl, and pibar drives no other engine yet." >&2
-    echo "  The transition that would is PM1.c. Nothing was written and no engine was asked." >&2
+    echo "  A non-\$PROVIDER EM is not an engine this conductor can bring back up, and the" >&2
+    echo "  recorded transition does not change that. Nothing was written and no engine was asked." >&2
     return 2
   fi
-  # ED may name a leg this conductor cannot yet drive, and the RECORD is the reason: naming
-  # the delegate's provider, host, port and model is what PM1.c branches on and what PM1.e's
-  # live leg has to leave behind as proof. `run` refuses such a record before its first engine
-  # verb (see the drivability gate there), and the log says so at the moment of the ask.
+  # ED may name a leg this conductor cannot drive at all — another box, an engine it has no
+  # verb for — and the RECORD is what makes that safe: `ask` derives the transition from the
+  # pair, writes it, and `run` branches on `engine.em.transition` read back from the record, so
+  # a leg recorded `none` never reaches an engine verb in either direction. PM1.e's live leg
+  # has to leave the same record behind as its proof.
   EM_PROVIDER="$em_provider"
   ED_PROVIDER="$ed_provider"
   local em_host em_port ed_host ed_port
@@ -3015,7 +3080,10 @@ print_brief() { # print_flag, file
 }
 
 usage() {
-  sed -n '4,49p' "$self" | sed 's/^# \{0,1\}//'
+  # THE RANGE IS THE HEADER. A line added to the block above moves the last line of the verb
+  # list, and `pibar help` then stops mid-sentence with no error anywhere — the cut is what
+  # handoff-write.test.mjs pins, so that file fails when this number is not restated.
+  sed -n '4,52p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

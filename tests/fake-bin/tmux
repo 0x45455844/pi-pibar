@@ -27,7 +27,9 @@
 #                     does, and it is the only way the fake `pi` gets the SD argv
 #                     the cases pin. Only for Enter: the resume line is typed
 #                     WITHOUT Enter on purpose (the human presses it), so the fake
-#                     must not run it either.
+#                     must not run it either. It also runs a `pipe-pane -O` command
+#                     once, with one line on stdin, which is how tmux runs it — the
+#                     only way to test that the pane-log path survives two shells.
 #   FAKE_PANE_LINE    where the typed line waits between the two send-keys calls
 #   FAKE_KILL_PANE_FAIL  when set, `kill-pane` fails: the deadline path must still
 #                     reach the exit rule with a pane that would not die
@@ -114,6 +116,17 @@ case "$cmd" in
         fi
         exit 0 ;;
     esac
+    exit 0 ;;
+  pipe-pane)
+    # tmux runs the `-O` command through `/bin/sh -c` and feeds it the pane's output for the
+    # pane's lifetime. The fake runs it ONCE with one line on stdin: enough to prove the path
+    # the conductor built survives BOTH shells — the `eval` of the conductor's command string
+    # and tmux's own — which is exactly where a `$PIBAR_HOME` with a space in it used to write
+    # the log to a truncated name while `status` printed the real one.
+    if [ "${FAKE_TMUX_EXEC:-0}" = 1 ]; then
+      for a in "$@"; do pipe="$a"; done
+      printf 'pane output\n' | /bin/sh -c "$pipe" >/dev/null 2>&1
+    fi
     exit 0 ;;
   display-message)
     case "$*" in

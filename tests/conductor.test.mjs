@@ -719,6 +719,60 @@ test("the leg's record names the window, the launch line, and how the pane ended
   assert.equal(state.result.path, join(home, "result", `${id}.md`));
 });
 
+// THE PANE'S ENVIRONMENT AND ITS LOG FILE, both proven by what lands on disk.
+//
+// The pane's shell is the TMUX SERVER's child, and a server started by launchd hands it no
+// TMPDIR, so every scrap of environment a leg needs has to ride on the launch line — and the
+// proof is what the leg's own process was given, not what the log claims was typed. The
+// reviewer of r-2026-11-30-120632 spent a turn discovering it had no scratch directory
+// ("TMPDIR might not be set in this shell").
+
+test("the leg's process has a TMPDIR even when the conductor's environment has none", async () => {
+  // The suite's env carries no TMPDIR at all, which is the pane's situation exactly: the
+  // conductor resolves one where a real answer exists, and the fake `pi` reports what the
+  // child was actually handed.
+  const envFile = join(stateDir, "pi-env");
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv({ FAKE_PI_ENV: envFile }) })).status, 0);
+
+  assert.match(readState(id).sd.launch, /TMPDIR=/, "the launch line carries no TMPDIR at all");
+  const given = readFileSync(envFile, "utf8").trim();
+  assert.ok(/^TMPDIR=\S/.test(given), `the leg's process got no TMPDIR: ${given}`);
+});
+
+test("an operator's TMPDIR is the one the leg gets", async () => {
+  const scratch = join(root, `tmp-${(tick += 1)}`);
+  mkdirSync(scratch);
+  const envFile = join(stateDir, "pi-env-asked");
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id],
+    { env: sdEnv({ FAKE_PI_ENV: envFile, TMPDIR: scratch }) })).status, 0);
+  assert.ok(readFileSync(envFile, "utf8").split("\n").includes(`TMPDIR=${scratch}`),
+    `the conductor overrode the operator's scratch directory: ${readFileSync(envFile, "utf8")}`);
+});
+
+test("the pane log lands at the path the record names, when that path has a space in it", async () => {
+  // `pipe-pane` hands its command to `sh -c`, so the pane-log path is parsed TWICE: once by the
+  // `eval` that runs the conductor's command string, once by tmux's own shell. On the box the
+  // home is `~/Library/Application Support/pibar`, and the second parse cut it at the space — a
+  // month of pane logs appended to `~/Library/Application` while `pibar status` printed the
+  // real name, and `|| true` swallowed the only evidence.
+  resetHome();
+  const spaced = join(root, "home with space");
+  for (const d of ["state", "log", "result"]) mkdirSync(join(spaced, d), { recursive: true });
+  const id = requestId((await pibar(["ask"], { env: { PIBAR_HOME: spaced } })).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv({ PIBAR_HOME: spaced }) })).status, 0);
+
+  const paneLog = join(spaced, "result", `${id}.sd.log`);
+  assert.ok(existsSync(paneLog), `no pane log at ${paneLog}`);
+  assert.match(readFileSync(paneLog, "utf8"), /pane output/);
+  assert.equal(existsSync(join(root, "home")), false,
+    "the piped command was re-parsed and the log landed at the truncated path");
+});
+
 // --------------------------------------------------------- the handoff boundary
 
 // The boundary is `run` asking the FROZEN linter about the file the leg will read, before

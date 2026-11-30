@@ -260,6 +260,11 @@ test("--ed-provider names the delegate's provider, and the record carries two po
   assert.notEqual(s.engine.ed.port, s.engine.em.port,
     "one port written into both legs is the fiction this task exists to end");
   assert.equal(s.engine.ed.host, "localhost");
+  // AN UNNAMED MODEL IS THE PROVIDER'S OWN. The box's delegate model is a fact about THIS
+  // box's port; inheriting it under a named provider would record "OMLX serves the Splash
+  // 27B", which is the contradiction the refusal below pins.
+  assert.equal(s.engine.ed.model, OMLX_MODEL,
+    "the record names an engine and a model that were never declared together");
 
   // PM1.c: two different sockets on a local host derive `unload`, and the door the derivation
   // needed was ASKED of the engine (`engine.py weights`), not read off a declaration — so the
@@ -277,14 +282,34 @@ test("--ed-provider names the delegate's provider, and the record carries two po
 });
 
 test("--ed-model records the id the delegate leg asks for, and the plan targets it", async () => {
-  const asked = await pibar(["ask", "--ed-model", OMLX_MODEL]);
+  // The box default is deliberately set to the OTHER declared model: if the record or the plan
+  // fell back to `$ED_MODEL`, the assertions below fail instead of agreeing by coincidence.
+  const asked = await pibar(["ask", "--ed-model", ED], { env: { PIBAR_ED_MODEL: EM } });
   assert.equal(asked.status, 0, asked.stderr);
   const id = requestId(asked.stdout);
-  assert.equal(readState(id).engine.ed.model, OMLX_MODEL);
+  assert.equal(readState(id).engine.ed.model, ED);
 
   // The plan the operator reads is the plan the record describes: the ED start line carries
   // the ASKED id, not the box default.
-  assert.match(readLog(id), new RegExp(`MODEL='${re(OMLX_MODEL)}' .*splash-ctl up`));
+  assert.match(readLog(id), new RegExp(`MODEL='${re(ED)}' .*splash-ctl up`));
+});
+
+test("an --ed-model its provider does not declare is refused, naming what it would cost", async () => {
+  // The defect this case exists for: on r-2026-11-30-120632 the delegate model was declared
+  // under another provider, so pi could not find it, ran it as a CUSTOM model id, and had no
+  // `contextWindow` to read — a 27B serving 256K was reviewed through pi's default window, and
+  // the only sign was one warning line in a pane nobody was watching.
+  resetHome();
+  const asked = await pibar(["ask", "--ed-model", OMLX_MODEL]); // provider stays $PROVIDER
+  assert.equal(asked.status, 2, asked.stdout + asked.stderr);
+  assert.match(asked.stderr, /\$PROVIDER Splash does not carry the delegate model/);
+  assert.match(asked.stderr, /no-model/);
+  assert.match(asked.stderr, /CUSTOM model id with NO context window/);
+  assert.match(asked.stderr, /--ed-provider <name>/);
+  // The provider that DOES declare it is named, so the operator has the fix in the same screen.
+  assert.match(asked.stderr, /declared: /);
+  assert.deepEqual(recorded(), [], "a refusal writes no record");
+  assert.deepEqual(swapVerbs(), [], "a refusal asks no engine verb");
 });
 
 // ---------------------------------------------------------------- the boundary
@@ -359,6 +384,9 @@ test("status prints each leg's own triple, so the record is readable without a J
   const st = await pibar(["status"]);
   assert.equal(st.status, 0, st.stderr);
   assert.match(st.stdout, new RegExp(`EM\\s+Splash/${re(EM)} @ localhost:8100`));
-  assert.match(st.stdout, new RegExp(`ED\\s+OMLX/${re(ED)} @ localhost:${edPort}`));
+  // The model is OMLX's OWN declared row: an unnamed model comes from the declaration, so
+  // what `status` prints is a pair that was declared together, not a box default pasted onto
+  // someone else's engine.
+  assert.match(st.stdout, new RegExp(`ED\\s+OMLX/${re(OMLX_MODEL)} @ localhost:${edPort}`));
   assert.ok(st.stdout.includes(id), "status is about the latest request");
 });

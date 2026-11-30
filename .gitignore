@@ -11,3 +11,9 @@ timings.tsv
 # one process; anything that imports it writes bytecode beside it.
 __pycache__/
 *.pyc
+
+# The box's scratch convention allows repo-local `.scratch/`, and a delegate leg with no
+# TMPDIR reaches for exactly that: the reviewer of r-2026-11-30-120632 left 142 KB of body
+# dumps in here while it reviewed. Scratch is never what a commit wants, so it is ignored
+# rather than hunted before every `git add`.
+.scratch/

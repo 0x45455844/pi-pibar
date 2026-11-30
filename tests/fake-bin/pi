@@ -21,10 +21,16 @@
 #
 # Env:
 #   FAKE_CALLS   file the argv is appended to, one `pi arg=…` line per exec
+#   FAKE_PI_ENV  file the leg's ENVIRONMENT is appended to, one `NAME=value` line per exec.
+#                The launch line is the only environment a pane's shell gets — the pane
+#                inherits the tmux server's, and a server started by launchd hands it no
+#                TMPDIR — so what the leg needs is proven by what this child sees, not by
+#                what the log claims was typed.
 set -u
 line="pi"
 for a in "$@"; do line="$line arg=$a"; done
 printf '%s\n' "$line" >> "${FAKE_CALLS:-/dev/null}"
+[ -n "${FAKE_PI_ENV:-}" ] && printf 'TMPDIR=%s\n' "${TMPDIR-<unset>}" >> "${FAKE_PI_ENV}"
 
 [ -n "${PIBAR_RESULT:-}" ] || exit 0
 case "${FAKE_SD_RESULT:-good}" in
