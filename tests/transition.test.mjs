@@ -237,6 +237,18 @@ const sdCommand = (id) => {
 };
 const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// A HAND AT THE RECORD. Both safety nets below fire on a record `ask` did not write — one from
+// before PM1.c, one from a hand — so the test does what the fiction says and edits the file.
+// `state.py set` is deliberately not used: its writer gate is the thing that stops a stray
+// process editing a record, and a test that went through the gate would not be a hand.
+const editTransition = (id, value) => {
+  const p = join(home, "state", `${id}.json`);
+  const rec = JSON.parse(readFileSync(p, "utf8"));
+  if (value === null) delete rec.engine.em.transition;
+  else rec.engine.em.transition = value;
+  writeFileSync(p, JSON.stringify(rec));
+};
+
 // ---------------------------------------------------------------- clause 2: row 1
 
 test("row 1: the swap's ctl verbs are pinned line for line, and so is the phase walk", async () => {
@@ -356,6 +368,68 @@ test("a manual `pibar restore` on a quiet record still issues no verb", async ()
   assert.equal(restored.status, 0, restored.stdout + restored.stderr);
   assert.equal(ctlCalls().length, before, "`pibar restore` issued a verb on a `none` record");
   assert.equal(served(emPort), EM);
+});
+
+// ---------------------------------------------------------------- the two safety nets
+
+// `run` and the EXIT RULE answer the same unknown field with opposite verbs, and the pair is the
+// design: `run` will not guess which MACHINE a leg is on, and the exit rule will not refuse to
+// ACT, because a rule that stands there holding its hands is the one that leaves this box with
+// no engine (Decided 9). Two records a hand can write — no field, a field this file has never
+// heard of — and each net gets its own case so a regression in either one fails something.
+
+test("a record with no transition is refused at `run`, before a single engine verb", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).engine.em.transition, "restart");
+  editTransition(id, null);
+
+  const ran = await pibar(["run", id]);
+  assert.notEqual(ran.status, 0, "`run` guessed at a record that named no transition");
+  const log = readLog(id);
+  assert.match(log, /REFUSED  the record names no transition/);
+  assert.match(log, /guessing here is the/);
+  assert.equal(ctlCalls().length, 0, "a refused record still issued an engine verb");
+  assert.equal(served(emPort), EM, "a refused record moved the main leg");
+  // The exit rule still ran on the way out, and its answer is the OPPOSITE verb on the same
+  // empty field: it acts. It costs nothing here because EM stands on the main leg already.
+  assert.match(log, /the record names no transition — the box path/);
+  assert.equal(ctlCalls().length, 0, "the fallback issued a verb over an EM that was already up");
+  assert.equal(readState(id).phase, "failed");
+});
+
+test("a finished record with no transition takes the box path at the exit rule, and issues no verb", async () => {
+  // The 2 a.m. shape: a record from before PM1.c, the leg long finished, and a human typing
+  // `pibar restore` against it. The fallback is the CHEAPEST path when the box is already right
+  // — `restart` proves EM is standing with reads and issues nothing.
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  editTransition(id, "");
+  const before = ctlCalls().length;
+
+  const restored = await run(["restore"]);
+  assert.equal(restored.status, 0, restored.stdout + restored.stderr);
+  assert.match(readLog(id), /the record names no transition — the box path/);
+  assert.equal(ctlCalls().length, before, "the fallback issued an engine verb over an EM already up");
+  assert.equal(served(emPort), EM, "the fallback moved the main leg");
+  assert.equal(readState(id).phase, "done", "a manual restore rewrote a terminal record");
+});
+
+test("a record naming a transition this file does not know refuses, and touches nothing", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+  editTransition(id, "teleport");
+  const before = ctlCalls().length;
+
+  const restored = await run(["restore"]);
+  assert.notEqual(restored.status, 0, "an unknown transition was accepted");
+  const log = readLog(id);
+  assert.match(log, /EM IS NOT RESTORED: the record names a transition this file does not know \(teleport\)/);
+  assert.match(log, /pibar knows restart, unload and none, and it will not guess with an engine/);
+  assert.equal(ctlCalls().length, before, "an unknown transition still issued an engine verb");
+  assert.equal(served(emPort), EM, "an unknown transition moved the main leg");
 });
 
 // ---------------------------------------------------------------- clause 3: no door
