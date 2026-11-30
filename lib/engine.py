@@ -4,7 +4,8 @@
 Every answer here is read from the live server, because a model id does not
 identify a box: a local 27B on :8100 carries the same id string as the remote
 Splash2 27B, so "which engine served this" is answered by port and pid, and
-"which weights" by what /v1/models reports back — not by what was asked for.
+"which weights" by what the port currently serves — the resident model, not
+the first model in whatever list was configured.
 
 The API key is passed in, resolved by the caller through `*-ctl key --show`:
 pi resolves a `!command` apiKey at request time and nothing else does, so a
@@ -63,6 +64,43 @@ def request(host, port, key, path, body=None, timeout=10):
 
 
 def served_id(args):
+    """What the port currently serves, by whatever door the engine speaks.
+
+    The doors are probed in order, because pibar has no family table — an
+    engine has no declared "this is my shape". The first that answers with an
+    id wins:
+
+      1. /api/status -> loaded_models[0]   (multi-model engines: the resident set)
+      2. /status     -> instance.model     (splash: one resident model, said by name)
+      3. /v1/models  -> first row          (the single-model-engine floor: a port that
+                        speaks only the models route still answers with the id)
+
+    The floor is kept — it is the shape of what every engine on the box answers,
+    and dropping it would refuse a port that answers nothing more truthful. The
+    doors before it exist because /v1/models is the frontend's config echo: on a
+    multi-model engine it lists every registered model, so its first row is the
+    first registration, not the loaded one, and the leg in the record would carry
+    an id nobody serves.
+    """
+    for path, pick in (("/api/status", "loaded_models"), ("/status", "instance")):
+        try:
+            data = request(args.host, args.port, args.key, path, timeout=args.timeout)
+        except Exception:  # noqa: BLE001 - no door and no engine are one answer
+            continue
+        if not isinstance(data, dict):
+            continue
+        if pick == "loaded_models":
+            ids = data.get("loaded_models")
+            if isinstance(ids, list) and ids:
+                first = ids[0]
+                if isinstance(first, str) and first:
+                    return first
+        elif pick == "instance":
+            inst = data.get("instance")
+            if isinstance(inst, dict):
+                model = inst.get("model")
+                if isinstance(model, str) and model:
+                    return model
     data = request(args.host, args.port, args.key, "/v1/models", timeout=args.timeout)
     rows = data.get("data") or []
     if not rows:

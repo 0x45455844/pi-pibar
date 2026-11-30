@@ -58,6 +58,22 @@ const read = (file) => {
 export function startFakeEngine(stateDir, bindPort = 0) {
   const served = () => read(join(stateDir, String(server.address().port)));
   const here = (name) => join(stateDir, `${name}-${server.address().port}`);
+  // The killer, routed through one function so a die fires on ANY route a probe
+  // asks — the real engine dies on any ready read, not just the models route.
+  const consumeDie = () => {
+    const marker = join(stateDir, `dies-${server.address().port}`);
+    const armed = read(marker);
+    if (!armed) return;
+    const left = Number(armed) - 1;
+    // The marker is spent once it fires: a case that starts a second engine would
+    // otherwise inherit a stale one and get an unexplained death later.
+    if (left <= 0) {
+      rmSync(marker, { force: true });
+      writeFileSync(join(stateDir, String(server.address().port)), "");
+    } else {
+      writeFileSync(marker, String(left));
+    }
+  };
   // The `weights` block of the real /status, shaped as this box's 1.7.2 answers it, so a
   // reader that looks for `released` / `restoring` finds what the product sends.
   const weights = () => ({
@@ -66,6 +82,15 @@ export function startFakeEngine(stateDir, bindPort = 0) {
     restoring: existsSync(here("restoring")),
     restores: 1,
     restore_failures: 0,
+  });
+
+  // OMLX-style multi-model engine: /api/status answers the resident set, a
+  // different door entirely (no /status at all on that shape). A marker file
+  // makes the route answer, so a case can say what the port currently serves.
+  const apiStatus = () => ({
+    status: "ok",
+    models_loaded: 1,
+    loaded_models: served() ? [served()] : [],
   });
 
   const server = http.createServer((req, res) => {
@@ -85,25 +110,14 @@ export function startFakeEngine(stateDir, bindPort = 0) {
       if (!id) return send(503, { error: "no engine" });
       // Answered first, then dead: the read that proves readiness is the last one the
       // conductor gets, which is precisely the failure a ready-only probe calls success.
-      const marker = join(stateDir, `dies-${server.address().port}`);
-      const armed = read(marker);
-      if (armed) {
-        const left = Number(armed) - 1;
-        // The marker is spent once it fires: a case that starts a second engine would
-        // otherwise inherit a stale one and get an unexplained death later.
-        if (left <= 0) {
-          rmSync(marker, { force: true });
-          writeFileSync(join(stateDir, String(server.address().port)), "");
-        } else {
-          writeFileSync(marker, String(left));
-        }
-      }
+      consumeDie();
       return send(200, { data: [{ id, max_model_len: 262144 }] });
     }
 
     if (req.method === "GET" && req.url === "/status") {
       const id = served();
       if (!id) return send(503, { error: "no engine" });
+      consumeDie();
       // An engine with no status door at all: the models route still answers, so the
       // leg gate finds its id and then discovers nobody can say whether it is mid-turn.
       if (existsSync(here("no-status"))) return send(404, { error: "no status route" });
@@ -112,11 +126,24 @@ export function startFakeEngine(stateDir, bindPort = 0) {
         active_requests: busy ? ["req-1"] : [],
         admission: { waiting: busy ? 1 : 0 },
         scheduler: { queued: 0 },
+        instance: { model: id },
       };
       // `no-weights` is the door-less engine: the block is ABSENT, not false, because an
       // engine that does not speak of weights and an engine whose weights are resident are
       // two answers and `engine.py weights` must be able to tell them apart.
       if (!existsSync(join(stateDir, "no-weights"))) body.weights = weights();
+      return send(200, body);
+    }
+
+    if (req.method === "GET" && req.url === "/api/status") {
+      if (!existsSync(here("api-status"))) return send(404, { error: "no api/status route" });
+      const id = served();
+      if (!id) return send(503, { error: "no engine" });
+      consumeDie();
+      // The die is spent AFTER the id was captured: the one read that serves a
+      // body is the last one the engine gets, and its body carries that id.
+      const body = apiStatus();
+      body.loaded_models = [id];
       return send(200, body);
     }
 
