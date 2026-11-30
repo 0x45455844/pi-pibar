@@ -692,7 +692,7 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
     # model, and the family matcher has nothing to judge. "single-model" sigs to `other/?`:
     # that was a refusal-by-matcher, not a verdict about the engine. Nothing else is judged on
     # the declaration alone; the rest of the matcher is unchanged.
-    if [ "$("$PY" "$LIB/leg.py" models --provider "$provider" 2>/dev/null | wc -l | tr -d ' ')" = 1 ]; then
+    if [ "$("$PY" "$LIB/leg.py" models --provider "$provider" --file "$MODELS_JSON" 2>/dev/null | wc -l | tr -d ' ')" = 1 ]; then
       log "LEG-GATE  $host:$port answers $id — single-model provider $provider confirms on the served row"
     else
       # VERBATIM first — one socket, one id, no matcher in between — and only then the family/quant
