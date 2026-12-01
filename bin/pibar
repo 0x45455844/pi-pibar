@@ -2827,7 +2827,8 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
     fi
   fi
   if [ -z "$now_id" ]; then
-    [ -n "$EM_MODEL" ] && MAIN_WARN=":$PORT answers nothing — the session will not connect. Bring EM back: $(cmd_up "$EM_MODEL")"
+    MAIN_WARN=":$PORT answers nothing — the session will not connect."
+    [ -n "$EM_MODEL" ] && MAIN_WARN="$MAIN_WARN Bring EM back: $(cmd_up "$EM_MODEL")"
   elif ! same_weights "$now_id" "$MAIN_MODEL"; then
     MAIN_WARN=":$PORT answers $now_id, not the $MAIN_MODEL this line names — the engine changed since the record was written"
   fi
