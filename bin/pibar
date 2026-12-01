@@ -1,16 +1,28 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--print] (--task BODY | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M]
-#   ask WRITES the brief, and one of the two is required (`--dry-run` excepted): `--task` is
-#   the BODY (§1/§2/§3/§5/§6 — no §0, no §4) composed on the pen's ONE write path into
-#   $PIBAR_HOME/handoff/<request-id>.md plus its receipt, and `--handoff` ADOPTS a handoff a
-#   hand already wrote. Not both: one brief, one answer. Either way the leg's brief is the
-#   RESOLVED handoff — there is no task-file path and no brief to type into the pane.
-#   --dry-run WRITES TOO, at handoff/dry-<id>.md with its receipt and its log: §4 is a READING,
-#   so the dry run RUNS the measures, and it is REFUSED while held. It writes no state file and
-#   submits no job. With NO brief it composes nothing, so it runs nothing and writes nothing —
-#   that call is the preview. --print dumps to stdout whatever brief the call produced.
+#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M]
+#   THREE DIFFERENT CALLS, not three ways of the same one — pick one:
+#     a live call, e.g. `pibar ask --task BRIEF.md --role reviewer --mode return --repo DIR`:
+#       composes §1/§2/§3/§5/§6 (§0/§4/§7 are composed by ask, never typed) into the
+#       RESOLVED handoff — $PIBAR_HOME/handoff/<request-id>.md plus its receipt — records the
+#       state file, submits the launchd job, stops EM, loads ED, runs the leg, restores EM.
+#       This is the swap.
+#     `pibar ask --task BRIEF.md --dry-run` is the PREVIEW: it writes handoff/dry-<id>.md with
+#       its receipt and log, RUNS §4's measures (the rung EXECUTES here — §4 is filled from
+#       it; the plan lines above that merely NAME the rung, `measure.py rung` executes nothing),
+#       prints the brief last, and stops BEFORE the record and the box — no state file, no
+#       job, no engine verb; refused while held.
+#     a bare `pibar ask --dry-run` (no brief) composes nothing and runs nothing — the only
+#       fully read-only call; it writes no file of any kind. A bare live `pibar ask` with no
+#       brief is NOT this — it is refused at the keyboard (exit 2), before anything runs.
+#   ONE file per brief: `--task` names the brief FILE (§1/§2/§3/§5/§6 — no §0/§4/§7), `--handoff`
+#   ADOPTS a handoff a hand already wrote. Not both: one brief, one answer; either way the leg
+#   reads the RESOLVED handoff, never the file — there is no task-file path and no brief to type
+#   into the pane. `--print` dumps the brief the call produced to stdout — the composed bytes
+#   or the adopted file — printed at the last moment the box is still yours (the live path) or
+#   at the end of the dry log. IT CHANGES NOTHING: no preview, no stop, no skip — a leg launched
+#   with --print runs and the box swaps exactly as without it.
 #   A refused compose writes NOTHING (no state file, no job) and is ask's exit code:
 #   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt
 #   pibar run   <id>     the detached one-shot: advances the phase machine
@@ -1387,7 +1399,7 @@ cmd_run() {
   # prints the resume line like it does for every other refusal.
   if [ -z "$handoff" ]; then
     log "REFUSED  the request names no handoff — there is no brief to check, and none to type by hand"
-    log "  every brief is a handoff now: pibar ask --task BODY composes one, --handoff FILE adopts one"
+    log "  every brief is a handoff now: pibar ask --task FILE composes one, --handoff ADOPTS one"
     exit_rule "no handoff in the record" failed
     return 1
   fi
@@ -2078,8 +2090,8 @@ cmd_ask() {
   # nothing (see the `NONE` branch below) and is the rung preview, which is what you reach for
   # to see what an ask WOULD do before you give it a body.
   if [ -z "$task" ] && [ -z "$handoff" ] && [ "$dry" != 1 ]; then
-    echo "pibar ask: wants --task BODY (the handoff is composed from it) or --handoff FILE" >&2
-    echo "  (adopt a handoff that is already written). The leg's brief is a handoff: there is" >&2
+    echo "pibar ask: wants --task FILE (a file holding the brief — §1/§2/§3/§5/§6) or --handoff FILE" >&2
+    echo "  (a handoff a hand already wrote). The leg's brief is a handoff: there is" >&2
     echo "  no task-file path and no brief to type into the pane any more. Nothing was" >&2
     echo "  written and no job was submitted. The shape: pibar handoff example" >&2
     return 2
@@ -2306,7 +2318,7 @@ cmd_ask() {
     # no brief rather than naming an empty path as one: a plan that prints `from ,` describes
     # a call that would never write a byte, and with nothing to compose the measures below are
     # named and NOT run.
-    log "  brief: NONE — a live call wants --task BODY or --handoff FILE"
+    log "  brief: NONE — a live call wants --task FILE or --handoff FILE"
   fi
   # The engine half of the plan, per transition. What the verb list WOULD do is a large part of
   # what a dry run is for, and on the two quiet transitions the honest list contains no verb: a
@@ -3179,7 +3191,7 @@ usage() {
   # THE RANGE IS THE HEADER. A line added to the block above moves the last line of the verb
   # list, and `pibar help` then stops mid-sentence with no error anywhere — the cut is what
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
-  sed -n '4,52p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,64p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

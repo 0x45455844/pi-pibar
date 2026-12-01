@@ -435,7 +435,7 @@ test("ask refuses a call that names no brief, and --dry-run stays available", as
   const repo = mkRepo();
   const asked = await pibar(["ask", "--repo", repo], { brief: false });
   assert.equal(asked.status, 2, asked.stdout + asked.stderr);
-  assert.match(asked.stderr, /wants --task BODY/);
+  assert.match(asked.stderr, /wants --task FILE/);
   assert.deepEqual(recorded(), [], "a body-less ask still recorded a request");
   assert.deepEqual(swapVerbs(), [], "and still stopped the box to say no");
 
