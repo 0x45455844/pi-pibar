@@ -1,16 +1,78 @@
 #!/bin/sh
-# Fake strata-ctl for the pibar suite, so a leg declared on the Strata provider can
-# resolve and run ITS OWN key command (tests/fixtures/models.json) without reaching
-# the operator's real strata-ctl. The key is the same `fakekey`
-# tests/fake-engine.mjs answers to: one engine, one credential, whichever provider
-# asked for it.
+# Fake strata-ctl for the pibar suite — the tier-1 sibling of fake-bin/splash-ctl
+# (EM1.a, docs/engines.md). Nothing here opens a port: the "engine" is
+# tests/fake-engine.mjs, and what it serves is the file <FAKE_STATE>/<port>,
+# exactly like the splash twin — so the ctl verb and the served id can never
+# disagree. A tier-1 engine has no release door: there is no `release` verb and no
+# `released-<port>` marker to clear, which is the honest shape of tier 1.
 #
-# The whole argv is recorded under its OWN prefix, unlike fake-bin/splash-ctl's
-# `cmd=` lines: a case that has to prove WHICH ctl was asked for a key should read
-# that off the record, not off the shape of the line.
+# Env the suite sets (same shape as fake-bin/splash-ctl):
+#   FAKE_STATE   directory holding <port> (served id, empty = down) and `busy`
+#   FAKE_CALLS   file every invocation is appended to, env included
+#   FAKE_UP_GATE when set to a path, up/restart BLOCK until that file exists —
+#                the suite freezes a swap at an exact moment with it
+#   FAKE_NO_LOADING_MARK  `up` blocks on the gate WITHOUT claiming to load
+#   FAKE_UP_FAILS  up/restart fail without starting anything
+#   FAKE_UP_IGNORES_MODEL  `up` serves the EM model whatever MODEL says
+#   FAKE_DIES_AFTER_UP  on a MAIN-leg start, arm the engine to answer that many ready
+#                reads and then stop answering
+#   FAKE_DEFAULT_MODEL     what an up with MODEL unset serves
 set -u
+cmd="${1:-status}"; port="${2:-8080}"
 printf 'strata-ctl %s\n' "$*" >> "${FAKE_CALLS:-/dev/null}"
-case "${1:-}" in
+state="${FAKE_STATE:?}/$port"
+loading="${FAKE_STATE:?}/loading-$port"
+served() { [ -s "$state" ] && cat "$state" || true; }
+gate() {
+  [ -n "${FAKE_UP_GATE:-}" ] || return 0
+  i=0
+  while [ ! -f "$FAKE_UP_GATE" ] && [ "$i" -lt 80 ]; do sleep 0.25; i=$((i+1)); done
+  [ -f "$FAKE_UP_GATE" ] || { echo "fake strata-ctl: gate never opened" >&2; return 1; }
+  return 0
+}
+start() {
+  [ -z "${FAKE_UP_FAILS:-}" ] || { echo "fake strata-ctl: start refused" >&2; return 1; }
+  [ -n "${FAKE_NO_LOADING_MARK:-}" ] || : > "$loading"
+  trap 'rm -f "$loading"' EXIT
+  gate || return 1
+  if [ -n "${FAKE_DIES_AFTER_UP:-}" ] && [ "${MODEL:-${FAKE_DEFAULT_MODEL:?}}" = "${FAKE_EM_MODEL:-}" ]; then
+    printf '%s' "$FAKE_DIES_AFTER_UP" > "${FAKE_STATE:?}/dies-$port"
+  fi
+  if [ -n "${FAKE_UP_IGNORES_MODEL:-}" ]; then
+    printf '%s' "${FAKE_EM_MODEL:?}" > "$state"; return 0
+  fi
+  printf '%s' "${MODEL:-${FAKE_DEFAULT_MODEL:?}}" > "$state"
+}
+case "$cmd" in
   key) echo fakekey; exit 0 ;;
-  *) echo "fake strata-ctl: $* not implemented" >&2; exit 2 ;;
+  status)
+    id=$(served)
+    if [ -f "$loading" ] && [ -z "$id" ]; then
+      echo "port   :$port  loading / not ready yet"
+      echo "pid    ${FAKE_SERVE_PID:-777}"
+      exit 0
+    fi
+    if [ -n "$id" ]; then
+      echo "port   :$port  READY"; echo "model  $id"
+      echo "pid    ${FAKE_SERVE_PID:-777}"; echo "since  whenever"
+    else
+      echo "port :$port  not running (no listener, no live pid file)"
+    fi
+    exit 0 ;;
+  up)
+    id=$(served)
+    if [ -n "$id" ]; then echo "server already ready on :$port (up is a no-op)"; exit 0; fi
+    start || exit 1; echo "started :$port serving $(served)"; exit 0 ;;
+  restart)
+    start || exit 1; echo "restarted :$port serving $(served)"; exit 0 ;;
+  stop)
+    if [ -n "${FAKE_STOP_GATE:-}" ]; then
+      i=0
+      while [ ! -f "$FAKE_STOP_GATE" ] && [ "$i" -lt 80 ]; do sleep 0.25; i=$((i+1)); done
+      [ -f "$FAKE_STOP_GATE" ] || { echo "fake strata-ctl: stop gate never opened" >&2; exit 1; }
+    fi
+    rm -f "$loading"
+    : > "$state"; echo "stopped; port :$port is free"; exit 0 ;;
+  model) echo "model  $(served)"; exit 0 ;;
+  *) echo "fake strata-ctl: $cmd not implemented" >&2; exit 2 ;;
 esac

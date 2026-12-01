@@ -40,6 +40,15 @@
  * server that route is answered by the frontend from app config and never reaches the
  * engine, which is the trap docs/transition.md names — a probe of the models route reports a
  * released engine as restored, so `weights` is read from `/status` and nowhere else.
+ *
+ * TIERS (EM1.a, docs/engines.md). `opts.tier` is the engine shape the loop provisions:
+ *   tier 0 readable  — models + /status, NO release door; the shape of an HTTP-only engine
+ *                     (OMLX-like, remote splash). Tier 0 is what a box that cannot unload is.
+ *   tier 1 restart   — tier 0 + a sibling ctl with up/stop/restart; the release door is still
+ *                     absent, because tier 1 cannot give weights back (the door is tier 2).
+ *   tier 2 unload    — tier 1 + the release door (the default, the existing shape: splash-like).
+ * Tier < 2: /status carries NO `weights` block (a doorless engine and a door that says no are
+ * two answers) and POST /v1/memory/release 404s with the same `no route` an unrouted call gets.
  */
 import http from "node:http";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -55,7 +64,8 @@ const read = (file) => {
   }
 };
 
-export function startFakeEngine(stateDir, bindPort = 0) {
+export function startFakeEngine(stateDir, bindPort = 0, opts = {}) {
+  const tier = opts.tier ?? 2;
   const served = () => read(join(stateDir, String(server.address().port)));
   const here = (name) => join(stateDir, `${name}-${server.address().port}`);
   // The killer, routed through one function so a die fires on ANY route a probe
@@ -132,8 +142,9 @@ export function startFakeEngine(stateDir, bindPort = 0) {
       };
       // `no-weights` is the door-less engine: the block is ABSENT, not false, because an
       // engine that does not speak of weights and an engine whose weights are resident are
-      // two answers and `engine.py weights` must be able to tell them apart.
-      if (!existsSync(join(stateDir, "no-weights"))) body.weights = weights();
+      // two answers and `engine.py weights` must be able to tell them apart. A tier < 2
+      // engine is doorless BY SHAPE, so the same block-less /status is what it answers.
+      if (tier >= 2 && !existsSync(join(stateDir, "no-weights"))) body.weights = weights();
       return send(200, body);
     }
 
@@ -150,6 +161,8 @@ export function startFakeEngine(stateDir, bindPort = 0) {
     }
 
     if (req.method === "POST" && req.url === "/v1/memory/release") {
+      // Tier < 2 has no release door: the same 404 the models route 503s is the honest answer.
+      if (tier < 2) return send(404, { error: "no route" });
       // Counted, because "a refusal is a normal answer, not a retry loop" is only pinned if
       // someone counts the retries. One line per call, whatever the answer was.
       appendFileSync(join(stateDir, "release-hits"), `release ${req.url}\n`);
