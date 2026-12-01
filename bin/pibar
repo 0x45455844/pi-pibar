@@ -483,10 +483,14 @@ use_recorded_models() { # reads the open request; no-op when it names no model
   rec_ed=$(st engine.ed.provider)
   [ -n "$rec_ed" ] && ED_PROVIDER="$rec_ed"
   # The one source besides the record is the session's own env, read in the config
-  # block. If neither names an EM, there is no EM to bring back or to land on — say
+  # block. If either side is missing, there is no EM to bring back or to land on — say
   # so HERE, in the reader every verb goes through, not in the verb that would guess.
-  if [ -z "$EM_MODEL" ] || [ -z "$EM_PROVIDER" ]; then
-    echo "pibar: no EM source — the record names no engine.em.model/.provider and the SM session declares no \$PI_MODEL/\$PI_PROVIDER" >&2
+  if [ -z "$EM_PROVIDER" ]; then
+    echo "pibar: no EM provider — the record names none and the SM session declares no \$PI_PROVIDER" >&2
+    exit 2
+  fi
+  if [ -z "$EM_MODEL" ]; then
+    echo "pibar: no EM model — the record names none and the SM session declares no \$PI_MODEL" >&2
     exit 2
   fi
   return 0
@@ -531,8 +535,6 @@ accept_line() { # leg model pid note [host] [port]
 }
 
 serve_pid() { "$CTL/splash-ctl" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
-
-
 
 # Decided 9 asked about the BOX, so ask the port: is the main leg standing there right
 # now. Weights from the other leg are a no — a delegate engine is not an EM.
@@ -1276,7 +1278,7 @@ restore_em_restart() {
   key=$(key_of "$EM_PROVIDER")
   id=$(served_id "$key" 5) || id=""
   if same_weights "$id" "$EM_MODEL"; then
-    log "EM is already up on the main leg: $PROVIDER:$PORT serving $id"
+    log "EM is already up on the main leg: $EM_PROVIDER:$PORT serving $id"
     accept_line EM "$id" "$(serve_pid)" "restored"
     st_set "engine.em.model=$id"
     return 0
@@ -2792,7 +2794,7 @@ cmd_restore() {
 # REMOTE box, and "which box served this round" is the question Decided 13 exists for.
 MAIN_MODEL="" MAIN_FROM="" MAIN_PROVIDER="" MAIN_WARN=""
 
-pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, the box default
+pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, the SM session's declaration
   MAIN_MODEL="" MAIN_FROM="" MAIN_PROVIDER="" MAIN_WARN=""
   local latest now_id
   # 1. The record: the id the exit rule read back off /v1/models at the restore.
@@ -2810,7 +2812,11 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
   #    SU2 rule pointed at this file. A disagreement is SAID, never silently followed: this
   #    command starts the main session, and starting it on the delegate weights is the
   #    silent wrong leg this schema exists to make impossible.
-  now_id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || now_id=""
+  if [ -n "$EM_PROVIDER" ]; then
+    now_id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || now_id=""
+  else
+    now_id=""
+  fi
   if [ -z "$MAIN_MODEL" ]; then
     if [ -n "$now_id" ]; then
       MAIN_MODEL="$now_id"
@@ -2820,8 +2826,8 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
       MAIN_FROM="the SM session's own declaration (\$PI_MODEL)"
     fi
   fi
-  if [ -z "$now_id" ] && [ -n "$EM_MODEL" ]; then
-    MAIN_WARN=":$PORT answers nothing — the session will not connect. Bring EM back: $(cmd_up "$EM_MODEL")"
+  if [ -z "$now_id" ]; then
+    [ -n "$EM_MODEL" ] && MAIN_WARN=":$PORT answers nothing — the session will not connect. Bring EM back: $(cmd_up "$EM_MODEL")"
   elif ! same_weights "$now_id" "$MAIN_MODEL"; then
     MAIN_WARN=":$PORT answers $now_id, not the $MAIN_MODEL this line names — the engine changed since the record was written"
   fi

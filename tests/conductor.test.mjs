@@ -1026,6 +1026,47 @@ test("EM1.c: a box whose EM differs from every constant, asked with no env overr
   assert.equal(served(), sessionEM, "the box ends on the session's EM");
 });
 
+test("ask refuses a session with no provider — before anything is written", async () => {
+  const r = await pibar(["ask"], { env: { PI_PROVIDER: "" } });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /declares no provider/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
+  assert.deepEqual(swapVerbs(), [], "a refused ask asked no engine verb");
+});
+
+test("ask refuses a session with no EM model — before anything is written", async () => {
+  const r = await pibar(["ask"], { env: { PI_MODEL: "" } });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /declares no EM model/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
+  assert.deepEqual(swapVerbs(), [], "a refused ask asked no engine verb");
+});
+
+test("run refuses a hand-edited record naming an EM the declaration does not declare", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const state = readState(id);
+  state.engine.em.provider = "Nope";
+  writeState(id, state);
+  const r = await pibar(["run", id]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /not drivable/);
+  // The refusal fires before any verb; the exit rule's Decided 9 path probes EM, cannot
+  // (it is unkeyable), and re-asserts it stands — a no-op `up`, never a stop.
+  assert.deepEqual(swapVerbs(), ["up"], "the exit rule re-asserts EM's stand, never a stop");
+});
+
+test("run refuses when no record or session names an EM — no engine verb runs", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const state = readState(id);
+  state.engine.em.provider = "";
+  state.engine.em.model = "";
+  writeState(id, state);
+  const r = await pibar(["run", id], { env: { PI_PROVIDER: "", PI_MODEL: "" } });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /no EM/);
+  assert.deepEqual(swapVerbs(), [], "a refused run stopped no engine");
+});
+
 test("doctor finds the stalled request and --fix brings EM back", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   writeState(id, {

@@ -174,12 +174,18 @@ function splitBase(base) {
 
 // The defaults `pibar help` prints ARE `bin/pibar`'s defaults — it prints them from
 // the same lines that set them — so this is today's shell, read from the shell.
+// A declaration to pin against. The suite may run outside a declaring session — a
+// bare CI shell, a cron, a fresh checkout — and the test's claim is about the printed
+// line, not the session that happened to run it. No ambient coupling: both values are
+// pinned explicitly, and the printed lines must carry exactly them.
+const HELP_PROVIDER = "Splash";
+const HELP_MODEL = "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_XL";
+
 const pibarHelp = () => {
   const r = spawnSync(BIN, ["help"], {
     encoding: "utf8",
-    // The session running the suite — the printed PI_PROVIDER/PI_MODEL lines ARE this
-    // session's declaration, and the test pins them against the env, not a literal.
-    env: { ...process.env, PATH: "/bin:/usr/bin:/usr/sbin:/sbin", HOME },
+    env: { ...process.env, PATH: "/bin:/usr/bin:/usr/sbin:/sbin", HOME,
+           PI_PROVIDER: HELP_PROVIDER, PI_MODEL: HELP_MODEL },
   });
   assert.equal(r.status, 0, `pibar help: exit ${r.status} ${r.stderr}`);
   return r.stdout;
@@ -202,10 +208,10 @@ test("REGRESSION: the default leg is the SM session's own declaration, not a box
   const provider = seamDefault("PI_PROVIDER", help);
   const port = seamDefault("PIBAR_PORT", help);
   const emModel = seamDefault("PI_MODEL", help);
-  assert.equal(provider, process.env.PI_PROVIDER,
-    "pibar help prints the SM session's own provider — the printed line is the session, not a literal");
-  assert.equal(emModel, process.env.PI_MODEL,
-    "pibar help prints the SM session's own EM model — the printed line is the session, not a literal");
+  assert.equal(provider, HELP_PROVIDER,
+    "pibar help prints the session's own provider — the printed line is the session, not a literal");
+  assert.equal(emModel, HELP_MODEL,
+    "pibar help prints the session's own EM model — the printed line is the session, not a literal");
 
   // This is the session's default file on the session's provider: exactly the leg
   // `pibar ask` runs with nothing in the environment. The model is the SESSION's
