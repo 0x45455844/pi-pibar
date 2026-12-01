@@ -532,6 +532,8 @@ accept_line() { # leg model pid note [host] [port]
 
 serve_pid() { "$CTL/splash-ctl" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
 
+
+
 # Decided 9 asked about the BOX, so ask the port: is the main leg standing there right
 # now. Weights from the other leg are a no — a delegate engine is not an EM.
 em_standing() {
@@ -813,7 +815,7 @@ resume_cmd() {
 resume_line() {
   local cmd
   cmd=$(resume_cmd)
-  log "RESUME  $cmd   # mode=$(st result.mode) cwd=$(st parent.cwd)  EM=$PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
+  log "RESUME  $cmd   # mode=$(st result.mode) cwd=$(st parent.cwd)  EM=$EM_PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
   # Typed at most ONCE per request. The line is typed so a dead session's pane gets
   # the command; a second copy concatenates into one broken input line, and every
   # later exit rule — a manual `restore`, a guard that arrives after the fact — would
@@ -1391,12 +1393,16 @@ cmd_run() {
   # and the exit rule prints the resume line like it does for every other refusal.
   local transition rec_em
   transition=$(st engine.em.transition)
-  rec_em=$(st engine.em.provider); [ -n "$rec_em" ] || rec_em="$PROVIDER"
-  if [ "$rec_em" != "$PROVIDER" ]; then
-    log "REFUSED  the record names EM=$rec_em and this box drives EM as $PROVIDER on $HOST:$PORT"
+  rec_em=$(st engine.em.provider)
+  # A record written by ask names, by construction, the provider this box drives EM through —
+  # the ask-time refusal already forced it to be the SM session's. What remains is the
+  # hand-edited record: the provider it names must resolve in the declaration, or there is no
+  # leg this box can run.
+  if [ -z "$rec_em" ] || ! leg_resolve "$rec_em" >/dev/null 2>&1; then
+    log "REFUSED  the record names EM=${rec_em:-(none)}, which no declaration names"
     log "  EM is the engine \`$CTL/splash-ctl\` stops and starts, and pibar brings back no other"
     log "  one. No engine verb has run: EM still stands, and nothing was swapped."
-    exit_rule "EM provider not drivable ($rec_em)" failed
+    exit_rule "EM provider not drivable (${rec_em:-(none)})" failed
     return 1
   fi
 
