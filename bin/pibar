@@ -2470,10 +2470,12 @@ cmd_ask() {
   # same path with the `dry-` name, because a preview that writes nothing shows only what a
   # preview can show, and §4 is a reading.
   #
-  # What reaches `publish.py` is `--scope`, `--measure=…` and `--no-measure` and NOTHING
-  # else — never `--body`: `handoff_commit` puts its own `--body` BEFORE the args it forwards
-  # and argparse takes the LAST of a repeated flag, so a forwarded `--body` would outrank the
-  # body this call was handed as its positional.
+  # What reaches `publish.py` is `--scope`, `--measure=…`, `--no-measure` and `--engine`
+  # and NOTHING else — never `--body`: `handoff_commit` puts its own `--body` BEFORE the args
+  # it forwards and argparse takes the LAST of a repeated flag, so a forwarded `--body` would
+  # outrank the body this call was handed as its positional. The forwarded `--engine` is the
+  # delegate leg's own triple (`ED/$ED_PROVIDER:$ed_port`), so the handoff the delegate reads
+  # names the engine it actually runs on.
   local crc=0 hscope="" wrote="" compose_err="$HOME_DIR/ask-compose.err"
   if [ -z "$handoff" ] && [ -n "$task" ]; then
     # §0's `scope:` is the commit under review, `handoff.py` refuses an empty one, and `ask`
@@ -2487,6 +2489,7 @@ cmd_ask() {
     handoff_commit "$hid" "$task" "$repo" "$role" "$session" "$deadline" \
       "$hout" \
       ${hscope:+--scope=$hscope} \
+      --engine "ED/$ED_PROVIDER:$ed_port" \
       ${margs[@]+"${margs[@]}"} ${no_measure:+--no-measure} 2>"$compose_err" || crc=$?
     if [ "$crc" != 0 ]; then
       # The reasons are publish.py's and handoff_commit's, in the BODY's numbering, and they

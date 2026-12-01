@@ -282,6 +282,21 @@ test("--ed-provider names the delegate's provider, and the record carries two po
   assert.match(log, new RegExp(`every ED-side probe goes to localhost:${edPort}`));
 });
 
+test("the composed handoff's engine line names the ED triple, not EM's", async () => {
+  // The front matter the leg reads is written before the record exists, and it is the one
+  // place the handoff says where the delegate runs: for a Splash→Splash swap the two are
+  // the same triple and the line cannot lie. For a leg naming another provider the line must
+  // name THAT leg — a delegate reading `ED/Splash:8100` when the engine is OMLX on :8000
+  // would go looking for the wrong engine.
+  const asked = await pibar(["ask", "--ed-provider", "OMLX"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  const text = readFileSync(join(home, "handoff", `${id}.md`), "utf8");
+  assert.match(text, new RegExp(`^engine: ED/OMLX:${edPort}$`, "m"),
+    "§0's engine line is the EM triple, not the delegate leg's:\n" + text);
+  assert.doesNotMatch(text, /^engine: ED\/Splash:/m, "the handoff still names Splash as the delegate's engine");
+});
+
 test("--ed-model records the id the delegate leg asks for, and the plan targets it", async () => {
   // The box default is deliberately set to the OTHER declared model: if the record or the plan
   // fell back to `$ED_MODEL`, the assertions below fail instead of agreeing by coincidence.
