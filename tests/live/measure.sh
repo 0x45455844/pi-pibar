@@ -34,7 +34,9 @@ SCHEMA="${SCHEMA:-A}"
 CTL="$HOME/.local/bin"
 MAIN_PORT="${MAIN_PORT:-8080}"          # A: strata.  B: same port as ED.
 ED_PORT="${ED_PORT:-8100}"
-EM_QFN="${EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
+# EM is the SM session's engine: the declaration is $PI_MODEL, never a constant.
+EM_QFN="${PI_MODEL:-}"
+[ -n "$EM_QFN" ] || { echo "measure.sh: the SM session declares no PI_MODEL — EM is the SM session's engine, never a constant" >&2; exit 2; }
 # Strata run-config tag (stem of <install-dir>/strata-<tag>.json, minus "strata-").
 EM_TAG="${STRATA_MODEL:-unsloth-ud-q4_k_xl}"
 ED_MODEL="${ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"

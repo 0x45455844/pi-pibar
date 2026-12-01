@@ -63,11 +63,12 @@
 #   --ed-model is what the ED verbs target, and `run` still replaces `engine.ed.model` with
 #   the id the engine actually served, beside `engine.ed.resolved_from=/v1/models`.
 #
-# Schema B (docs/decisions.md rulings 11/13): the DEFAULT leg is BOTH legs on provider
-# `Splash` on :8100 — one server, weights swapped. EM is the main leg (…Flash-Next…), ED the
-# delegate leg (…27B…). There is no second engine to drive: two do not fit on 128 GB, so the
-# record may now NAME another provider (PM1.b), and the PAIR decides which transition drives it
-# (PM1.c): the verbs still stop and start this box's engine only when the transition is `restart`.
+# Schema B (docs/decisions.md rulings 11/13): the DEFAULT leg is BOTH legs on the session's
+# provider — one server, weights swapped. EM is the SM session's engine (whatever weights
+# serve it — never a constant), ED the delegate leg. There is no second engine to drive: two
+# do not fit on 128 GB, so the record may now NAME another provider (PM1.b), and the PAIR
+# decides which transition drives it (PM1.c): the verbs still stop and start this box's
+# engine only when the transition is `restart`.
 #
 # The one non-negotiable (Decided 9): on EVERY exit path — success, ED never
 # ready, deadline, SIGKILL — EM is up again and a resume line is printed. TWO
@@ -92,7 +93,9 @@
 #   PIBAR_HOME        state+log root        default ~/Library/Application Support/pibar
 #   PIBAR_CTL         dir holding *-ctl; PREPENDED to PATH, which is also how the
 #                     suite shadows ps / tmux / lsof / vm_stat
-#   PIBAR_PROVIDER PIBAR_PORT PIBAR_HOST PIBAR_EM_MODEL PIBAR_ED_MODEL
+#   PI_PROVIDER  PI_MODEL   the SM session's own declaration — the ONLY EM source;
+#                           no default, no seam, no constant. The record pins the port's answer
+#   PIBAR_PORT PIBAR_HOST PIBAR_ED_MODEL
 #   PIBAR_MODELS_JSON  pi's provider declarations FILE, the file a leg's key is
 #                     resolved from   default $PI_CODING_AGENT_DIR/models.json
 #   PIBAR_LOCAL_HOSTS which HOSTS are this box, space- or comma-separated (PM1.c). Default
@@ -143,10 +146,15 @@ LIB="$HERE/../lib"
 
 HOME_DIR="${PIBAR_HOME:-$HOME/Library/Application Support/pibar}"
 CTL="${PIBAR_CTL:-$HOME/.local/bin}"
-PROVIDER="${PIBAR_PROVIDER:-Splash}"
+PROVIDER="${PI_PROVIDER:-}"
 PORT="${PIBAR_PORT:-8100}"
 HOST="${PIBAR_HOST:-127.0.0.1}"
-EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
+# EM is the SM session's engine, never a constant — provider and model come from the
+# session that launches this process ($PI_PROVIDER/$PI_MODEL) and nothing else, so a
+# session that declares neither can be given no EM by guessing. The record pins the port's
+# answer, and a launchd one-shot reads that record, not the air. The DELEGATE's model is a
+# different question and keeps its seam.
+EM_MODEL="${PI_MODEL:-}"
 ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
 # The env defaults, captured before any loop can mutate the globals: the readers
 # move the legs, and a per-record reset reads the env value at the top of a
@@ -465,11 +473,22 @@ triple_field() { # k=v-lines, field -> the value (empty when the line is absent)
 # field holds the id the engine SERVED, which is the same weights under the engine's
 # own spelling.
 use_recorded_models() { # reads the open request; no-op when it names no model
-  local asked_em asked_ed
+  local asked_em asked_ed rec_em rec_ed
   asked_em=$(st engine.em.model)
   [ -n "$asked_em" ] && EM_MODEL="$asked_em"
   asked_ed=$(st engine.ed.model)
   [ -n "$asked_ed" ] && ED_MODEL="$asked_ed"
+  rec_em=$(st engine.em.provider)
+  [ -n "$rec_em" ] && EM_PROVIDER="$rec_em"
+  rec_ed=$(st engine.ed.provider)
+  [ -n "$rec_ed" ] && ED_PROVIDER="$rec_ed"
+  # The one source besides the record is the session's own env, read in the config
+  # block. If neither names an EM, there is no EM to bring back or to land on — say
+  # so HERE, in the reader every verb goes through, not in the verb that would guess.
+  if [ -z "$EM_MODEL" ] || [ -z "$EM_PROVIDER" ]; then
+    echo "pibar: no EM source — the record names no engine.em.model/.provider and the SM session declares no \$PI_MODEL/\$PI_PROVIDER" >&2
+    exit 2
+  fi
   return 0
 }
 
@@ -1985,7 +2004,7 @@ cmd_ask() {
   # is named by its flag, and a name the box supplied is named by `$PROVIDER`. Refusing with
   # "your --em-provider is bad" when nobody typed one blames a flag that was never typed, and
   # the operator reading it goes looking for a typo in a flag that does not exist.
-  local em_from='$PROVIDER' ed_from='$PROVIDER'
+  local em_from='$PI_PROVIDER' ed_from='$PI_PROVIDER'
   # The declared measurements, in the order typed, and the two argument lists built from
   # them: `--measure` for the resolver, `request.measure.N=` for the record. Bash 3.2 with
   # `set -u` has no safe empty-array expansion, so every expansion below is the `${a[@]+…}`
@@ -2071,6 +2090,20 @@ cmd_ask() {
       echo "  file as it was written: pibar handoff --body FILE --measure L::CMD" >&2
       return 2
     fi
+  fi
+  # EM is the SM session's engine, never a constant — the session's own declaration is the
+  # only source, so a session that declares no provider or model is a bad call HERE, before
+  # anything is written or probed, not a pre-flight refusal wearing the wrong coat.
+  if [ -z "$em_provider" ]; then
+    echo "pibar ask: the SM session declares no provider (\$PI_PROVIDER) — pi is launched --provider;" >&2
+    echo "  EM is the SM session's engine and pibar will not guess which engine it is. Nothing was written." >&2
+    return 2
+  fi
+  if [ -z "$EM_MODEL" ]; then
+    echo "pibar ask: the SM session declares no EM model (\$PI_MODEL) — pi is launched --model;" >&2
+    echo "  EM is the SM session's engine and pibar will not guess which weights serve it." >&2
+    echo "  Nothing was written and no port was probed." >&2
+    return 2
   fi
   # ONE BRIEF, ONE ANSWER (T4b.3c2b-ii). `--task` is the BODY the write path composes into
   # $PIBAR_HOME/handoff/<id>.md; `--handoff` ADOPTS a file a hand already wrote. Both at once
@@ -2695,6 +2728,8 @@ cmd_doctor() {
     # keeps the env value" no-op reads the env value, not the previous record.
     EM_MODEL="$ENV_EM_MODEL"
     ED_MODEL="$ENV_ED_MODEL"
+    EM_PROVIDER="$PROVIDER"
+    ED_PROVIDER="$PROVIDER"
     if "$PY" "$LIB/state.py" stale "$file"; then
       ID=$(basename "$file" .json)
       STATE_FILE="$file"
@@ -2774,12 +2809,12 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
     if [ -n "$now_id" ]; then
       MAIN_MODEL="$now_id"
       MAIN_FROM="the engine on $HOST:$PORT (no resolved id in the record)"
-    else
+    elif [ -n "$EM_MODEL" ]; then
       MAIN_MODEL="$EM_MODEL"
-      MAIN_FROM="the box default PIBAR_EM_MODEL"
+      MAIN_FROM="the SM session's own declaration (\$PI_MODEL)"
     fi
   fi
-  if [ -z "$now_id" ]; then
+  if [ -z "$now_id" ] && [ -n "$EM_MODEL" ]; then
     MAIN_WARN=":$PORT answers nothing — the session will not connect. Bring EM back: $(cmd_up "$EM_MODEL")"
   elif ! same_weights "$now_id" "$MAIN_MODEL"; then
     MAIN_WARN=":$PORT answers $now_id, not the $MAIN_MODEL this line names — the engine changed since the record was written"
@@ -2803,6 +2838,14 @@ cmd_main() {
 
   pi_resolve
   local provider="$MAIN_PROVIDER"
+  if [ -z "$MAIN_MODEL" ]; then
+    echo "pibar main: no EM model — the record, the port and the SM session (\$PI_MODEL) name none" >&2
+    return 2
+  fi
+  if [ -z "$provider" ]; then
+    echo "pibar main: no EM provider — the record and the SM session (\$PI_PROVIDER) name none" >&2
+    return 2
+  fi
   # %q so the printed line is the line that runs, quotes and all — and it names the SAME
   # client the exec below uses, which under PIBAR_PI is not `pi`.
   line=$(printf '%q --provider %q --model %q' "$PI" "$provider" "$MAIN_MODEL")
@@ -3202,11 +3245,12 @@ Escape hatches, in the order you reach for them:
 Seams and defaults:
   PIBAR_HOME=$HOME_DIR
   PIBAR_CTL=$CTL
-  PIBAR_PROVIDER=$PROVIDER PIBAR_PORT=$PORT PIBAR_HOST=$HOST
+  PI_PROVIDER=$PROVIDER  PI_MODEL=$EM_MODEL   the SM session's own declaration — the ONLY EM source;
+                           empty in a launchd one-shot, where the record wins
+  PIBAR_PORT=$PORT PIBAR_HOST=$HOST
   PIBAR_MODELS_JSON=$MODELS_JSON  the declarations a leg's key is resolved from
   PIBAR_LOCAL_HOSTS=${PIBAR_LOCAL_HOSTS:-localhost 127.0.0.1 ::1}  which hosts are THIS box;
     an ED outside them is the \`none\` transition: pibar drives no engine there
-  PIBAR_EM_MODEL=$EM_MODEL
   PIBAR_ED_MODEL=$ED_MODEL
   PIBAR_PI=$PI   the client \`pibar main\` execs
   PIBAR_SETTLE_S=$SETTLE_S  re-probe the port before a restore is called \`restored\`

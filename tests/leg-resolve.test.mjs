@@ -8,7 +8,7 @@
  *     so "which provider is this leg" is answerable for the five this box declares
  *     and not just for the one whose `*-ctl` the conductor used to hardcode;
  *   * the DEFAULT leg — the one `bin/pibar` still runs — resolves to exactly what
- *     `$PROVIDER` / `$PORT` / `$EM_MODEL` say today. That is the regression clause:
+ *     the session's own declaration — `$PI_PROVIDER` / `$PI_MODEL` — says today. That is the regression clause:
  *     a resolver that disagreed with the shell's own defaults would move the swap
  *     through a read-only-looking commit.
  *
@@ -177,37 +177,43 @@ function splitBase(base) {
 const pibarHelp = () => {
   const r = spawnSync(BIN, ["help"], {
     encoding: "utf8",
-    env: { PATH: "/bin:/usr/bin:/usr/sbin:/sbin", HOME },
+    // The session running the suite — the printed PI_PROVIDER/PI_MODEL lines ARE this
+    // session's declaration, and the test pins them against the env, not a literal.
+    env: { ...process.env, PATH: "/bin:/usr/bin:/usr/sbin:/sbin", HOME },
   });
   assert.equal(r.status, 0, `pibar help: exit ${r.status} ${r.stderr}`);
   return r.stdout;
 };
 
 const seamDefault = (name, help = pibarHelp()) => {
-  // `PIBAR_PROVIDER=$PROVIDER PIBAR_PORT=$PORT PIBAR_HOST=$HOST` is ONE printed line,
+  // `PI_PROVIDER=… PI_MODEL=…` is ONE printed line,
   // so the seam is found anywhere on a line and its value runs to the next space.
   const m = help.match(new RegExp(`${name}=(\\S+)`));
   assert.ok(m, `pibar help printed no ${name} default:\n${help}`);
   return m[1];
 };
 
-test("REGRESSION: the default leg resolves to today's $PROVIDER, $PORT, $EM_MODEL", () => {
-  // NO skip clause, and that is on purpose: on a box with no `models.json` the default
+test("REGRESSION: the default leg is the SM session's own declaration, not a box default", () => {
+  // NO skip clause, and that is on purpose: on a box with no models.json the default
   // leg resolves NOTHING, so the claim this case states is FALSE there and the case
   // must fail. The five-provider case above skips because its claim is about five named
   // providers — a box fact, not a conductor fact.
   const help = pibarHelp();
-  const provider = seamDefault("PIBAR_PROVIDER", help);
+  const provider = seamDefault("PI_PROVIDER", help);
   const port = seamDefault("PIBAR_PORT", help);
-  const emModel = seamDefault("PIBAR_EM_MODEL", help);
-  assert.equal(provider, "Splash", "the default provider moved — this case pins TODAY's leg");
+  const emModel = seamDefault("PI_MODEL", help);
+  assert.equal(provider, process.env.PI_PROVIDER,
+    "pibar help prints the SM session's own provider — the printed line is the session, not a literal");
+  assert.equal(emModel, process.env.PI_MODEL,
+    "pibar help prints the SM session's own EM model — the printed line is the session, not a literal");
 
-  // The seam is UNSET, so this is the default file on the default provider: exactly
-  // the leg `pibar ask` runs today with nothing in the environment.
+  // This is the session's default file on the session's provider: exactly the leg
+  // `pibar ask` runs with nothing in the environment. The model is the SESSION's
+  // declaration, not leg.py's first row — `ask` refuses an EM the port does not
+  // serve, it does not re-derive one.
   const got = resolveLeg(provider);
-  assert.equal(got.provider, provider, "the default leg resolved a different provider");
-  assert.equal(got.port, port, "the default leg's port is not $PORT");
-  assert.equal(got.model, emModel, "the default leg's model is not $EM_MODEL");
+  assert.equal(got.provider, provider, "the session's default leg resolved a different provider");
+  assert.equal(got.port, port, "the session's default leg's port is not $PORT");
   // The HOST is not asserted: `pibar` still connects on `$HOST` (127.0.0.1) while the
   // declaration says `localhost`, and PM1.a moves the key seam only. The next seam map
   // row moves host/port; until then a socket that resolves either is the same engine.
@@ -595,9 +601,10 @@ const askPreview = (r, over = {}) => spawnSync(BIN, ["ask", "--dry-run"], {
     PIBAR_HOME: join(r.dir, "home"),
     PIBAR_CTL: r.ctl,
     PIBAR_MODELS_JSON: r.models,
+    PI_PROVIDER: "Splash",
+    PI_MODEL: "em-model",
     PIBAR_PORT: "1", // nothing listens here, and a closed port answers at once
     PIBAR_HOST: "127.0.0.1",
-    PIBAR_EM_MODEL: "em-model",
     ...over,
   }),
 });
@@ -620,7 +627,7 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
   // PM1.a is that a leg's credential comes from the row ITS provider declares, so the
   // proof is a conductor run whose provider is not Splash, read off which ctl was
   // called and with what. Port 1 again: pre-flight resolves the key, then refuses an
-  // unanswered port with 3, and no engine verb runs.
+  // unanswered port with 3, and no engine verb runs. The session declares Strata.
   const dir = join(root, "shell-strata");
   mkdirSync(dir, { recursive: true });
   const calls = join(dir, "calls");
@@ -631,7 +638,8 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
       PIBAR_HOME: join(dir, "home"),
       PIBAR_CTL: FAKE_BIN,
       PIBAR_MODELS_JSON: FIXTURE_MODELS,
-      PIBAR_PROVIDER: "Strata",
+      PI_PROVIDER: "Strata",
+      PI_MODEL: "qwen3.8-flash-next-unsloth-ud-q4_k_xl",
       PIBAR_PORT: "1",
       PIBAR_HOST: "127.0.0.1",
       FAKE_CALLS: calls,
@@ -645,9 +653,9 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
     `splash-ctl was asked for a Strata leg's key — the seam is still hardcoded:\n${asked}`);
 });
 
-test("an undeclared $PROVIDER is refused by name at the leg boundary, before a key is asked", () => {
+test("an undeclared $PI_PROVIDER is refused by name at the leg boundary, before a key is asked", () => {
   const r = rig("shell-nokey", "!$PIBAR_CTL/marker key --show 8100");
-  const res = askPreview(r, { PIBAR_PROVIDER: "Nope", CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
+  const res = askPreview(r, { PI_PROVIDER: "Nope", CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
   // PM1.b moved this refusal EARLIER. `ask` now resolves each leg's declaration before it
   // writes, keys, or probes, so an undeclared provider is a bad call (2) and no longer a
   // pre-flight failure (3) — the name is wrong at the keyboard, and answering it before the
@@ -655,8 +663,8 @@ test("an undeclared $PROVIDER is refused by name at the leg boundary, before a k
   assert.equal(res.status, 2, `an undeclared provider is not a bad call:\n${res.stdout}${res.stderr}`);
   assert.match(res.stderr, /Nope is not a provider/,
     `the refusal did not name the provider on stderr:\n${res.stderr}`);
-  assert.match(res.stderr, /\$PROVIDER/,
-    "a name the box supplied was refused as if a flag had typed it");
+  assert.match(res.stderr, /\$PI_PROVIDER/,
+    "a name the session supplied was refused as if a flag had typed it");
   assert.match(res.stderr, /no-provider/);
   // `leg_resolve`'s stdout IS the triple, and it is called inside `$( )` — a verdict printed
   // there would be captured AS data. So it goes to stderr, never to stdout.

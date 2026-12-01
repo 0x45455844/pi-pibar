@@ -154,7 +154,8 @@ function env(over = {}) {
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
-    PIBAR_EM_MODEL: EM,
+    PI_PROVIDER: "Splash",
+    PI_MODEL: EM,
     PIBAR_ED_MODEL: ED,
     PIBAR_POLL_S: "1",
     PIBAR_SETTLE_MAX: "3",
@@ -980,15 +981,15 @@ test("restore from a box left on the delegate weights uses restart, not up", asy
   assert.match(readLog(id), /ACCEPT  leg=EM .*restored/);
 });
 
-test("restore reads the recorded EM back, not the box default", async () => {
-  // A record whose main leg is not the box default — the box whose EM is not the
-  // built-in id, which is exactly what a submitter that named one leaves behind.
-  // A launchd one-shot inherits none of that shell's environment, so the restore
-  // has to come off the record or it brings the box back on the wrong weights.
+test("restore reads the recorded EM back, not the session default", async () => {
+  // A record whose main leg is not the session's — the box whose EM is not the
+  // session's declaration, which is exactly what a submitter that named one leaves
+  // behind. A launchd one-shot inherits none of that shell's environment, so the
+  // restore has to come off the record or it brings the box back on the wrong weights.
   const RECORDED_EM = "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_XL";
-  // Ask the box's real default for the request id, then pin the state by hand:
-  // `ask` refuses to swap away from a wrong-model EM, so a record whose EM is
-  // anything but `$PIBAR_EM_MODEL` is written, not asked for.
+  // Ask for the request id, then pin the state by hand: `ask` refuses to swap
+  // away from a wrong-model EM, so a record whose EM is anything but the session's
+  // declaration is written, not asked for.
   const id = requestId((await pibar(["ask"])).stdout);
   serve("");
   writeState(id, {
@@ -1005,6 +1006,24 @@ test("restore reads the recorded EM back, not the box default", async () => {
     "the restore must start the recorded main leg, not the box default");
   assert.equal(served(), RECORDED_EM, "the box ends on the recorded main leg");
   assert.match(readLog(id), /ACCEPT  leg=EM .*restored/);
+});
+
+test("EM1.c: a box whose EM differs from every constant, asked with no env override, pins the record and restores that id", async () => {
+  // The session declares an EM that is neither the old Flash-Next default nor the
+  // built-in delegate model — the box whose EM is not a constant. Nothing in the
+  // environment overrides it: the session is the only EM source.
+  const sessionEM = "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_XL";
+  serve(sessionEM);
+  const asked = await pibar(["ask"], { env: { PI_MODEL: sessionEM } });
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).engine.em.model, sessionEM,
+    "the record pins the port's answer, never a default");
+  assert.equal(readState(id).engine.em.provider, "Splash", "the record pins the session's provider");
+  assert.equal((await pibar(["run", id])).status, 0);
+  assert.match(callsText(), new RegExp(`cmd=(up|restart) port=${port} MODEL=${re(sessionEM)} `),
+    "the EM-restore boots the recorded id, not a default");
+  assert.equal(served(), sessionEM, "the box ends on the session's EM");
 });
 
 test("doctor finds the stalled request and --fix brings EM back", async () => {
@@ -2337,7 +2356,7 @@ test("pibar main asks the port too: the record never silently outranks what is r
   noLauncher(callsText());
 });
 
-test("pibar main falls back to the port, then to the box default, and says which it used", async () => {
+test("pibar main falls back to the port, then to the session declaration, and says which it used", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   const state = readState(id);
   state.engine.em.model = ""; // a request whose restore never resolved an id
@@ -2353,7 +2372,7 @@ test("pibar main falls back to the port, then to the box default, and says which
   const down = await pibar(["main"]);
   assert.equal(down.status, 0, down.stdout + down.stderr);
   assert.deepEqual(piArgs(), ["--provider", "Splash", "--model", EM]);
-  assert.match(down.stdout, /the box default PIBAR_EM_MODEL/);
+  assert.match(down.stdout, /the SM session's own declaration \(\$PI_MODEL\)/);
   assert.match(down.stdout, new RegExp(`WARN  :${port} answers nothing`),
     "a line that cannot connect says so before the session fails, not after");
   noLauncher(callsText());
@@ -2388,16 +2407,21 @@ test("pibar main with no pi client on PATH prints the line it could not run, and
   noLauncher(callsText());
 });
 
-test("pibar main cannot name an empty model: an emptied PIBAR_EM_MODEL resolves to the built-in id", async () => {
-  // Round 1 noted that `PIBAR_EM_MODEL=""` might produce `--model ''`. It cannot: the
-  // config block reads `${PIBAR_EM_MODEL:-<built-in>}`, so an EMPTY value takes the
-  // default id. Pinned so the guard that would have handled the case stays out of the
-  // code as the dead branch it is.
+test("pibar main with no EM source anywhere refuses instead of guessing a model", async () => {
+  // A session that declares no provider or model is the one case with no EM source:
+  // the record names none either (this case writes none), and the port answers
+  // nothing — `pi` must not be exec'd with an empty model or a guessed one.
+  const id = requestId((await pibar(["ask"])).stdout);
+  const state = readState(id);
+  state.engine.em.model = "";
+  writeState(id, state);
   serve("");
-  const r = await pibar(["main"], { env: { PIBAR_EM_MODEL: "" } });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(piArgs(), ["--provider", "Splash", "--model", EM],
-    "no empty model id can reach the client");
+  const r = await pibar(["main"], { env: { PI_MODEL: "", PI_PROVIDER: "" } });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /no EM model/,
+    "a session with nothing to say about EM refuses, rather than landing pi on a model it never declared");
+  assert.deepEqual(callsText().split("\n").filter((l) => l === "pi" || l.startsWith("pi arg=")),
+    [], "no pi was exec'd");
   noLauncher(callsText());
 });
 

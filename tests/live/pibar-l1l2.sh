@@ -97,7 +97,9 @@ STATE_DIR="$PIBAR_HOME_DIR/state"
 # watcher's phase question goes through this file, so a mismatch is a hung gate.
 PIBAR_REAL=$(readlink -f "$PIBAR" 2>/dev/null || printf '%s' "$PIBAR")
 STATE_PY="${PIBAR_STATE_PY:-$(dirname "$(dirname "$PIBAR_REAL")")/lib/state.py}"
-EM_MODEL="${PIBAR_EM_MODEL:-unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL}"
+# EM is the SM session's engine: the declaration is $PI_MODEL, never a constant.
+EM_MODEL="${PI_MODEL:-}"
+[ -n "$EM_MODEL" ] || { echo "pibar-l1l2: the SM session declares no PI_MODEL — EM is the SM session's engine, never a constant" >&2; exit 2; }
 REPO="$HOME/.tools/webuicat"
 SESSION="${PI_SESSION_ID:-}"
 # The leg's BRIEF and its §4 reading. `ask` WRITES the brief since T4b.3c2b-ii and `--task`

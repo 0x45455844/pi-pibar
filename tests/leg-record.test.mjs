@@ -140,7 +140,8 @@ function env(over = {}) {
     PIBAR_MODELS_JSON: modelsFile,
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
-    PIBAR_EM_MODEL: EM,
+    PI_PROVIDER: "Splash",
+    PI_MODEL: EM,
     PIBAR_ED_MODEL: ED,
     PIBAR_POLL_S: "1",
     PIBAR_SETTLE_MAX: "3",
@@ -300,9 +301,9 @@ test("an --ed-model its provider does not declare is refused, naming what it wou
   // `contextWindow` to read — a 27B serving 256K was reviewed through pi's default window, and
   // the only sign was one warning line in a pane nobody was watching.
   resetHome();
-  const asked = await pibar(["ask", "--ed-model", OMLX_MODEL]); // provider stays $PROVIDER
+  const asked = await pibar(["ask", "--ed-model", OMLX_MODEL]); // provider stays the session's
   assert.equal(asked.status, 2, asked.stdout + asked.stderr);
-  assert.match(asked.stderr, /\$PROVIDER Splash does not carry the delegate model/);
+  assert.match(asked.stderr, /\$PI_PROVIDER Splash does not carry the delegate model/);
   assert.match(asked.stderr, /no-model/);
   assert.match(asked.stderr, /CUSTOM model id with NO context window/);
   assert.match(asked.stderr, /--ed-provider <name>/);
