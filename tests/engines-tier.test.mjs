@@ -8,8 +8,8 @@
  *
  *   1. the existing transition/quirks suites pass over the tier fixtures (they mount the
  *      plain tier-2 fake and must not notice the new knobs);
- *   2. a tier-0 engine is pinned as refused naming the door — the same refusal PM1.c pins,
- *      driven over a tier-0 fixture, so the honest shape of tier 0 is exercised end to end;
+ *   2. a tier-0 engine is pinned as refused by the engine it is — the weights door answers
+ *      `unknown` — so the honest shape of tier 0 is exercised end to end;
  *   3. a provider absent from engines.json is detectable by name — the fixture is keyed by
  *      provider name and never wildcards a tier, and a leg fixture's provider must be
  *      declared there.
@@ -113,16 +113,19 @@ test("tier 0 fake — models and status answer; the release door does not exist"
   server.close();
 });
 
-test("tier 0 engine — the weights door answers `unknown`, and the pair that needs unload refuses naming the door", async () => {
+test("tier 0 engine — the weights door answers `unknown`", async () => {
   const { server, port } = await tierEngine(0);
-  // The shape of tier 0: no release door, no weights block — engine.py weights cannot
-  // read a state out of it, so it says `unknown`.
+  // The shape of tier 0: no weights block — engine.py weights cannot read a state out of it,
+  // so it says `unknown`. (The `weights`/`release` verbs are lib/engine.py's and ST1.b retires
+  // them; the pin stays until then.)
   const weights = await spawnAsync(PY, [ENGINE, "weights", "--host", "127.0.0.1", "--port", String(port),
                                        "--key", FAKE_KEY, "--timeout", "5"]);
   assert.equal(weights.status, 3, `weights exits 3 for unknown (tier 0): ${weights.stdout} ${weights.stderr}`);
   assert.match(weights.stdout, /unknown/);
 
-  // The refusal the conductor would walk: an unload pair whose EM is tier 0.
+  // The derivation reads declarations and the seam only — it does not know tiers, so the
+  // pair with a tier-0 EM is DERIVED, not refused. An EM pibar cannot drive is refused by
+  // the box it declares on (leg.py's no-stop), not by a tier it never read.
   const stateDir = join(root, "engine-0-pair");
   mkdirSync(stateDir);
   const edServer = startFakeEngine(stateDir, 0, { tier: 0 });
@@ -148,11 +151,10 @@ test("tier 0 engine — the weights door answers `unknown`, and the pair that ne
     },
   }));
 
-  const refused = leg(["transition", "--em-provider", "Splash", "--ed-provider", "LocalED",
-                       "--file", modelsFile, "--em-weights", "unknown"]);
-  assert.notEqual(refused.status, 0, "a tier-0 EM was silently accepted as an unload");
-  assert.match(refused.stderr, /no-door/, `expected a named door refusal: ${refused.stderr}`);
-  assert.match(refused.stderr, /`unload`/, `expected the refusal to name the verb: ${refused.stderr}`);
+  const derived = leg(["transition", "--em-provider", "Splash", "--ed-provider", "LocalED",
+                       "--file", modelsFile]);
+  assert.equal(derived.status, 0, derived.stderr);
+  assert.match(derived.stdout, /transition=stop/);
 
   server.close();
   edServer.close();

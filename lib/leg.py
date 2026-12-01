@@ -14,7 +14,7 @@ Usage:
   leg.py key        --provider P [--model M]   -> the key, from the provider's OWN command
   leg.py providers                             -> the declared provider names, one per line
   leg.py models      --provider P             -> the declared model ids, one per line
-  leg.py transition --em-provider P --ed-provider Q [--em-weights W] -> transition/reason/triple
+  leg.py transition --em-provider P --ed-provider Q -> transition/reason/triple
 
 Common options:
   --file F     the declaration file. Default `$PIBAR_MODELS_JSON`, else
@@ -37,25 +37,20 @@ being ONE answer is the SU3 failure shape, so nothing here collapses two of them
   7 key-refused        the provider's own key command failed, or printed nothing
   8 resolver-missing   the provider declares no `!command` key: nothing to ask
   9 key-timeout        the key command never answered
- 10 door-unprobed      the pair needs the `unload` door and nobody asked the engine
- 11 no-door            the engine was asked and it does not have the door
- 12 door-word          `--em-weights` is not one of the four words `engine.py weights` prints
+ 10 no-stop            the pair derives `stop` and EM is declared on a box pibar drives no engine
 
 `transition` is the derivation of PM1.c (docs/transition.md): given the two declared legs, it
-answers `restart`, `unload`, or `none`, plus the reason. It is READ-ONLY like the rest of this
-file — it opens no socket and mints no key — and that is why the door fact is a FLAG RATHER
-THAN A PROBE: `--em-weights` carries in what `engine.py weights` answered about EM, and a
-pair that needs the door without that flag is REFUSED (`door-unprobed`) rather than assumed.
-A caller that forgets to probe therefore fails loudly instead of silently booking an `unload`
-against an engine that cannot release its weights. The five lines of the derivation, in order:
+answers `restart`, `stop`, or `none`, plus the reason. It is READ-ONLY like the rest of this
+file — it opens no socket and mints no key, and the pair that derives `stop` is refused when
+EM is declared on a box pibar drives no engine. The five lines of the derivation, in order:
 
 ```
 same_engine = EM.host==ED.host and EM.port==ED.port      # verbatim; localhost != 127.0.0.1
 local(h)    = h in $PIBAR_LOCAL_HOSTS                    # default: localhost 127.0.0.1 ::1
 restart  if same_engine
 none     if not local(ED.host)                           # another box: pibar owns no engine there
-unload   if local(ED.host) and not same_engine           # needs the door below
-refuse naming `unload`  if the door is not there         # invariant 3: name the missing door
+stop     if local(ED.host) and not same_engine           # EM stops clean, ED's owner starts ED
+refuse naming `stop`   if EM is not local                # invariant 3: name what is missing
 ```
 
 Hosts are compared VERBATIM, and `PIBAR_LOCAL_HOSTS` membership is verbatim too: a URL cannot
@@ -91,9 +86,7 @@ NO_MODEL = 6
 KEY_REFUSED = 7
 NO_RESOLVER = 8
 KEY_TIMEOUT = 9
-DOOR_UNPROBED = 10
-NO_DOOR = 11
-DOOR_WORD = 12
+NO_STOP = 10
 
 FIELDS = ("provider", "host", "port", "key_cmd", "model", "api")
 
@@ -102,9 +95,6 @@ FIELDS = ("provider", "host", "port", "key_cmd", "model", "api")
 # makes the remote arm testable on one machine: the seam is how a test says which host string
 # names this box.
 LOCAL_DEFAULT = ("localhost", "127.0.0.1", "::1")
-# The four words `engine.py weights` prints. `unknown` is in the list because it is a legal
-# ANSWER and an illegal door: the caller may hand it in, and the derivation refuses on it.
-DOOR_WORDS = ("resident", "released", "restoring", "unknown")
 
 
 def local_hosts():
@@ -318,14 +308,8 @@ def cmd_transition(args):
     ed_host, ed_port = split_base(ed_row.get("baseUrl"), args.ed_provider)
     hosts = local_hosts()
 
-    door = (args.em_weights or "").strip()
-    if door and door not in DOOR_WORDS:
-        raise Verdict(DOOR_WORD, "door-word",
-                      f"--em-weights {door} is not one of {' '.join(DOOR_WORDS)} — the words "
-                      "`engine.py weights` prints; pass nothing if the door was never probed")
-
     values = {"transition": "", "reason": "", "em_host": em_host, "em_port": em_port,
-              "ed_host": ed_host, "ed_port": ed_port, "door": door}
+              "ed_host": ed_host, "ed_port": ed_port}
     if em_host == ed_host and em_port == ed_port:
         values["transition"] = "restart"
         values["reason"] = (f"EM and ED are one socket ({em_host}:{em_port}): one engine, "
@@ -336,32 +320,21 @@ def cmd_transition(args):
                             f"[PIBAR_LOCAL_HOSTS: {' '.join(hosts)}]): pibar drives no engine "
                             "there and EM does not move")
     else:
-        # `unload` is the only transition that acts on EM's engine, so it is the only one that
+        # `stop` is the only transition that acts on EM's engine, so it is the only one that
         # asks whether EM's box is one pibar can act on at all. EM is local by construction in
         # PM1.c (`ask` refuses another EM provider), which is WHY this is a refusal and not a
-        # fourth derivation: an EM this conductor cannot drive has no door to open here.
+        # fourth derivation: an EM this conductor cannot drive has no stop to issue here.
         if em_host not in hosts:
-            raise Verdict(NO_DOOR, "no-door",
-                          f"the transition `unload` releases EM's weights and EM is declared on "
-                          f"{em_host}:{em_port}, which is not local "
+            raise Verdict(NO_STOP, "no-stop",
+                          f"the transition `stop` tells pibar to stop EM's engine and EM is "
+                          f"declared on {em_host}:{em_port}, which is not local "
                           f"[PIBAR_LOCAL_HOSTS: {' '.join(hosts)}] — pibar drives no engine there")
-        if not door:
-            raise Verdict(DOOR_UNPROBED, "door-unprobed",
-                          f"the transition `unload` needs EM's release door and nobody asked "
-                          f"EM's engine: run `engine.py weights --host {em_host} --port "
-                          f"{em_port}` and pass it as --em-weights, or the pair books an "
-                          "unload against an engine that may not have the door")
-        if door == "unknown":
-            raise Verdict(NO_DOOR, "no-door",
-                          f"the transition `unload` needs EM's release door and EM's engine "
-                          f"({em_host}:{em_port}) does not answer for weights it could give "
-                          "back — the door is not there, so EM cannot get out of ED's way")
-        values["transition"] = "unload"
+        values["transition"] = "stop"
         values["reason"] = (f"ED is local ({ed_host}:{ed_port}) and not the EM socket "
-                            f"({em_host}:{em_port}): EM releases its weights ({door}), ED's "
-                            "owner starts ED, and the next request to EM restores them")
+                            f"({em_host}:{em_port}): `stop` — EM stops clean, ED's owner starts "
+                            "ED, EM restarts on every exit path")
 
-    for field in ("transition", "reason", "em_host", "em_port", "ed_host", "ed_port", "door"):
+    for field in ("transition", "reason", "em_host", "em_port", "ed_host", "ed_port"):
         print(f"{field}={values[field]}")
     return 0
 
@@ -389,8 +362,6 @@ def main(argv=None):
                         help="derive the EM transition from the two declared legs")
     tr.add_argument("--em-provider", required=True)
     tr.add_argument("--ed-provider", required=True)
-    tr.add_argument("--em-weights", default=None,
-                    help="what `engine.py weights` answered about EM; required for `unload`")
     tr.add_argument("--file", default=None, help="default $PIBAR_MODELS_JSON or ~/.pi/agent/models.json")
     args = ap.parse_args(argv)
     # `~` is expanded HERE, once, for every path this file opens — the passed `--file`

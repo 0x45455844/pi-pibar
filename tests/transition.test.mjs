@@ -3,14 +3,14 @@
  *
  * The design is docs/transition.md and the gate is its last section, all three clauses:
  *
- *   1. a `none` or `unload` leg logs ZERO engine verbs and leaves EM untouched — asserted on
+ *   1. a `none` leg logs ZERO engine verbs and leaves EM untouched — asserted on
  *      the fake ctl's call log (`cmd=` lines), not on the prose of a log line;
  *   2. the row-1 swap is pinned VERB FOR VERB identical to today, so a regression there is a
  *      test failure and not a dead engine;
- *   3. a pair whose EM cannot unload is refused naming `unload`, before any engine verb.
+ *   3. a pair whose EM pibar cannot stop is refused naming `stop`, before any engine verb.
  *
  * THREE ENGINES, ONE MACHINE. `Splash` is EM, on the box's port. `Local27B` is a second engine
- * on a second port of the same host, which is what derives `unload`. `Remote27B` is declared on
+ * on a second port of the same host, which is what derives `stop`. `Remote27B` is declared on
  * `localhost` while the box's own socket is `127.0.0.1`: same machine, same socket, two
  * spellings — and `PIBAR_LOCAL_HOSTS` is the seam that says which spelling names this box,
  * which is the only way the remote arm is testable on one machine. A URL cannot tell you, and a
@@ -22,10 +22,9 @@
  * socket the suite answers.
  *
  * What the fake engine adds for this file: `POST /v1/memory/release`, the `weights` block in
- * `/status`, and the knobs `no-weights` (an engine with no door), `restoring-<port>`, and
- * `busy-<port>` (one engine mid-turn while another sits idle). It also counts the release
- * calls in `release-hits`, because "a refusal is a normal answer, not a retry loop" is only
- * pinned if someone counts the retries.
+ * `/status`, and the knobs `no-weights` (an engine with no weights block), `released-<port>`,
+ * `restoring-<port>`, and `busy-<port>` (one engine mid-turn while another sits idle). Those
+ * verbs are lib/engine.py's and ST1.b retires them; the transition suite keeps the pins.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -84,7 +83,7 @@ before(async () => {
 
   // The declarations. `Splash` is the box's socket, spelled the way `$HOST` spells it;
   // `Local27B` is a second socket on the SAME host, which is the whole of what makes a pair
-  // `unload`; `Remote27B` is spelled `localhost`, which the seam can rule non-local while the
+  // `stop`; `Remote27B` is spelled `localhost`, which the seam can rule non-local while the
   // socket underneath is the same machine's.
   modelsFile = join(root, "models.json");
   writeFileSync(modelsFile, JSON.stringify({
@@ -128,7 +127,7 @@ function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", "no-weights", "release-hits", "pane-seq", "pane-line"])
+  for (const junk of ["busy", "no-weights", "pane-seq", "pane-line"])
     rmSync(join(stateDir, junk), { force: true });
   for (const p of [emPort, edLocalPort, edRemotePort]) {
     for (const junk of ["busy", "released", "restoring", "dies"])
@@ -226,19 +225,6 @@ const ctlCalls = () => callsText().split("\n")
 const served = (p) => (existsSync(join(stateDir, String(p)))
   ? readFileSync(join(stateDir, String(p)), "utf8").trim() : "");
 const serve = (p, id) => writeFileSync(join(stateDir, String(p)), id);
-const released = (p) => existsSync(join(stateDir, `released-${p}`));
-const releaseHits = () => (existsSync(join(stateDir, "release-hits"))
-  ? readFileSync(join(stateDir, "release-hits"), "utf8").split("\n").filter(Boolean).length : 0);
-// What the pane RUNS. The typed line is a PATH now — a single typed line past about a kilobyte
-// loses its tail in the pane's pty, and a lost tail is a leg that never starts — so the leg's
-// surface is read from the launch script the conductor wrote: that file IS the command, and
-// `sd.launch` in the record is its twin.
-const sdCommand = (id) => {
-  const p = join(home, "launch", `${id}.sh`);
-  return existsSync(p) ? readFileSync(p, "utf8") : "";
-};
-const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 // A HAND AT THE RECORD. Both safety nets below fire on a record `ask` did not write — one from
 // before PM1.c, one from a hand — so the test does what the fiction says and edits the file.
 // `state.py set` is deliberately not used: its writer gate is the thing that stops a stray
@@ -287,49 +273,7 @@ test("row 1: the swap's ctl verbs are pinned line for line, and so is the phase 
 
 // ---------------------------------------------------------------- clause 1: zero verbs
 
-test("an `unload` leg releases EM over HTTP, runs on ED's own triple, and names no ctl verb", async () => {
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
-  assert.equal(asked.status, 0, asked.stderr);
-  const id = requestId(asked.stdout);
-  const base = readState(id);
-  assert.equal(base.engine.em.transition, "unload");
-  assert.equal(base.engine.em.door, "resident", "the door was probed at ask, or its answer lost");
-  assert.equal(base.engine.ed.port, edLocalPort, "the leg did not record ED's declared port");
-
-  const ran = await pibar(["run", id]);
-  assert.equal(ran.status, 0, ran.stderr);
-  const log = readLog(id);
-  const state = readState(id);
-
-  // THE CLAUSE, asserted on the ctl's call log: not one verb, in either direction. Not a stop,
-  // not an up, not a restart — and not one aimed at any port, right or wrong.
-  assert.deepEqual(ctlCalls(), [], "an `unload` leg issued an engine verb");
-  // The release really happened, and it happened ONCE: 409 is a normal answer and a conductor
-  // that polled it would be waiting on someone else's turn.
-  assert.equal(released(emPort), true, "EM's weights were never released");
-  assert.equal(releaseHits(), 1, "the release verb was issued more than once — a refusal is not a retry loop");
-  // EM is untouched in the only way this box can show it: the engine still serves the main leg.
-  assert.equal(served(emPort), EM, "the main leg moved on a leg that must not move it");
-  // ED's id came from ED's socket. `:8100` answers EM's id, so a probe of the box's port would
-  // have written the MAIN leg into the delegate's field and called it resolved.
-  assert.equal(state.engine.ed.model, ED_LOCAL, "ED's id is not the id ED's own triple served");
-  assert.equal(state.engine.ed.resolved_from, "/v1/models");
-  assert.match(sdCommand(id), new RegExp(`--provider Local27B --model ${re(ED_LOCAL)}`),
-               "the leg was launched on the wrong provider or model");
-  // The exit rule proved the state it could prove and issued nothing: the weights are still
-  // released (nothing has hit EM since), and that is the honest answer, not `restored`.
-  assert.match(log, /EM's weights are RELEASED on :/);
-  assert.match(log, /ACCEPT  leg=EM .*weights released/);
-  // Decided 13's control: the ACCEPT line is the one thing that says which PROVIDER served a
-  // round, and in `run` the shell's `ED_PROVIDER` is still the box default — so the line has to
-  // come from the record, or an OMLX leg prints `provider=Splash` as its own proof.
-  assert.match(log, new RegExp(`ACCEPT  leg=ED provider=Local27B model=${re(ED_LOCAL)} port=${edLocalPort} .*resolved on ED's own triple 127\\.0\\.0\\.1:`));
-  assert.equal(state.phase, "done");
-  assert.match(log, /RESUME  pi --session sess-parent-1/);
-  assert.deepEqual(ctlCalls(), [], "the exit rule issued a verb on an `unload` leg");
-});
-
-test("a `none` leg issues no verb of any kind, releases nothing, and leaves EM exactly where it was", async () => {
+test("a `none` leg issues no verb of any kind and leaves EM exactly where it was", async () => {
   // The seam is the whole of this case: `localhost` and `127.0.0.1` are one socket and two
   // spellings, and the seam says which one names this box. With `localhost` out of the seam,
   // the pair is EM here / ED on another box, and the obligation is to touch nothing local.
@@ -339,7 +283,6 @@ test("a `none` leg issues no verb of any kind, releases nothing, and leaves EM e
   const id = requestId(asked.stdout);
   const base = readState(id);
   assert.equal(base.engine.em.transition, "none");
-  assert.equal(base.engine.em.door || "", "", "`none` derives no door, so none was probed");
 
   const ran = await pibar(["run", id]);
   assert.equal(ran.status, 0, ran.stderr);
@@ -347,8 +290,6 @@ test("a `none` leg issues no verb of any kind, releases nothing, and leaves EM e
   const state = readState(id);
 
   assert.deepEqual(ctlCalls(), [], "a `none` leg issued an engine verb against the box");
-  assert.equal(releaseHits(), 0, "a `none` leg released EM's weights — EM does not move");
-  assert.equal(released(emPort), false);
   assert.equal(served(emPort), EM, "the main leg moved on a leg that runs on another box");
   assert.equal(state.engine.ed.model, ED_REMOTE, "ED's id is not what ED's triple answered");
   assert.match(log, /ACCEPT  leg=EM .*untouched \(`none` leg/);
@@ -434,70 +375,9 @@ test("a record naming a transition this file does not know refuses, and touches 
   assert.equal(served(emPort), EM, "an unknown transition moved the main leg");
 });
 
-// ---------------------------------------------------------------- clause 3: no door
+// ---------------------------------------------------------------- the leg gate
 
-test("a pair whose EM cannot unload is refused naming `unload`, before any engine verb", async () => {
-  // The door is PROBED, never declared: `no-weights` is an engine whose /status says nothing
-  // about weights, which is a different answer from one that says `resident` and a different
-  // answer again from one that says `busy`. The refusal names the door that is missing
-  // (invariant 3), because "no door" and "no port" send the operator to different places.
-  writeFileSync(join(stateDir, "no-weights"), "this engine does not speak of weights");
-
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
-  assert.equal(asked.status, 2, `a door-less EM was accepted: ${asked.stdout}`);
-  assert.match(asked.stderr, /no-door/);
-  assert.match(asked.stderr, /`unload`/);
-  // The probe ran and its answer is in the log: `unknown`, the word the engine earned.
-  assert.match(readLog(requestId(asked.stdout)), /answers weights: unknown/);
-
-  assert.deepEqual(ctlCalls(), [], "a refused pair asked the box for a verb");
-  assert.equal(releaseHits(), 0, "the release verb was issued against an engine with no door");
-  assert.deepEqual(recorded(), [], "a refused pair wrote a state file");
-  assert.equal(existsSync(join(home, "handoff")), false, "a refused pair composed a brief");
-});
-
-test("an EM that is mid-turn refuses the release, and nothing is issued before idle", async () => {
-  // The wait is bounded and the release is the ONE act this transition issues: a bounded
-  // window for the SM's natural quiet, refused the same way the restart path refuses a busy
-  // box. A conductor that retried the release until it landed would be waiting on a turn it
-  // has no right to interrupt.
-  writeFileSync(join(stateDir, `busy-${emPort}`), "one request in service");
-
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
-  assert.equal(asked.status, 0, asked.stderr);
-  const id = requestId(asked.stdout);
-
-  const ran = await pibar(["run", id]);
-  assert.equal(ran.status, 1, "a refused release ran the leg anyway");
-  const log = readLog(id);
-  assert.match(log, /REFUSED  EM is still busy after 2s/);
-  assert.equal(releaseHits(), 0, "the release fired while the engine was busy — a busy engine is an answer, not a retry");
-  assert.deepEqual(ctlCalls(), []);
-  assert.equal(released(emPort), false);
-  assert.equal(served(emPort), EM, "EM was touched on a leg that was refused");
-  assert.equal(readState(id).phase, "failed");
-  assert.match(log, /RESUME  pi --session sess-parent-1/);
-});
-
-test("a non-divisible wait window is capped to the window", async () => {
-  // The busy-wait's bound is an absolute cap, not a poll-step promise: with a window
-  // that is not a multiple of the poll (3s poll, 10s window), the naive loop sleeps
-  // 3+3+3+3+1 = 13... no. It must sleep 3+3+3+1 = 10 and log "after 10s", never a
-  // 12s overshoot. Pinning the pair a first review found unguarded.
-  writeFileSync(join(stateDir, `busy-${emPort}`), "one request in service");
-
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
-  assert.equal(asked.status, 0, asked.stderr);
-  const id = requestId(asked.stdout);
-
-  const ran = await pibar(["run", id], { env: { PIBAR_POLL_S: "3", PIBAR_IDLE_WAIT_S: "10" } });
-  assert.equal(ran.status, 1, "a refused release ran the leg anyway");
-  const log = readLog(id);
-  assert.match(log, /REFUSED  EM is still busy after 10s/);
-  assert.equal(releaseHits(), 0, "the release fired while the engine was busy");
-});
-
-test("an ED that is mid-turn is refused at the leg gate, before the release is even asked", async () => {
+test("a busy ED is refused at the leg gate, before anything is asked of EM", async () => {
   // The other half of the same rule: pibar does not run a leg on top of someone's turn, and it
   // finds that out on ED's triple at `ask`, while the answer still costs nothing.
   writeFileSync(join(stateDir, `busy-${edLocalPort}`), "one request in service");
@@ -505,7 +385,6 @@ test("an ED that is mid-turn is refused at the leg gate, before the release is e
   assert.equal(asked.status, 1, `a busy ED was accepted: ${asked.stdout}${asked.stderr}`);
   assert.match(readLog(requestId(asked.stdout)),
                new RegExp(`LEG-GATE FAIL  127\\.0\\.0\\.1:${edLocalPort} is not idle`));
-  assert.equal(releaseHits(), 0, "EM released weights for a leg that was never going to run");
   assert.deepEqual(ctlCalls(), []);
 });
 
@@ -584,42 +463,32 @@ const fields = (out) => Object.fromEntries(out.trim().split("\n")
   .filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")),
                                                        line.slice(line.indexOf("=") + 1)]));
 
-test("the derivation: one socket is `restart`, a local second socket is `unload`, a non-local host is `none`", () => {
+test("the derivation: one socket is `restart`, a local second socket is `stop`, a non-local host is `none`", () => {
   const restart = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Splash"]);
   assert.equal(restart.status, 0, restart.stderr);
   assert.equal(fields(restart.stdout).transition, "restart");
 
-  // `unload` needs the door, and the door is a fact the CALLER brings — which is the point: a
-  // derivation that could not see the door refuses instead of assuming one.
-  const unprobed = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Local27B"]);
-  assert.equal(unprobed.status, 10, "an unprobed door was not refused");
-  assert.match(unprobed.stderr, /door-unprobed/);
-  assert.match(unprobed.stderr, /`unload`/);
+  // The pair `stop` exists for: EM on the main engine, ED on a second socket of the same
+  // host. DERIVED from the declarations and the seam — no fact travels in as a flag.
+  const stop = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Local27B"]);
+  assert.equal(stop.status, 0, stop.stderr);
+  assert.equal(fields(stop.stdout).transition, "stop");
+  assert.match(fields(stop.stdout).reason, /`stop`/);
 
-  const unload = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Local27B",
-                        "--em-weights", "resident"]);
-  assert.equal(unload.status, 0, unload.stderr);
-  assert.equal(fields(unload.stdout).transition, "unload");
-  assert.equal(fields(unload.stdout).door, "resident");
-
-  const noDoor = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Local27B",
-                        "--em-weights", "unknown"]);
-  assert.equal(noDoor.status, 11);
-  assert.match(noDoor.stderr, /no-door/);
-
-  // VERBATIM hosts: `localhost` is in the DEFAULT seam, so the pair is `unload` (same host
+  // VERBATIM hosts: `localhost` is in the DEFAULT seam, so the pair is `stop` (same host
   // string, different port); take it out of the seam and the same declaration is `none`.
-  const local = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Remote27B",
-                       "--em-weights", "resident"]);
-  assert.equal(fields(local.stdout).transition, "unload");
+  const local = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Remote27B"]);
+  assert.equal(local.status, 0, local.stderr);
+  assert.equal(fields(local.stdout).transition, "stop");
   const remote = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Remote27B"],
                        { PIBAR_LOCAL_HOSTS: "127.0.0.1" });
   assert.equal(remote.status, 0, remote.stderr);
   assert.equal(fields(remote.stdout).transition, "none");
 
-  // A word the probe can never answer is a bad call, not a silent `unknown`.
-  const bad = legPy(["transition", "--em-provider", "Splash", "--ed-provider", "Local27B",
-                     "--em-weights", "probably"]);
-  assert.equal(bad.status, 12);
-  assert.match(bad.stderr, /door-word/);
+  // EM declared on a box pibar drives no engine: refused naming `stop`, before any verb.
+  const noStop = legPy(["transition", "--em-provider", "Remote27B", "--ed-provider", "Local27B"],
+                       { PIBAR_LOCAL_HOSTS: "127.0.0.1" });
+  assert.equal(noStop.status, 10);
+  assert.match(noStop.stderr, /no-stop/);
+  assert.match(noStop.stderr, /`stop`/);
 });
