@@ -161,7 +161,7 @@ export function startFakeEngine(stateDir, bindPort = 0, opts = {}) {
     }
 
     if (req.method === "POST" && req.url === "/v1/memory/release") {
-      // Tier < 2 has no release door: the same 404 the models route 503s is the honest answer.
+      // Tier < 2 has no release door: the same 404 an unrouted call gets is the honest answer.
       if (tier < 2) return send(404, { error: "no route" });
       // Counted, because "a refusal is a normal answer, not a retry loop" is only pinned if
       // someone counts the retries. One line per call, whatever the answer was.

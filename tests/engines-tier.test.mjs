@@ -189,7 +189,11 @@ test("tier 1 fake — the ctl twin answers key/up/stop/restart, and the engine c
   const text = readFileSync(calls, "utf8");
   assert.match(text, /^strata-ctl key /m, "argv recorded under its own prefix");
   assert.match(text, /^strata-ctl up /m);
-  assert.doesNotMatch(text, /^strata-ctl release /m, "a tier-1 engine has no release verb");
+  // The release door is tier 2's: the twin must REFUSED it, not silently no-op, and the
+  // refusal is the shape the whole tier stands on. Recorded argv is the record, not the
+  // verdict — the exit code is.
+  const release = ctl(["release", String(port)]);
+  assert.equal(release.status, 2, `a tier-1 twin must refuse a release verb: ${release.stdout} ${release.stderr}`);
 
   // The release route does not exist on the engine either — the door is tier 2's.
   const rel = await post(port, "/v1/memory/release");
@@ -202,8 +206,32 @@ test("tier 1 fake — the ctl twin answers key/up/stop/restart, and the engine c
 
 // ── the fixture: every models.json provider is declared, keyed by name ────────────
 
-test("the fixture engines.json — every providers in the models fixture has a family and a tier", () => {
-  const engines = JSON.parse(readFileSync(FIXTURE_ENGINES, "utf8")).engines;
+test("the fixture engines.json — every provider in the models fixture has a family and a tier", () => {
+  // The duplicate check scans the raw text: JSON.parse keeps the last of two keys, so an
+  // Object.keys comparison can never see one — the scan can, and it is the only honest
+  // way to pin "keyed by name".
+  const raw = readFileSync(FIXTURE_ENGINES, "utf8");
+  const blockStart = raw.indexOf('"engines"');
+  const enginesBrace = raw.indexOf("{", blockStart);
+  let depth = 1;
+  let inString = false;
+  let escaped = false;
+  let name = "";
+  const topLevel = [];
+  for (let i = enginesBrace + 1; i < raw.length; i++) {
+    const c = raw[i];
+    if (escaped) { escaped = false; continue; }
+    if (c === "\\") { escaped = true; continue; }
+    if (c === '"') {
+      if (!inString) { inString = true; name = ""; }
+      else { inString = false; if (depth === 1 && name) topLevel.push(name); }
+      continue;
+    }
+    if (inString) { name += c; continue; }
+    if (c === "{") depth++;
+    else if (c === "}") { depth--; if (depth === 0) break; }
+  }
+  const engines = JSON.parse(raw).engines;
   const models = JSON.parse(readFileSync(FIXTURE_MODELS, "utf8")).providers;
   for (const name of Object.keys(models)) {
     const row = engines[name];
@@ -213,6 +241,6 @@ test("the fixture engines.json — every providers in the models fixture has a f
   }
   // The lookup is exact-key: nothing wildcards a tier, so an absent name is never
   // silently tiered — the absence is the refusal shape the ask walks.
-  assert.equal(Object.keys(engines).length, new Set(Object.keys(engines)).size, "duplicate provider row");
+  assert.equal(topLevel.length, new Set(topLevel).size, "duplicate provider row in the fixture");
   assert.ok(!engines["MTPLX"], "MTPLX stays out of the fixture — the :8000 split is EP1");
 });
