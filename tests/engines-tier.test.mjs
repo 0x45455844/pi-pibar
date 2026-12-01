@@ -189,7 +189,7 @@ test("tier 1 fake — the ctl twin answers key/up/stop/restart, and the engine c
   const text = readFileSync(calls, "utf8");
   assert.match(text, /^strata-ctl key /m, "argv recorded under its own prefix");
   assert.match(text, /^strata-ctl up /m);
-  // The release door is tier 2's: the twin must REFUSED it, not silently no-op, and the
+  // The release door is tier 2's: the twin must REFUSE it, not silently no-op, and the
   // refusal is the shape the whole tier stands on. Recorded argv is the record, not the
   // verdict — the exit code is.
   const release = ctl(["release", String(port)]);
@@ -233,11 +233,11 @@ test("the fixture engines.json — every provider in the models fixture has a fa
   }
   const engines = JSON.parse(raw).engines;
   const models = JSON.parse(readFileSync(FIXTURE_MODELS, "utf8")).providers;
-  for (const name of Object.keys(models)) {
-    const row = engines[name];
-    assert.ok(row, `provider ${name} is absent from engines.json — the ask would refuse it by name, never silently tier it`);
-    assert.ok(row.family, `provider ${name} declares no family`);
-    assert.ok(Number.isInteger(row.tier) && row.tier >= 0 && row.tier <= 3, `provider ${name} has no tier in 0..3`);
+  for (const provider of Object.keys(models)) {
+    const row = engines[provider];
+    assert.ok(row, `provider ${provider} is absent from engines.json — the ask would refuse it by name, never silently tier it`);
+    assert.ok(row.family, `provider ${provider} declares no family`);
+    assert.ok(Number.isInteger(row.tier) && row.tier >= 0 && row.tier <= 3, `provider ${provider} has no tier in 0..3`);
   }
   // The lookup is exact-key: nothing wildcards a tier, so an absent name is never
   // silently tiered — the absence is the refusal shape the ask walks.
