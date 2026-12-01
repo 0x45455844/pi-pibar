@@ -6,7 +6,7 @@
 
 Design record for `PM1.c`, written before the code so the implementing session starts from the
 findings and the rulings instead of re-deriving both. It lives here, not in pi-home's roadmap,
-because §3 of that roadmap is deleted when PM1 closes and this mechanism is not.
+because §4 of that roadmap is deleted when PM1 closes and this mechanism is not.
 
 **Three answers from dykzei settle the shape.** (1) No per-provider caps table — the menu is
 `ED` × `MD` and the transition is *derived from the pair*. (2) Row 3, ED on another box, is

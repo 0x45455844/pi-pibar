@@ -86,7 +86,7 @@ the artifact, and an engine that lacks an ability is pinned as a refusal with th
 Tasks, order and gates are not here. This file is the durable mechanism record — what the tiers
 are, how the declaration is read, and why an unmodeable arm is a refusal and not a guess. The
 plan — the five tasks, in the order that pins the interface before the behavior moves — is the
-roadmap's §4 (`EM1`), which dies with the row. The gate is the roadmap row's own sentence: a
+roadmap's §5 (`EM1`), which dies with the row. The gate is the roadmap row's own sentence: a
 round through the session-driven EM, the record pinning the served id, the EM-restore booting
 that id, and no `PIBAR_EM_MODEL` constant anywhere on the pass.
 
