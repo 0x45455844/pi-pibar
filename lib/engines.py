@@ -30,10 +30,10 @@ Verdicts, each its own exit code and its own word:
   2 bad-call           the command line is wrong (argparse's own code)
   3 no-file            no engines.json there, or not JSON, or no `engines` object
   4 no-provider        that name is not declared — the declared names are printed
-  5 bad-row            the row is not an object, or declares a key outside
-                       {family, tier} (a declared door is refused by name), or
-                       family is not a non-empty string, or tier is not an
-                       integer in 0..3
+  5 bad-row            the row declares a key outside {family, tier} (a declared
+                       door is refused by name), or family is not a non-empty
+                       string, or tier is not an integer in 0..3 — a row that
+                       is not an object is `no-provider`, not `bad-row`
 """
 
 import argparse
@@ -141,7 +141,9 @@ VERBS = {"resolve": cmd_resolve, "providers": cmd_providers}
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="engines.py", description=__doc__.split("\n")[2])
+    ap = argparse.ArgumentParser(
+        prog="engines.py",
+        description="resolve an engine's family and tier from engines.json — read-only")
     sub = ap.add_subparsers(dest="verb", required=True)
     p = sub.add_parser("resolve", help="resolve a declared provider into family/tier")
     p.add_argument("--provider", required=True)

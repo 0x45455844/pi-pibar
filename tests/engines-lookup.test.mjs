@@ -181,6 +181,13 @@ test("no engines.json there, or not JSON, or no engines object: no-file", () => 
   assert.equal(engines(["resolve", "--provider", "X", "--file", noEngines]).status, NO_FILE);
 });
 
+test("a non-object row is refused as no-provider, not bad-row", () => {
+  const file = declare({ Bad: 42 });
+  const r = engines(["resolve", "--provider", "Bad", "--file", file]);
+  assert.equal(r.status, NO_PROVIDER, r.stdout + r.stderr);
+  assert.match(r.stderr, /no-provider/);
+});
+
 test("a provider absent from the file is refused by name, with the declared names", () => {
   const file = declare({ Splash: { family: "splash", tier: 2 }, Strata: { family: "strata", tier: 1 } });
   const r = engines(["resolve", "--provider", "Odo", "--file", file]);
