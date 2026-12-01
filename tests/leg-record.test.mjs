@@ -21,7 +21,8 @@
  *     provider is DERIVED INTO A TRANSITION (PM1.c): the pair says `stop` or `none`, the
  *     record carries that word, and the leg runs against ED's own declared triple with no
  *     `$CTL` verb anywhere. What still refuses is an ED that does not ANSWER — pibar does not
- *     start ED, its owner does — and that is the `run refuses …` case below.
+ *     start ED, its owner does — the ask-time leg gate pins the refusal here, and the
+ *     `run` refusal is ST1.c's to rewrite with the stop leg.
  *
  * The refusal is the load-bearing case, not the happy path: a record naming `:8000` while
  * every verb went to `:8100` is a record that describes a swap nobody ran, and the box paying

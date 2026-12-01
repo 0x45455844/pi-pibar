@@ -8,8 +8,9 @@
  *
  *   1. the existing transition/quirks suites pass over the tier fixtures (they mount the
  *      plain tier-2 fake and must not notice the new knobs);
- *   2. a tier-0 engine is pinned as refused by the engine it is — the weights door answers
- *      `unknown` — so the honest shape of tier 0 is exercised end to end;
+ *   2. a tier-0 engine is pinned as doorless — the weights door answers `unknown`, and the
+ *      pair derives `stop` (the derivation reads declarations and the seam, not tiers) —
+ *      so the honest shape of tier 0 is exercised end to end;
  *   3. a provider absent from engines.json is detectable by name — the fixture is keyed by
  *      provider name and never wildcards a tier, and a leg fixture's provider must be
  *      declared there.
