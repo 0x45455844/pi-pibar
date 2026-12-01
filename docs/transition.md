@@ -13,7 +13,7 @@ because §3 of that roadmap is deleted when PM1 closes and this mechanism is not
 `none`: EM does not move, SM stays available, the delegate is fire-and-collect — which is how the
 remote arm already works, so nothing there changes; it just sits at the bottom of the menu.
 (3) `unload` lands as real code in PM1.c, its door *probed*, pinned by a fake engine; the wall
-clock stays owed by `PM2`. Plus the one new seam: `PIBAR_LOCAL_HOSTS`.
+clock is measured by `PM2` and recorded in `docs/results.tsv` (release 0.12 s, restore 1.93 s). Plus the one new seam: `PIBAR_LOCAL_HOSTS`.
 
 ## The menu, and what each row does
 
@@ -158,5 +158,5 @@ skips the ports the legs declare, so a leg is never refused for its own existenc
 
 ## Not PM1.d's
 
-`PM1.e` owns the live leg. `PM2` owns the measured unload wall clock — PM1.c ships
-the path with **no timing claim attached**. `EP1` owns the `:8000` split.
+`PM1.e` owns the live leg. `PM2` measured the wall clock — PM1.c ships
+the path with no timing claim of its own. `EP1` owns the `:8000` split.

@@ -69,8 +69,9 @@ and no overlap; the mode is chosen per call.
     pair, not the word `Splash`: the slow remote arm (`Splash2`) is a legitimate SD, same-box
     `Splash`↔`Splash` is one in both modes, and more arms follow because the engine can unload
     weights on demand — which is what would let any engine serve a delegate without the stop/start
-    #2 orders today. Its first phase is measuring that unload, because nothing here has measured
-    it; the owed rows are `PM1` (the matrix), `SF1` (does a second family earn its keep), `PD1`
+    #2 orders today. The unload is measured (PM2): release 0.12 s (`engine.py release`, POST
+    /v1/memory/release), restore 1.93 s on the next live request — recorded in `docs/results.tsv`;
+    the owed rows are `PM1` (the matrix), `SF1` (does a second family earn its keep), `PD1`
     (the pane debt #14 owes the code), and `HP1` (`hold` and the pen), all in pi-home's roadmap.
 
 17. **EM is the SM session's engine, never a constant — and the loop is provisioned from what the
