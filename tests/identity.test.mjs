@@ -140,6 +140,35 @@ test("the declared row itself passes the pre-flight", async () => {
   assert.equal(r.status, 0, `the main leg was refused:\n${r.stdout}${r.stderr}`);
 });
 
+test("a malformed model row does not shrink the id list the matcher sees", async () => {
+  // `declared_ids` must see every row it can read: a provider whose models array
+  // carries one good row, one unreadable one and one more good row must still hand
+  // the matcher both good ids. The alternative — print only the rows that came
+  // before the error — is a partial list, and the sibling guard would then merge
+  // the two as one model exactly when a misspelled row is present.
+  const broken = join(root, "models-broken.json");
+  writeFileSync(broken, JSON.stringify({
+    providers: {
+      Strata: {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        api: "openai-completions",
+        apiKey: "!$PIBAR_CTL/strata-ctl key --show 8080",
+        models: [
+          { id: MAIN, reasoning: true, input: ["text", "image"] },
+          "not-a-row",
+          { id: SIBLING, reasoning: true, input: ["text", "image"] },
+        ],
+      },
+    },
+  }));
+  serve(SIBLING);
+  const r = await ask({ PIBAR_MODELS_JSON: broken });
+  assert.notEqual(r.status, 0,
+                  `a partial id list merged two declared models:\n${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /not the main leg/, "the refusal did not name what it saw");
+  assert.match(r.stdout, new RegExp(SIBLING), "the refusal did not print the served id");
+});
+
 test("a spelling no declaration names still rides the matcher", async () => {
   serve(SPELLING_DIFFERENT);
   const r = await ask();

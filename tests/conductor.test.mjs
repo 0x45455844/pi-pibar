@@ -1311,6 +1311,38 @@ test("doctor --fix per record: an earlier record's model never leaks into the ne
 
 // ---------------------------------------------------------------- preconditions
 
+test("doctor --fix per record: an earlier record's socket never leaks into the next", async () => {
+  // The socket travels in the record (EM1.e): the restore must read the record's own
+  // socket. A reset that restores the models but not the socket leaves the second
+  // record's restore aimed at the first record's host and port — a stale pin that
+  // speaks for a machine the second record never named. The env default must win.
+  const idA = "r-2026-01-01-000005";
+  const idB = "r-2026-01-01-000006";
+  const OTHER = "127.0.0.2";
+  writeState(idA, {
+    phase: "em_stopped", phase_at: 0, history: [], lease: { holder: "run/999999", expires_at: 1 },
+    timing: {}, log: "", request: { id: idA, role: "reviewer", deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "Splash", host: OTHER, port: String(port + 42), model: EM }, ed: {} },
+  });
+  writeState(idB, {
+    phase: "em_stopped", phase_at: 0, history: [], lease: { holder: "run/999999", expires_at: 1 },
+    timing: {}, log: "", request: { id: idB, role: "reviewer", deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "Splash", model: EM }, ed: {} },
+  });
+  serve(EM);
+
+  const fixed = await pibar(["doctor", "--fix"], { brief: false });
+  assert.equal(fixed.status, 0, fixed.stderr);
+  // Record B carries no socket: the env default must win, the fake engine is reachable
+  // on it, and EM stands — instead of the earlier record's host and port, which is
+  // unreachable (not the fake engine).
+  const logB = readLog(idB);
+  assert.match(logB, /already up on the main leg/,
+    "the empty-socket record probed the earlier record's socket instead of the env default");
+});
+
 test("pre-flight refuses before touching anything, and says why", async () => {
   const cases = [
     { name: "engine down", env: {}, seed: () => serve(""), code: 3, why: /no engine answers/ },

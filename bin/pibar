@@ -170,6 +170,8 @@ ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
 # record, not whatever the previous record happened to write.
 ENV_EM_MODEL="$EM_MODEL"
 ENV_ED_MODEL="$ED_MODEL"
+ENV_HOST="$HOST"
+ENV_PORT="$PORT"
 # The declaration file a leg is resolved from (PM1.a). The same two names
 # `<family>-ctl` resolve, restated here so `pibar help` prints the
 # default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
@@ -586,12 +588,15 @@ declared_ids() {
 import json, sys
 try:
     doc = json.load(open(sys.argv[1]))
+    providers = doc.get("providers") or {}
+    for prov in providers.values():
+        if not isinstance(prov, dict):
+            continue
+        for row in prov.get("models") or []:
+            if isinstance(row, dict) and row.get("id"):
+                print(row["id"])
 except Exception:
-    doc = {}
-for prov in (doc.get("providers") or {}).values():
-    for row in prov.get("models") or []:
-        if row.get("id"):
-            print(row["id"])' "$MODELS_JSON" 2>/dev/null)
+    pass' "$MODELS_JSON" 2>/dev/null)
     DECLARED_IDS_READ=1
   fi
   printf '%s\n' "$DECLARED_IDS"
@@ -2829,6 +2834,8 @@ cmd_doctor() {
     ED_MODEL="$ENV_ED_MODEL"
     EM_PROVIDER="$PROVIDER"
     ED_PROVIDER="$PROVIDER"
+    HOST="$ENV_HOST"
+    PORT="$ENV_PORT"
     if "$PY" "$LIB/state.py" stale "$file"; then
       ID=$(basename "$file" .json)
       STATE_FILE="$file"
