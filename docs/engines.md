@@ -31,7 +31,7 @@ Each engine is declared at one tier; higher tiers contain lower ones.
 | tier | what the loop can do | today |
 |---|---|---|
 | 0 readable | key resolution; `/v1/models` (the served id); `/status` — busy or absent; the leg gates + accept lines | the remote arm (`Splash2`), HTTP-only engines |
-| 1 restart | tier 0 + the family ctl's `up`/`stop`/`restart` — the EM stop/RAM-wait/ED-load/EM-restore machinery | a local splash engine (this box), a strata engine |
+| 1 restart | tier 0 + the family ctl's `up`/`stop`/`restart` — the EM stop/RAM-wait/ED-load/EM-restore machinery | a strata engine; a local splash engine (this box), which is also tier 3 |
 | 3 cache-aware | tier 1 + persistent-cache semantics: what survives a restart of the same model | splash on this box (advisory — never a gate) |
 
 Tier 2 (the release door) is retired: no declaration declares a door, an engine cannot release
