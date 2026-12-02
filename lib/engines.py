@@ -7,8 +7,10 @@ the same rule, so pibar, pi and the launchers read one `engines.json` the way th
 read one `models.json`. This file resolves that declaration and nothing else: no
 state, no engine verb, no probe, nothing written.
 
-The tiers (docs/engines.md): 0 readable, 1 restart-capable, 3 cache-aware
-(advisory). `family` decides which ctl the loop shells for the EM-side verbs;
+The tiers (docs/engines.md): 0 readable, 1 restart-capable, 3 cache-aware —
+tier 3 decides the arms (R3): `return` is offered only with a cache that
+survives the swap, and refused without it. `family` decides which ctl the loop
+shells for the EM-side verbs;
 `tier` is the ceiling of what the loop may do with the provider's engine. The
 release door is retired: a declared door is a stale-able copy of a fact the engine
 answers, and the stop transition has no door to declare — a row declaring one is
