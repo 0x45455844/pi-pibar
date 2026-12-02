@@ -554,7 +554,9 @@ em_ctl() { # the family's ctl -> the absolute path; non-zero when the family is 
 }
 
 # The engines spell the same weights differently, so "is this the model I asked
-# for?" is answered on family and quant, not on the whole string.
+# for?" has a fallback that reads family and quant, not the whole string. It is a
+# FALLBACK: `sig` is two families by keyword times a quant, so it is blind by
+# construction to two rows that share a family and a quant.
 sig() {
   local s
   s=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
@@ -563,7 +565,49 @@ sig() {
   case "$s" in *q4*) printf q4 ;; *q6*) printf q6 ;; *q8*) printf q8 ;; *) printf '?' ;; esac
   printf '\n'
 }
-same_weights() { [ -n "$1" ] && [ "$(sig "$1")" = "$(sig "$2")" ]; }
+
+# Every model id the declaration names. Two of them are two models BY DECLARATION,
+# which is a fact the matcher cannot outweigh and does not need a provider name to
+# know. Cached per process: the matcher is asked on every port check and the file
+# does not move inside one request; an unreadable declaration yields no ids, which
+# leaves the matcher exactly as it was.
+DECLARED_IDS=""
+DECLARED_IDS_READ=""
+declared_ids() {
+  if [ -z "$DECLARED_IDS_READ" ]; then
+    DECLARED_IDS=$("$PY" -c '
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1]))
+except Exception:
+    doc = {}
+for prov in (doc.get("providers") or {}).values():
+    for row in prov.get("models") or []:
+        if row.get("id"):
+            print(row["id"])' "$MODELS_JSON" 2>/dev/null)
+    DECLARED_IDS_READ=1
+  fi
+  printf '%s\n' "$DECLARED_IDS"
+}
+declared_id() { declared_ids | grep -qxF -- "$1"; }
+
+# asked served -> 0 when the port answers the model the leg asked for.
+#
+# VERBATIM first: one socket answers one id, and the ids a leg and a port exchange
+# are the same string on every engine measured here. Then the family/quant matcher,
+# for the case it exists — an engine that spells its own weights differently from
+# anything declared. What the matcher may NOT do is merge two declared rows: a box
+# whose second model is a sibling finetune of the first (same family, same quant)
+# sigs identically, and the exit rule would have printed "EM is already up on the
+# main leg" over a port serving the sibling. A false proof at the one line the gate
+# reads is worse than a refusal, and the refusal names both ids.
+same_weights() { # asked served
+  [ -n "$1" ] && [ -n "$2" ] || return 1
+  [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" \
+    = "$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" ] && return 0
+  declared_id "$1" && declared_id "$2" && return 1
+  [ "$(sig "$1")" = "$(sig "$2")" ]
+}
 
 # Decided 13: one provider name for both legs, so the ONLY control that says
 # which box served a round is this line. The pid is the local serve process:

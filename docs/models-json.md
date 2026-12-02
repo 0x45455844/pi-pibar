@@ -83,7 +83,7 @@ conductor. A new provider is a declaration; a quirk lands at one of these:
 |---|---|---|
 | key | `key_of()` → `splash-ctl key --show $PORT` | `lib/leg.py key --provider P` runs the provider's own `apiKey` command |
 | host/port | `$HOST`/`$PORT` globals, default `127.0.0.1` | the provider's `baseUrl`, literal preserved (`localhost` ≠ `127.0.0.1`) |
-| identity | `sig()`/`same_weights()` — `flash-next\|27b\|other` × `q4\|q6\|q8\|?` | per-provider matcher; a provider declaring one model confirms on the row the engine reports |
+| identity | `sig()`/`same_weights()` — `flash-next\|27b\|other` × `q4\|q6\|q8\|?` | verbatim id first; `sig()` only for a side the declaration names no row for — two declared ids are two models, and a provider declaring one model confirms on the row the engine reports |
 | liveness | `engine.py busy` reads `/status` → `active_requests`/`admission`/`scheduler` | `idle \| busy \| unknown`; only `busy` refuses |
 
 The declaration file is the door to every leg: `models.json` for the provider's triple,
