@@ -224,10 +224,16 @@ test("the default leg records its own provider, host, port, and the model it ask
 
   assert.equal(s.engine.em.provider, "Splash");
   assert.equal(s.engine.ed.provider, "Splash");
-  // The DECLARED triple, from tests/fixtures/models.json — the same file pi reads to reach
-  // the provider, so the record and the session's own route cannot name different doors.
-  assert.equal(s.engine.em.host, "localhost", "the host is the declaration's, verbatim");
-  assert.equal(s.engine.em.port, 8100);
+  // The EM side is the socket the conductor DRIVES. It comes from the declaration —
+  // the same file pi reads to reach the provider — and an explicit
+  // `PIBAR_HOST`/`PIBAR_PORT` is the operator's seam over that, because a detached
+  // one-shot is handed PATH and HOME and nothing else: had the record pinned the
+  // declared door while the seam drove another, `ask` and `run` would have stopped two
+  // different engines, which is this suite's own harm sentence read against the main
+  // leg. EM1.e: the record carries the RESOLVED pair. ED keeps the declared triple —
+  // there is no seam for a leg this conductor does not drive.
+  assert.equal(s.engine.em.host, "127.0.0.1", "the host is the seam's, verbatim");
+  assert.equal(s.engine.em.port, port, "the port is the socket the verbs drive");
   assert.equal(s.engine.ed.host, "localhost");
   assert.equal(s.engine.ed.port, 8100);
 
@@ -238,7 +244,7 @@ test("the default leg records its own provider, host, port, and the model it ask
 
   // Both legs, printed at the moment of the ask, beside the door each one is declared on.
   const log = readLog(id);
-  assert.match(log, new RegExp(`legs  EM Splash/${re(EM)} @ localhost:8100`));
+  assert.match(log, new RegExp(`legs  EM Splash/${re(EM)} @ 127\\.0\\.0\\.1:${port}`));
   assert.match(log, new RegExp(`ED Splash/${re(ED)} @ localhost:8100`));
   // PM1.c: the pair EM=Splash ED=Splash is ONE socket, so the transition is the swap the box
   // has always done, and the quiet-leg warning — "pibar drives no engine on this leg" — is the
@@ -260,7 +266,7 @@ test("--ed-provider names the delegate's provider, and the record carries two po
   assert.equal(s.engine.ed.provider, "OMLX");
   assert.equal(s.engine.em.provider, "Splash", "the main leg is still the box's engine");
   assert.equal(s.engine.ed.port, edPort);
-  assert.equal(s.engine.em.port, 8100);
+  assert.equal(s.engine.em.port, port, "the main leg is the socket the conductor drives");
   assert.notEqual(s.engine.ed.port, s.engine.em.port,
     "one port written into both legs is the fiction this task exists to end");
   assert.equal(s.engine.ed.host, "localhost");
@@ -370,7 +376,12 @@ test("status prints each leg's own triple, so the record is readable without a J
   const id = requestId(asked.stdout);
   const st = await pibar(["status"]);
   assert.equal(st.status, 0, st.stderr);
-  assert.match(st.stdout, new RegExp(`EM\\s+Splash/${re(EM)} @ localhost:8100`));
+  // The EM socket is the one the conductor DRIVES, not the one the fixture's baseUrl
+  // happens to spell: `PIBAR_HOST`/`PIBAR_PORT` are the operator's seam and win, the
+  // record pins the resolved pair, and every one-shot verb obeys the record (EM1.e).
+  // Pinning the declared `localhost:8100` here was pinning a record and a verb about
+  // two different engines — which is the disagreement this commit removes.
+  assert.match(st.stdout, new RegExp(`EM\\s+Splash/${re(EM)} @ 127\\.0\\.0\\.1:${port}`));
   // The model is OMLX's OWN declared row: an unnamed model comes from the declaration, so
   // what `status` prints is a pair that was declared together, not a box default pasted onto
   // someone else's engine.

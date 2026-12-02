@@ -478,7 +478,7 @@ triple_field() { # k=v-lines, field -> the value (empty when the line is absent)
 # field holds the id the engine SERVED, which is the same weights under the engine's
 # own spelling.
 use_recorded_models() { # reads the open request; no-op when it names no model
-  local asked_em asked_ed rec_em rec_ed
+  local asked_em asked_ed rec_em rec_ed rec_host rec_port
   asked_em=$(st engine.em.model)
   [ -n "$asked_em" ] && EM_MODEL="$asked_em"
   asked_ed=$(st engine.ed.model)
@@ -492,6 +492,13 @@ use_recorded_models() { # reads the open request; no-op when it names no model
   # before EM1.d names no family: the file is the fallback, and every verb re-resolves
   # it through the standard em_family() path.
   EM_FAMILY=$(st engine.em.family)
+  # EM1.e: the SOCKET travels with the record the way both models and the family do.
+  # A launchd one-shot is handed PATH and HOME and nothing else, so a record whose EM
+  # lives on a socket other than the box default would have had its `stop`, its `up`
+  # and its restore aimed at the default — an engine verb aimed at a server this leg
+  # never named. A record written before the ask pinned a socket keeps the default.
+  rec_host=$(st engine.em.host); [ -n "$rec_host" ] && HOST="$rec_host"
+  rec_port=$(st engine.em.port); [ -n "$rec_port" ] && PORT="$rec_port"
   # The one source besides the record is the session's own env, read in the config
   # block. If either side is missing, there is no EM to bring back or to land on — say
   # so HERE, in the reader every verb goes through, not in the verb that would guess.
@@ -2287,6 +2294,22 @@ cmd_ask() {
   local em_host em_port ed_host ed_port
   em_host=$(triple_field "$em_trip" host); em_port=$(triple_field "$em_trip" port)
   ed_host=$(triple_field "$ed_trip" host); ed_port=$(triple_field "$ed_trip" port)
+  # THE SOCKET TRAVELS WITH THE EM, NOT WITH THE BOX. `$HOST`/`$PORT` are what every
+  # EM-side verb and probe reads — `cmd_stop`, `cmd_up`, `cmd_restart`, `serve_pid`,
+  # and the pre-flight's `served_id` — and their default is this box's first engine.
+  # A session declared on another socket therefore had its pre-flight, its stop and
+  # its restore aimed at an engine it never named, while its own record wrote the
+  # declared triple: the record and the verbs disagreed about which machine a leg is
+  # on, which is the one disagreement this file keeps refusing elsewhere. An explicit
+  # `PIBAR_HOST`/`PIBAR_PORT` stays the operator's seam and wins; the declaration
+  # answers whenever the seam says nothing.
+  [ -n "${PIBAR_HOST:-}" ] || HOST="$em_host"
+  [ -n "${PIBAR_PORT:-}" ] || PORT="$em_port"
+  # And the record pins THAT socket, not the one the file happened to name: the
+  # one-shot verbs obey the record (EM1.e), so a record that pinned the declaration
+  # while the seam drove something else would be a statement about a port nothing
+  # drives. The accept line, the `legs` line and every later verb now read one value.
+  em_host="$HOST"; em_port="$PORT"
 
   # Held means a human decided pibar is the problem. A dry run is NOT the exception it was:
   # since T4b.3c3 it runs the repo's gate and writes a handoff, so it is a verb like every
