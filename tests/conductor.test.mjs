@@ -1034,7 +1034,7 @@ test("EM1.d: a restart round driven off the session-driven EM shells the session
     },
   }));
   serve(sessionEM);
-  const asked = await pibar(["ask"], { env: {
+  const asked = await pibar(["ask", "--mode", "forward"], { env: {
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,
@@ -1056,6 +1056,72 @@ test("EM1.d: a restart round driven off the session-driven EM shells the session
   assert.match(text, /strata-ctl stop /, "the restart leg stopped EM through strata-ctl");
   assert.match(text, /strata-ctl up /, "the restore started EM through strata-ctl");
   assert.equal(served(), sessionEM, "the box ends on the session's EM");
+});
+
+test("EM1.e: a cacheless EM is refused `--mode return`, naming the forward arm", async () => {
+  // R3: the cache decides the arms. A tier-1 EM (Strata) declares no cache that
+  // survives the swap, so `return` — which resumes the SM session on that cache —
+  // is refused here, before the record exists and before any probe. Forward is the
+  // arm this EM offers.
+  const modelsFile = join(root, "strata-models.json");
+  const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
+  writeFileSync(modelsFile, JSON.stringify({
+    providers: {
+      Strata: {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        api: "openai-completions",
+        apiKey: `!$PIBAR_CTL/strata-ctl key --show ${port}`,
+        models: [{ id: sessionEM, reasoning: true, input: ["text", "image"] }],
+      },
+    },
+  }));
+  serve(sessionEM);
+  const r = await pibar(["ask", "--mode", "return"], { env: {
+    PI_PROVIDER: "Strata",
+    PI_MODEL: sessionEM,
+    PIBAR_MODELS_JSON: modelsFile,
+    PIBAR_ED_MODEL: "qwen3.8-27b-unsloth-ud-q6_k_xl",
+  }});
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /tier 1/);
+  assert.match(r.stderr, /no cache that survives the swap/);
+  assert.match(r.stderr, /--mode forward/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
+  assert.deepEqual(callsText().trim(), "", "a refused ask asked no engine verb");
+});
+
+test("EM1.e: a cacheless EM's none leg is refused `--mode return` too — forward or none, not the cache arm", async () => {
+  // The none transition drives no verb and leaves EM standing, but the mode is the
+  // same question everywhere: return needs a cache that survives the swap, and a
+  // cacheless EM offers forward-only. The none leg is not an exception.
+  const modelsFile = join(root, "strata-models.json");
+  const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
+  writeFileSync(modelsFile, JSON.stringify({
+    providers: {
+      Strata: {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        api: "openai-completions",
+        apiKey: `!$PIBAR_CTL/strata-ctl key --show ${port}`,
+        models: [{ id: sessionEM, reasoning: true, input: ["text", "image"] }],
+      },
+      Splash2: {
+        baseUrl: "http://10.0.0.2:8100/v1",
+        api: "openai-completions",
+        apiKey: "!$PIBAR_CTL/splash-ctl key --show 8100",
+        models: [{ id: "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL", reasoning: true, input: ["text", "image"] }],
+      },
+    },
+  }));
+  serve(sessionEM);
+  const r = await pibar(["ask", "--mode", "return", "--ed-provider", "Splash2"], { env: {
+    PI_PROVIDER: "Strata",
+    PI_MODEL: sessionEM,
+    PIBAR_MODELS_JSON: modelsFile,
+    PIBAR_ED_MODEL: "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL",
+  }});
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /no cache that survives the swap/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
 });
 
 test("EM1.d: a tier-0 EM is refused at ask for a verb-needing transition, naming `stop`", async () => {
@@ -1111,7 +1177,7 @@ test("SPLASH_CMD is NOT exported for a non-splash family", async () => {
     },
   }));
   serve(sessionEM);
-  const asked = await pibar(["ask"], { env: {
+  const asked = await pibar(["ask", "--mode", "forward"], { env: {
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,

@@ -63,6 +63,11 @@
 #   conductor cannot bring back up is not a leg, it is a box left without an engine.
 #   --ed-model is what the ED verbs target, and `run` still replaces `engine.ed.model` with
 #   the id the engine actually served, beside `engine.ed.resolved_from=/v1/models`.
+#   --mode return|forward: the resume after the leg. `return` resumes the parent session
+#   on its cache, so `ask` offers it only to an EM that declares a cache that survives the
+#   swap (tier 3, engines.json) — a cacheless EM answers `--mode forward` (a fresh SM at
+#   the end) or the none leg, and `ask` refuses `return` naming the missing capability
+#   (R3). The role gate is separate: only the reviewer may go forward.
 #
 # Schema B (docs/decisions.md rulings 11/13): the DEFAULT leg is BOTH legs on the session's
 # provider — one server, weights swapped. EM is the SM session's engine (whatever weights
@@ -2312,6 +2317,19 @@ cmd_ask() {
       esac ;;
   esac
 
+  # R3 — the cache decides the arms: `return` resumes the SM session on its cache, so
+  # it is offered only when the EM declares a cache that survives the swap (tier 3 —
+  # docs/engines.md). An EM that declares none offers forward-only: a fresh SM at the
+  # end, no cache needed. Refused here, at the keyboard, before the record exists and
+  # before any probe — the mode is the caller's, and this refusal is the reason it is not.
+  if [ "$mode" = return ] && [ "${EM_TIER:-}" != 3 ]; then
+    echo "pibar ask: EM declares tier ${EM_TIER:-?} — no cache that survives the swap (engines.json," >&2
+    echo "  provider $em_provider) — and 'return' needs that cache: a forward leg is a fresh SM at the" >&2
+    echo "  end and needs none. This EM offers --mode forward (or the none leg on another box)." >&2
+    echo "  Nothing was written, no handoff was composed, and no engine was asked." >&2
+    return 2
+  fi
+
   # The gates split with what the transition DOES. The BOX gates are all true of the machine
   # rather than of the leg — one live session, EM idle, the engine's own port live and serving
   # the EM model — and they exist to protect a stop, so they run for `restart` AND `stop`: a leg
@@ -3253,7 +3271,7 @@ usage() {
   # THE RANGE IS THE HEADER. A line added to the block above moves the last line of the verb
   # list, and `pibar help` then stops mid-sentence with no error anywhere — the cut is what
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
-  sed -n '4,65p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,71p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

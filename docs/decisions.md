@@ -86,7 +86,7 @@ and no overlap; the mode is chosen per call.
     triple, the port's answer at ask time, pinned in the record — so EM is EM per session and
     nothing anywhere names a weight. The ping-pong between sessions and models is engine-agnostic
     by the same ruling: an engine offers a tier — readable (0), restart-capable (1),
-    cache-aware (3, advisory — persistent-cache semantics, nothing checks it) — and the loop
+    cache-aware (3 — persistent-cache semantics; the cache decides the arms — return is refused without it, R3) — and the loop
     provisions from the tier, shelling
     the engine's own ctl (`splash-ctl`, `strata-ctl`, …), never a hardcoded verb. The three
     delegate ways — same-box restart, same-box forward-only (fresh SM on EM at the end), and

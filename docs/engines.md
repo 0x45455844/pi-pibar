@@ -32,15 +32,19 @@ Each engine is declared at one tier; higher tiers contain lower ones.
 |---|---|---|
 | 0 readable | key resolution; `/v1/models` (the served id); `/status` — busy or absent; the leg gates + accept lines | the remote arm (`Splash2`), HTTP-only engines |
 | 1 restart | tier 0 + the family ctl's `up`/`stop`/`restart` — the EM stop/RAM-wait/ED-load/EM-restore machinery | a strata engine; a local splash engine (this box), which is also tier 3 |
-| 3 cache-aware | tier 1 + persistent-cache semantics: what survives a restart of the same model | splash on this box (advisory — never a gate) |
+| 3 cache-aware | tier 1 + persistent-cache semantics: what survives a restart of the same model | splash on this box — the cache decides the arms (R3) |
 
 Tier 2 (the release door) is retired: no declaration declares a door, an engine cannot release
 its weights through pibar, and no `weights`/`release` question exists. The stop transition
 asks nothing of either leg — the derivation reads only the declarations and the seam.
 
-Tier 3 is advisory — the SM return benefits from it, it never blocks a leg, and nothing checks
-it today. A declared row that is not an integer in 0, 1 or 3 is refused by name at the ask,
-never silently tiered.
+Tier 3 decides the arms (R3): an EM that declares a cache that survives the swap offers
+`return` — SM resumes on its cache. An EM that declares nothing offers forward-only — a
+fresh SM at the end, no cache needed. The cache gate is the mode, not the transition: the
+`none` leg is still offered to a cacheless EM, but `--mode return` is refused at the ask
+naming the missing capability. The rest of the tier is advisory — it never blocks a leg. A
+declared row that is not an integer in 0, 1 or 3 is refused by name at the ask, never
+silently tiered.
 
 An engine that lacks a tier is not refused for its own existence; the transition is *derived
 from the pair* (`same_engine`, `same_box`) exactly as PM1.c shipped, and a pair whose EM pibar
