@@ -1079,8 +1079,8 @@ test("SPLASH_CMD is exported for a splash EM, from the record's pin", async () =
   // The job's SPLASH_CMD contract is splash-only: job_path_from_state reads engine.bin
   // from the record and exports it ONLY when the family is splash — a non-splash family's
   // ctl resolves no bare binary, so it gets no export (bin/pibar job_path_from_state).
-  // Asserted on the ctl's recorded env, not on the shell: every EM-side ctl call in the
-  // round must see the record's own pin.
+  // Asserted on the ctl's recorded env, not on the shell: every EM-side ctl call that
+  // recorded its env must see the record's own pin.
   const asked = await pibar(["ask"], { env: { SPLASH_CMD: "" } });
   assert.equal(asked.status, 0, asked.stderr);
   const id = requestId(asked.stdout);

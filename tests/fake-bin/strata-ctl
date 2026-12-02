@@ -8,7 +8,8 @@
 #
 # Env the suite sets (same shape as fake-bin/splash-ctl):
 #   FAKE_STATE   directory holding <port> (served id, empty = down) and `busy`
-#   FAKE_CALLS   file every argv is recorded in, under the `strata-ctl` prefix (no env)
+#   FAKE_CALLS   file every argv is recorded in, under the `strata-ctl` prefix; the
+#                SPLASH_CMD env rides on a separate `strata-env` line
 #   FAKE_UP_GATE when set to a path, up/restart BLOCK until that file exists —
 #                the suite freezes a swap at an exact moment with it
 #   FAKE_NO_LOADING_MARK  `up` blocks on the gate WITHOUT claiming to load
