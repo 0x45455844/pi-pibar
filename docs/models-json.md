@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
-     At 74 / 3.9 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 91 / 5.1 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # models.json — who writes, and whether the swap needs a writer at all
 
@@ -73,3 +73,19 @@ Then:
 - **Swaps happen between sessions only.** The scout registers live at
   `session_start`; forward-only means nothing swaps mid-session, so no
   registration goes stale.
+
+## The seam map (where a quirk attaches)
+
+The four seams where a provider's quirk attaches — exactly four, never a branch in the
+conductor. A new provider is a declaration; a quirk lands at one of these:
+
+| seam | before | after |
+|---|---|---|
+| key | `key_of()` → `splash-ctl key --show $PORT` | `lib/leg.py key --provider P` runs the provider's own `apiKey` command |
+| host/port | `$HOST`/`$PORT` globals, default `127.0.0.1` | the provider's `baseUrl`, literal preserved (`localhost` ≠ `127.0.0.1`) |
+| identity | `sig()`/`same_weights()` — `flash-next\|27b\|other` × `q4\|q6\|q8\|?` | per-provider matcher; a provider declaring one model confirms on the row the engine reports |
+| liveness | `engine.py busy` reads `/status` → `active_requests`/`admission`/`scheduler` | `idle \| busy \| unknown`; only `busy` refuses |
+
+The declaration file is the door to every leg: `models.json` for the provider's triple,
+`engines.json` beside it for the capabilities (family, tier). Each leg resolves its own
+triple from that file; `ask` and every later verb read the record, never the air.

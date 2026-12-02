@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 131 / 9.4 KB → ok: a new ruling or a new
+     anyone changing how a leg is asked or ended. At 140 / 10.0 KB → ok: a new ruling or a new
      number pays in the same edit, and the number's home is `results.tsv`, not this file.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -67,15 +67,18 @@ and no overlap; the mode is chosen per call.
     it and stay up. It prices a SWAP, never a review: `AGENTS.md`'s threshold still decides
     whether a round happens, so a small diff that moves a secret is reviewed inline.
 
-16. **Any provider in `models.json` may be SM or SD.** The conductor's leg is a provider/port
-    pair, not the word `Splash`: the slow remote arm (`Splash2`) is a legitimate SD, same-box
-    `Splash`↔`Splash` is one in both modes, and more arms follow because a clean stop is the
-    honest transition — EM stops, ED's owner starts ED on ED's own socket, EM restarts on every
-    exit path, and no release is needed to free the box. (The `unload` release path was retired:
-    PM2 measured release 0.12 s and restore 1.93 s before the retire — recorded in
-    `docs/results.tsv`, kept as history.) The owed rows are `PM1` (the matrix), `SF1` (does a
-    second family earn its keep), `PD1` (the pane debt #14 owes the code), and `HP1`
-    (`hold` and the pen), all in pi-home's roadmap.
+16. **A leg is a provider/port pair, not the word `Splash`.** EM and ED are each resolved
+    from their declaration and the transition is derived from the pair — same socket →
+    `restart` (verb-for-verb identical); another engine on this box → `stop` (EM stops, ED
+    answers on its own triple, EM restarts on every exit path); another box → `none` (EM does
+    not move). EM is taken from the session that asks — never a constant — pinned in the
+    record, and every later verb reads the record, never the box. Three invariants keep the
+    matrix from rotting: a provider declares capabilities (`key_cmd`, `host`/`port`,
+    `can_restart`, `driven_by`, `identity`, `liveness`) — never an enumerated pair in code;
+    the transition is recorded per request and the exit rule reads the record, never the box;
+    a refusal names what is missing — the box or the verb pibar cannot drive — not the port.
+    Two live legs, return and forward (r-2026-12-02-131129, r-2026-12-02-131812), both valid,
+    with rows in `results.tsv`, are the proof.
 
 17. **EM is the SM session's engine, never a constant — and the loop is provisioned from what the
     engine offers, never from an engine name.** The review loop takes EM from the session that
