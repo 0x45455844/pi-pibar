@@ -15,7 +15,7 @@
     "",
     "`family` decides which ctl the loop shells; `tier` is the ceiling of what the loop may do",
     "with the provider's engine. Tier 3 (persistent cache) decides the arms (R3): return is refused without it;",
-    "the rest of the tier is advisory — nothing else checks it."
+    "the rest of the tier is advisory — nothing else reads the cache."
   ],
   "engines": {
     "Splash": {
