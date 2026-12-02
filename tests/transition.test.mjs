@@ -3,8 +3,10 @@
  *
  * The design is docs/transition.md and the gate is its last section, all three clauses:
  *
- *   1. a `none` leg logs ZERO engine verbs and leaves EM untouched — asserted on
- *      the fake ctl's call log (`cmd=` lines), not on the prose of a log line;
+ *   1. a `none` leg logs ZERO engine verbs and leaves EM untouched; a `stop` leg issues
+ *      exactly the EM verbs the restart path drives — stop EM, then up EM — against the
+ *      box's port and never against ED's — asserted on the fake ctl's call log (`cmd=`
+ *      lines), not on the prose of a log line;
  *   2. the row-1 swap is pinned VERB FOR VERB identical to today, so a regression there is a
  *      test failure and not a dead engine;
  *   3. a pair whose EM pibar cannot stop is refused naming `stop`, before any engine verb.
@@ -150,7 +152,6 @@ function env(over = {}) {
     PI_MODEL: EM,
     PIBAR_ED_MODEL: ED_REMOTE,
     PIBAR_POLL_S: "1",
-    PIBAR_IDLE_WAIT_S: "2",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
     PIBAR_READY_S: "4",
@@ -296,6 +297,66 @@ test("a `none` leg issues no verb of any kind and leaves EM exactly where it was
   assert.match(log, /RESUME  pi --session sess-parent-1/);
 });
 
+// ---------------------------------------------------------------- a stop leg
+
+test("a `stop` leg stops EM, runs on ED's own triple, and restores EM — verb for verb", async () => {
+  // The transition ST1.c replaces unload with: EM stops clean (the restart path's first
+  // verb), ED answers on its own socket (its owner started it; pibar starts nothing), the
+  // leg runs against ED's RECORDED triple, and the exit rule brings EM back.
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  const base = readState(id);
+  assert.equal(base.engine.em.transition, "stop");
+  assert.equal(base.engine.ed.port, edLocalPort, "the leg did not record ED's declared port");
+
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  const state = readState(id);
+
+  // THE CLAUSE, asserted on the ctl's call log: the same EM stop verb the restart path drives
+  // (one stop), the EM restore on the exit rule (one up), and NO verb at all against ED's port.
+  assert.deepEqual(ctlCalls(), [
+    `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${emPort} MODEL=${EM}`,
+  ], "a stop leg issued a verb the transition does not own — or missed its EM restore");
+  assert.equal(served(emPort), EM, "the main leg is not back after the exit rule");
+  assert.equal(state.engine.ed.model, ED_LOCAL, "ED's id is not the id ED's own triple served");
+  assert.equal(state.engine.ed.resolved_from, "/v1/models");
+  assert.equal(state.phase, "done");
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+});
+
+test("a `stop` leg refuses a busy EM at `ask`, before the box gates let anything through", async () => {
+  // The box gate exists to protect the engine stop; a leg that stops EM under a mid-turn
+  // clamps the same stop the restart leg refuses. Nothing is stopped, nothing is composed.
+  writeFileSync(join(stateDir, `busy-${emPort}`), "one request in service");
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
+  assert.equal(asked.status, 4, `a busy EM was accepted: ${asked.stdout}${asked.stderr}`);
+  assert.match(readLog(requestId(asked.stdout)), /not idle/);
+  assert.deepEqual(ctlCalls(), [], "a refused stop asked the box for a verb");
+  assert.deepEqual(recorded(), [], "a refused stop wrote a state file");
+});
+
+test("a `stop` leg whose ED is dead at run is refused before EM is stopped", async () => {
+  // The leg gates are asked AGAIN at run — a port changes hands between `ask` and `run` —
+  // and the check happens BEFORE the first verb: a leg against a dead ED never costs the box
+  // a stopped EM.
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  writeFileSync(join(stateDir, String(edLocalPort)), "");
+
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 1, "a leg against a dead ED stopped EM anyway");
+  const log = readLog(id);
+  assert.match(log, /LEG-GATE FAIL  no door answers with an id on 127\.0\.0\.1:/);
+  assert.deepEqual(ctlCalls(), [], "a dead-ED stop leg issued an engine verb");
+  assert.equal(served(emPort), EM, "a refused stop leg stopped EM");
+  assert.equal(readState(id).phase, "failed");
+});
+
 test("a manual `pibar restore` on a quiet record still issues no verb", async () => {
   // The exit rule is ONE rule with three paths, and `restore` is the path a human walks at 2 a.m.
   // If it re-derived the transition from the box it would find an engine standing on the main leg
@@ -369,7 +430,7 @@ test("a record naming a transition this file does not know refuses, and touches 
   assert.notEqual(restored.status, 0, "an unknown transition was accepted");
   const log = readLog(id);
   assert.match(log, /EM IS NOT RESTORED: the record names a transition this file does not know \(teleport\)/);
-  assert.match(log, /pibar knows restart, unload and none, and it will not guess with an engine/);
+  assert.match(log, /pibar knows restart, stop and none, and it will not guess with an engine/);
   assert.equal(ctlCalls().length, before, "an unknown transition still issued an engine verb");
   assert.equal(served(emPort), EM, "an unknown transition moved the main leg");
 });

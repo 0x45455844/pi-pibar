@@ -53,11 +53,11 @@
 #   THE PAIR DERIVES A TRANSITION (PM1.c): `ask` asks `lib/leg.py transition` for the pair and
 #   records the answer in `engine.em.transition`, and every later verb reads THAT, never the
 #   box. `restart` is today's swap (EM stopped, ED loaded on the same port, EM restored);
-#   `unload` releases EM's weights over HTTP, runs the leg against ED's OWN declared triple,
-#   and issues no ctl verb in either direction; `none` runs the leg against another box and
-#   touches nothing local at all. A pair whose EM cannot release its weights is refused at
-#   `ask` naming `unload` — the door is PROBED (`engine.py weights` against EM, a read-only
-#   GET), never declared. EM is still the engine `$CTL/splash-ctl` stops and starts on
+#   `stop` stops EM on `$HOST:$PORT` and runs the leg against ED's OWN declared triple —
+#   ED's owner starts it, and nothing is loaded by pibar; `none` runs the leg against another
+#   box and touches nothing local at all. A pair whose EM pibar cannot stop is refused at
+#   `ask` naming `stop` — the derivation reads only the declarations and the seam, and asks
+#   nothing of the engine. EM is still the engine `$CTL/splash-ctl` stops and starts on
 #   `$HOST:$PORT`, so `--em-provider` other than `$PROVIDER` is still refused: an EM this
 #   conductor cannot bring back up is not a leg, it is a box left without an engine.
 #   --ed-model is what the ED verbs target, and `run` still replaces `engine.ed.model` with
@@ -68,7 +68,8 @@
 # serve it — never a constant), ED the delegate leg. There is no second engine to drive: two
 # do not fit on 128 GB, so the record may now NAME another provider (PM1.b), and the PAIR
 # decides which transition drives it (PM1.c): the verbs still stop and start this box's
-# engine only when the transition is `restart`.
+# engine only when the transition is `restart` or `stop` — `stop` stops EM on the same
+# box for the same reason.
 #
 # The one non-negotiable (Decided 9): on EVERY exit path — success, ED never
 # ready, deadline, SIGKILL — EM is up again and a resume line is printed. TWO
@@ -106,9 +107,6 @@
 #   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
 #   PIBAR_DEADLINE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX  PIBAR_STARTUP_S
 #   PIBAR_READY_S   how long a leg may take to answer /v1/models    120
-#   PIBAR_IDLE_WAIT_S how long the release waits for EM to go idle before
-#                   trying once, before refusing instead of asking at a moment
-#                   the SM is mid-turn   30
 #   PIBAR_SD_START_S how long the SD pane may stay a SHELL before the leg is
 #                   called never-started (the line is typed; pi has to wake up)  60
 #   PIBAR_SD_WARN_S how long before the leg's deadline to warn in-pane           120
@@ -195,10 +193,6 @@ READY_S="${PIBAR_READY_S:-120}"
 # returned. The second live swap wrote `restored` and `done` in the same second the engine
 # died: one probe is a point sample, so this is the second one.
 SETTLE_S="${PIBAR_SETTLE_S:-3}"
-# The one window the unload path waits out: the SM's quiet window between turns. Bounded —
-# a window long enough to wait for a session that never idles is a refusal wearing the same
-# coat, and the release must not be asked while the engine is mid-turn.
-IDLE_WAIT_S="${PIBAR_IDLE_WAIT_S:-30}"
 # How long the guard waits after a terminal `done` before it asks the port. The death it
 # is looking for happens when the RUN job exits, so a probe before that cannot see it.
 VERIFY_S="${PIBAR_VERIFY_S:-5}"
@@ -387,36 +381,16 @@ served_id() { # key [timeout] [host] [port] -> prints the id the engine really s
     --timeout "${2:-5}" 2>/dev/null
 }
 
-# The two door questions of the `unload` transition, both asked of `lib/engine.py` and both
-# answered by the ENGINE. They live apart from `key_of`/`leg_resolve` because they are the only
-# two that MUTATE: `weights` is a read-only GET and `release` is an engine verb, so a caller of
-# the second owns the swap. Neither one guesses: no answer is `unknown` / `unreachable`, never
-# the optimistic word.
-engine_weights() { # host, port, key -> "<word> [detail]"; rc 0 resident, 1 released, 2 restoring, 3 unknown
-  local out rc=0
-  out=$("$PY" "$LIB/engine.py" weights --host "$1" --port "$2" --key "$3" --timeout 5 2>/dev/null) || rc=$?
-  printf '%s' "${out:-unknown no-answer}"
-  return "$rc"
-}
-
-engine_release() { # host, port, key -> "<word> [detail]"; rc 0 released, 1 busy, 2 unreachable, 3 refused
-  local out rc=0
-  out=$("$PY" "$LIB/engine.py" release --host "$1" --port "$2" --key "$3" 2>/dev/null) || rc=$?
-  printf '%s' "${out:-refused no-answer}"
-  return "$rc"
-}
-
 # The transition the PAIR implies, as the `k=v` lines `lib/leg.py` prints. Read-only, like
-# `leg_resolve`: the door fact is handed IN as `--em-weights` because a file that resolves
-# declarations does not open sockets, and the derivation REFUSES (`door-unprobed`, rc 10) when
-# the pair needs the door and nobody probed it. That rc is not a refusal, it is the derivation
-# asking for the probe, and `ask` is the caller that answers it.
-leg_transition() { # em_provider, ed_provider [, door-word] -> k=v lines
+# `leg_resolve`: the derivation reads only the two declarations and the seam, so no fact
+# travels in as a flag — a pair that needs `stop` on a box pibar cannot drive is refused
+# by the derivation itself, before the record exists and before any engine verb.
+leg_transition() { # em_provider, ed_provider -> k=v lines
   local err out rc=0
   err="$HOME_DIR/transition.err"
   mkdir -p "$HOME_DIR" 2>/dev/null || true
   : >"$err" 2>/dev/null || err=/dev/null
-  out=$("$PY" "$LIB/leg.py" transition --em-provider "$1" --ed-provider "$2" ${3:+--em-weights "$3"} \
+  out=$("$PY" "$LIB/leg.py" transition --em-provider "$1" --ed-provider "$2" \
         --file "$MODELS_JSON" 2>"$err") || rc=$?
   if [ "$rc" != 0 ]; then
     log_err "  ! $(head -1 "$err" 2>/dev/null | cut -c1-200)"
@@ -528,7 +502,7 @@ accept_line() { # leg model pid note [host] [port]
   # The provider named here is the provider THIS leg resolved through, not the one
   # the shell defaulted to: Decided 13 makes this line the only control that says
   # which provider served a round, so it may not read from a different source than
-  # the key did. The host and port are the ones the probe ASKED, which for an `unload` or
+  # the key did. The host and port are the ones the accept line is about, which for a `stop` or
   # `none` leg is ED's recorded triple and not the box's socket — a line that said `:8100`
   # about a leg that answered on `:8000` is the split-brain, printed as proof.
   log "ACCEPT  leg=$1 provider=$(leg_provider "$1") model=$2 port=${6:-$PORT} base=${5:-$HOST}:${6:-$PORT} pid=${3:-?} $4"
@@ -647,7 +621,7 @@ bystanders() { # listeners on ports this schema does not own, skipping the ports
 
 # The BOX gates: everything that is true of the machine rather than of the leg, and therefore
 # asked only when the leg is going to CHANGE the machine. `restart` is the only transition that
-# stops a server, so it is the only one these run for; an `unload` or `none` leg is refused by
+# stops a server, so it is the only transitions that stop EM — `restart` and `stop` — these run for; a `none` leg is refused by
 # `leg_gates` instead. The split is not a convenience: the bystander gate refuses a swap over
 # `OTHER_PORTS` = `8080 8000`, and an OMLX leg is DECLARED on `:8000`, so a box-gate that ran
 # for that leg would refuse it for its own existence.
@@ -705,7 +679,7 @@ box_preflight() { # read-only; refuses before anything is stopped
 }
 
 # The LEG gates: everything that is true of the delegate's engine, asked of ED's OWN recorded
-# triple. They run for every leg that does not swap the box (`unload`, `none`), because on
+# triple. They run for every leg that does not swap the box (`stop`, `none`), because on
 # those pibar never starts ED — its owner starts it — so "is ED there" is a question with an
 # answer before the leg is launched and a refusal that costs nothing. The `restart` leg's ED is
 # the box's own port mid-swap, so its gates are the ones `run` already asks after `up`.
@@ -725,7 +699,7 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
   id=$(served_id "$key" 5 "$host" "$port") || id=""
   if [ -z "$id" ]; then
     log "LEG-GATE FAIL  no door answers with an id on $host:$port — /api/status, /status, /v1/models (provider $provider)"
-    log "  pibar does not START ED. On an \`unload\` or \`none\` leg ED's owner starts it, and a leg"
+    log "  pibar does not START ED. On a \`stop\` or \`none\` leg ED's owner starts it, and a leg"
     log "  typed against a port nobody answers is a leg that fails in the pane instead of here."
     return 1
   fi
@@ -1088,7 +1062,7 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
   st_set "sd.window=${SD_WINDOW}-${ID}" "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
   if sd_open "$id"; then
     st_set "sd.target=$SD_TARGET" "sd.launch=$SD_LINE" "sd.started_at=$SD_T0"
-    # The window's line names ED's RECORDED triple, not `$HOST:$PORT`: on a quiet leg the box's
+    # The window's line names ED's RECORDED triple, not `$HOST:$PORT`: on a non-swap leg the box's
     # socket is a different engine, and a log line that printed it named the wrong machine as
     # the place the leg ran.
     local ed_host ed_port
@@ -1186,15 +1160,15 @@ exit_rule() { # reason, terminal phase (done|failed)
 }
 
 # Which restore this record gets is a fact about the PAIR, written by `ask`, not a fact about
-# the box: `restart` owns the ctl verbs, `unload` owns a proof and no verb, and `none` owns a
-# proof that nothing moved. A rule that asked the port instead of the record is how a remote leg
-# ends up issuing local engine verbs, and `restore_em` is the one place every exit path lands.
+# the box: `restart` and `stop` own the ctl verbs (the same EM verbs, the same proof), and
+# `none` owns a proof that nothing moved. A rule that asked the port instead of the record is
+# how a remote leg ends up issuing local engine verbs, and `restore_em` is the one place every
+# exit path lands.
 restore_em() {
   local how
   how=$(st engine.em.transition)
   case "$how" in
-    restart) restore_em_restart ;;
-    unload)  restore_em_unload ;;
+    restart|stop) restore_em_restart ;;
     none)    restore_em_none ;;
     "")
       # Decided 9 outranks the tidy answer here. A record with no transition was written by a
@@ -1207,7 +1181,7 @@ restore_em() {
       restore_em_restart ;;
     *)
       log "EM IS NOT RESTORED: the record names a transition this file does not know ($how)"
-      log "  pibar knows restart, unload and none, and it will not guess with an engine. The box"
+      log "  pibar knows restart, stop and none, and it will not guess with an engine. The box"
       log "  is yours:  $(cmd_up "$EM_MODEL")"
       return 1 ;;
   esac
@@ -1233,41 +1207,6 @@ restore_em_none() {
     log "  while this leg ran elsewhere. Not mine to fix on a \`none\` leg: pibar drives no verb here."
   fi
   accept_line EM "$id" "$(serve_pid)" "untouched (\`none\` leg: the leg ran on another box)"
-  st_set "engine.em.model=$id"
-  return 0
-}
-
-# `unload`: EM gave its weights back over HTTP and nothing else was done to it. The engine
-# restores them on the NEXT REQUEST, and SM's return IS that request — so this path has no verb
-# to issue and one state to read. `/v1/models` is the wrong place to read it: that route is
-# answered by the frontend from app config and answers with the weights released, so a rule that
-# proved EM with it would report a released engine as restored. `/status` is the only answer.
-restore_em_unload() {
-  local key id weights state
-  key=$(key_of "$EM_PROVIDER")
-  id=$(served_id "$key" 5) || id=""
-  if [ -z "$id" ]; then
-    log "EM IS DOWN on :$PORT — its engine answers neither /v1/models nor the door"
-    log "  start it by hand: $(cmd_up "$EM_MODEL")"
-    return 1
-  fi
-  weights=$(engine_weights "$HOST" "$PORT" "$key")
-  state="${weights%% *}"
-  case "$state" in
-    resident)  log "EM's weights are resident on :$PORT — restored by a request, not by a verb of mine" ;;
-    released)  log "EM's weights are RELEASED on :$PORT — the next request restores them, and I have no reload verb"
-               log "  SM's return is that request; nothing here is stopped and nothing here is loaded." ;;
-    restoring) log "EM's weights are being RESTORED on :$PORT right now — the engine is doing it, not me" ;;
-    *)
-      # The door was there at `ask` — that is what the transition was derived from — and is not
-      # there now. That is not "resident, probably": it is a box whose engine stopped answering
-      # for its own weights mid-leg, and the operator hears it as that.
-      log "EM's engine on :$PORT no longer answers for weights ($weights) — the door was there at ask"
-      log "  EM IS NOT PROVEN: I issue no verb on an \`unload\` leg, so the box is yours to look at:"
-      log "  $(cmd_restart "$EM_MODEL")"
-      return 1 ;;
-  esac
-  accept_line EM "$id" "$(serve_pid)" "weights $state (\`unload\` leg: no verb issued)"
   st_set "engine.em.model=$id"
   return 0
 }
@@ -1388,9 +1327,9 @@ cmd_run() {
   # and from here on the record is what a leg means. What this file drives with verbs is ONE
   # engine — `$PROVIDER` on `$HOST:$PORT` through `$CTL/splash-ctl` — which is why EM is still
   # refused at `ask` when it names another provider: an EM this conductor cannot bring back up
-  # is a box left without an engine, not a leg. ED may name any declared engine, because the two
-  # quiet transitions drive NOTHING: they ask ED over HTTP on its own recorded triple, and a leg
-  # whose key, host and port all came from that one declaration is the point of the whole change.
+  # is a box left without an engine, not a leg. ED may name any declared engine, because ED is asked over HTTP on its own recorded triple
+  # and never through the box's ctl — `none` drives nothing, `stop` drives only the EM side,
+  # and a leg whose key, host and port all came from that one declaration is the point of the whole change.
   # Refused BEFORE the handoff boundary and before the first engine verb, so EM keeps standing
   # and the exit rule prints the resume line like it does for every other refusal.
   local transition rec_em
@@ -1494,7 +1433,7 @@ cmd_run() {
   # the handoff boundary) and differ only in what they do to an engine.
   case "$transition" in
     restart) run_restart_leg; return $? ;;
-    unload|none) run_quiet_leg "$transition"; return $? ;;
+    stop|none) run_quiet_leg "$transition"; return $? ;;
     "")
       log "REFUSED  the record names no transition — \`engine.em.transition\` is empty"
       log "  every record \`ask\` writes since PM1.c carries one, derived from the pair; a record"
@@ -1504,14 +1443,14 @@ cmd_run() {
       return 1 ;;
     *)
       log "REFUSED  the record names a transition this file does not know: $transition"
-      log "  nothing was touched. pibar knows restart, unload and none."
+      log "  nothing was touched. pibar knows restart, stop and none."
       exit_rule "unknown transition ($transition)" failed
       return 1 ;;
   esac
 }
 
 # The `restart` transition: today's swap, VERB FOR VERB — stop EM, wait for the RAM, load ED on
-# the same port, run the leg, stop ED, restore EM. It is a function now so that the two quieter
+# the same port, run the leg, stop ED, restore EM. It is a function now so that both non-swap
 # transitions can share the lease and the handoff boundary above it, and because a pinned verb
 # sequence (tests/transition.test.mjs) is the one thing standing between a future edit and a
 # live swap whose shape changed on nobody's purpose. Not one line of this body was edited.
@@ -1610,69 +1549,48 @@ run_restart_leg() {
   return "$swap_rc"
 }
 
-# The transitions that issue NO ctl verb in either direction: `unload` (EM gives its weights back
-# over HTTP and ED answers on a port pibar did not start) and `none` (ED is another box, and the
-# obligation is to touch nothing local at all). Both run the leg against ED's RECORDED triple —
-# the actual fix of PM1.c, since a probe that read `$HOST`/`$PORT` would ask the box's engine
-# about a leg the box is not serving.
-run_quiet_leg() { # unload | none
-  local how="$1" ed_host ed_port ed_provider ed_asked key rel id rc=0 leg_rc=0 leg_t0
+# `stop` and `none`: the two transitions whose ED is another socket. On both, ED's owner starts
+# it — pibar starts nothing — so ED is asked on its OWN recorded triple and never on the box's.
+# `stop` moves the EM side of the box (the same stop verb the restart path drives), `none`
+# touches nothing at all.
+run_quiet_leg() { # stop | none
+  local how="$1" ed_host ed_port ed_provider ed_asked id rc=0 leg_rc=0 leg_t0 t0 swap_id
   ed_host=$(st engine.ed.host);         [ -n "$ed_host" ]     || ed_host="$HOST"
   ed_port=$(st engine.ed.port);         [ -n "$ed_port" ]     || ed_port="$PORT"
   ed_provider=$(st engine.ed.provider); [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
   ed_asked=$(st engine.ed.model)
-  log "leg  $how — ED $ed_provider/$ed_asked @ $ed_host:$ed_port; EM $EM_PROVIDER on $HOST:$PORT, no \`$CTL\` verb either way"
+  log "leg  $how — ED $ed_provider/$ed_asked @ $ed_host:$ed_port; EM $EM_PROVIDER on $HOST:$PORT"
 
-  if [ "$how" = unload ]; then
-    # The one engine act of this transition, and it is HTTP: the engine keeps serving, nothing
-    # is stopped, and `$CTL/splash-ctl` is never named. The SM is the engine's request-bearer,
-    # so a release timed at a random moment catches whatever turn is in service — the engine
-    # answers 409 and the leg goes nowhere. Wait for the engine to go idle first, then release:
-    # the same word the leg gates refuse on, one probe at a time, bounded by IDLE_WAIT_S.
-    key=$(key_of "$EM_PROVIDER")
-    local waited=0 state=""
-    while :; do
-      # The probe exits 1 when the engine is busy — the word comes BEFORE the exit code,
-      # so the assignment carries it and the case reads the word.
-      state=$("$PY" "$LIB/engine.py" busy --host "$HOST" --port "$PORT" --key "$key" 2>/dev/null)
-      case "${state%% *}" in
-        idle) break ;;
-        unknown) break ;;  # no door: asked, not assumed — the release is the authority
-        *) ;;
-      esac
-      [ "$waited" -ge "$IDLE_WAIT_S" ] && break
-      local remaining=$((IDLE_WAIT_S - waited))
-      local this_sleep=$POLL_S
-      [ "$remaining" -lt "$this_sleep" ] && this_sleep=$remaining
-      sleep "$this_sleep"
-      waited=$((waited + this_sleep))
-    done
-    if [ "${state%% *}" = busy ]; then
-      log "REFUSED  EM is still busy after ${waited}s: $state"
-      log "  the SM is its request-bearer — the leg cannot proceed until it goes idle."
-      log "  Nothing was stopped, nothing was loaded, and no leg was launched."
-      exit_rule "EM refused the release (busy)" failed
-      return 1
-    fi
-    rel=$(engine_release "$HOST" "$PORT" "$key")
-    log "release EM $HOST:$PORT — $rel"
-    if [ "${rel%% *}" != released ]; then
-      log "REFUSED  EM would not give its weights back: $rel"
-      log "  Nothing was stopped, nothing was loaded, and no leg was launched."
-      exit_rule "EM refused the release (${rel%% *})" failed
+  # `stop` only: the port may have changed hands since `ask` — the same rule `run_restart_leg`
+  # applies before its first verb. `none` issues no verb and stands on no port, so it never
+  # refuses for a drift it does not care about.
+  if [ "$how" = stop ]; then
+    swap_id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || swap_id=""
+    if [ -n "$swap_id" ] && ! same_weights "$swap_id" "$EM_MODEL"; then
+      log ":$PORT now serves $swap_id — not the main leg pre-flight checked. Standing down"
+      log "  before any verb of mine; the exit rule decides what the port gets next."
+      exit_rule "port not the main leg" failed
       return 1
     fi
   fi
 
-  # ED's own triple, asked AGAIN: `ask` gated it minutes ago and a port changes hands in between.
-  # This is the gate that catches "ED was never started", which on these two transitions pibar
-  # can wait for but not fix — ED's owner starts it, and starting an engine is not this file's.
+  # ED's own triple, asked AGAIN — and asked BEFORE any verb: `ask` gated it minutes ago and a
+  # port changes hands in between, and stopping EM for a leg against a dead ED is the harm
+  # the leg gates exist to prevent.
   if ! leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_asked"; then
     exit_rule "ED not ready on $ed_host:$ed_port" failed
     return 1
   fi
   id="$LEG_ID"
-  # `ed_ready_s=0` is the truth of this path: nothing was loaded, so nothing was waited for.
+
+  # --- EM down (`stop` only — the restart path's first verb, against the same port) ----------
+  if [ "$how" = stop ]; then
+    t0=$(now)
+    st_phase em_stopped
+    run_cmd "stop EM" "$(cmd_stop)" || { exit_rule "EM stop failed"; return 1; }
+    st_set "timing.em_stop_s=$(dur "$t0")"
+  fi
+
   st_set "engine.ed.model=$id" "engine.ed.resolved_from=/v1/models" "timing.ed_ready_s=0"
   st_phase ed_ready
   st_phase running
@@ -1686,8 +1604,9 @@ run_quiet_leg() { # unload | none
     exit_rule "delegate leg: SD deadline after $(dur "$leg_t0")s" failed
     return 1
   fi
-  # No `stop ED`: ED was never pibar's to stop, and on `unload` the box's engine is still up with
-  # its weights given back. The exit rule reads the transition and issues nothing.
+  # No `stop ED`: ED was never pibar's to stop — its owner started it and its owner stops it,
+  # and the box carries only the EM side of this transition. The exit rule reads the record
+  # and restores EM on every exit path.
   exit_rule "$how complete (SD ${SD_END:-?}, RESULT ${SD_STATE:-none})" done || rc=1
   return "$rc"
 }
@@ -2223,7 +2142,7 @@ cmd_ask() {
   # and the same three verbs to put it back on every exit path. Naming another provider for
   # EM is not "a leg with a different main engine", it is a claim about a box this file cannot
   # bring back up, and a record like that is one `pibar restore` away from an engine verb
-  # aimed at the wrong server. Refused HERE, before the record exists, naming the missing door.
+  # aimed at the wrong server. Refused HERE, before the record exists, naming the missing box.
   if [ "$em_provider" != "$PROVIDER" ]; then
     echo "pibar ask: $em_from $em_provider is refused: EM is the engine this box stops and" >&2
     echo "  starts on $HOST:$PORT through \$CTL/splash-ctl, and pibar drives no other engine yet." >&2
@@ -2286,43 +2205,37 @@ cmd_ask() {
   # the verb is a second opinion about which machine a leg is on, and a second opinion that can
   # disagree with the one that passed the gates.
   #
-  # The derivation is `lib/leg.py`'s and it is read-only, so the door fact travels back in as a
-  # flag and rc 10 (`door-unprobed`) is the derivation ASKING for the probe rather than refusing
-  # — which is what makes an unprobed door a loud failure instead of a quiet assumption. The
-  # probe itself is a GET: `weights` mutates nothing, and that is exactly why `can_unload` is a
-  # fact the engine answers instead of a line in `models.json` that can go stale. A pair whose
-  # EM has no door is refused here, naming `unload`, before the record exists and before any
-  # engine verb: the reason is the missing door, not a missing port (invariant 3).
-  local trans_out transition="" door="" door_line="" trans_rc=0
+  # The derivation is `lib/leg.py`'s and it is read-only: no flag travels in, no probe is
+  # asked, nothing is assumed. A pair that derives `stop` and whose EM is declared on a box
+  # pibar drives no engine is refused here, naming `stop`, before the record exists and before
+  # any engine verb — the reason is the missing box, not a missing port (invariant 3).
+  local trans_out transition="" trans_rc=0
   trans_out=$(leg_transition "$em_provider" "$ed_provider") || trans_rc=$?
-  if [ "$trans_rc" = 10 ]; then
-    door_line=$(engine_weights "$HOST" "$PORT" "$(key_of "$em_provider")")
-    door="${door_line%% *}"
-    log "door    EM $em_provider on $HOST:$PORT answers weights: $door_line"
-    trans_rc=0
-    trans_out=$(leg_transition "$em_provider" "$ed_provider" "$door") || trans_rc=$?
-  fi
   if [ "$trans_rc" != 0 ]; then
     echo "pibar ask: the pair EM=$em_provider ED=$ed_provider is refused — the verdict is the line above" >&2
-    echo "  it names the door that is missing. Nothing was written, no handoff was composed, and" >&2
-    echo "  no engine was asked. Choose another ED, or an EM that can release its weights." >&2
+    echo "  it names what is missing. Nothing was written, no handoff was composed, and" >&2
+    echo "  no engine was asked. Choose another ED, or an EM pibar can stop." >&2
     return 2
   fi
   transition=$(printf '%s\n' "$trans_out" | sed -n 's/^transition=//p' | head -1)
-  door=$(printf '%s\n' "$trans_out" | sed -n 's/^door=//p' | head -1)
   log "transition  $transition — $(printf '%s\n' "$trans_out" | sed -n 's/^reason=//p' | head -1)"
 
-  # The gates split with the transition, because they are gates about DIFFERENT machines. The
-  # BOX gates are all true of the machine rather than of the leg — one live session, no
-  # bystander, EM idle — and they exist to protect a swap that stops a server, so they run only
-  # for `restart`. Running them for an OMLX leg would refuse that leg for its own existence:
-  # `bystanders()` refuses a swap over `OTHER_PORTS` = `8080 8000` and the leg is DECLARED on
-  # :8000. The LEG gates ask ED, on ED's own recorded triple, and they run for both quiet legs.
+  # The gates split with what the transition DOES. The BOX gates are all true of the machine
+  # rather than of the leg — one live session, no bystander, EM idle — and they exist to protect
+  # a stop, so they run for `restart` AND `stop`: a leg that stops EM stops the engine under
+  # every one of those gates exactly like a swap. The bystander gate cannot refuse a `stop` or
+  # an `restart` leg for its own existence: `bystanders()` is passed the ports the legs
+  # declare, and a declared port is that leg's own existence, never a bystander. The LEG gates
+  # ask ED, on ED's own recorded triple, and they run for every leg that is not `restart` —
+  # on `restart` the ED gate is the `run` phase's, after `up`.
   case "$transition" in
     restart)
       box_preflight "$em_port" "$ed_port" || return $? ;;
-    *)
-      log "gates   leg-only ($transition): no engine is stopped, so the box gates do not run"
+    stop)
+      box_preflight "$em_port" "$ed_port" || return $?
+      leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
+    none)
+      log "gates   leg-only (none): no engine is stopped, so the box gates do not run"
       leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
   esac
   leg_preflight "$role" "$task" "$handoff" || return $?
@@ -2330,7 +2243,7 @@ cmd_ask() {
   local key id
   key=$(key_of "$EM_PROVIDER")
   id=$(served_id "$key" 5) || id=""
-  # On `restart` the delegate's id is a PROMISE until `up` has run; on the two quiet legs ED is
+  # On `restart` the delegate's id is a PROMISE until `up` has run; on the two non-swap legs ED is
   # already up and `leg_gates` has accepted its real id, and an acceptance line that said
   # "planned" over a resolved one would be the log contradicting the gate above it.
   [ "$transition" = restart ] &&
@@ -2339,9 +2252,12 @@ cmd_ask() {
   # drives the box on. `pibar status` reads the same fields off the record; this line is where
   # a human sees, before the swap, that the two are not the same box.
   log "legs  EM $EM_PROVIDER/$id @ $em_host:$em_port   ED $ED_PROVIDER/$ed_model @ $ed_host:$ed_port   # declared in $MODELS_JSON"
-  if [ "$transition" != restart ]; then
+  if [ "$transition" = none ]; then
     log "  ! pibar drives NO engine on this leg: $CTL/splash-ctl is not named, ED's owner starts"
     log "    ED, and every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT."
+  elif [ "$transition" = stop ]; then
+    log "  ! pibar drives EM only: $CTL/splash-ctl stops and restarts EM on $HOST:$PORT"
+    log "    every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT. ED's owner starts ED."
   fi
 
   log "plan:"
@@ -2362,15 +2278,14 @@ cmd_ask() {
     log "  brief: NONE — a live call wants --task FILE or --handoff FILE"
   fi
   # The engine half of the plan, per transition. What the verb list WOULD do is a large part of
-  # what a dry run is for, and on the two quiet transitions the honest list contains no verb: a
-  # plan that printed `splash-ctl stop` above an `unload` leg would describe a swap nobody runs.
+  # what a dry run is for, and the lines name exactly the verbs the run will issue.
   case "$transition" in
     restart)
       log "  $(cmd_stop)                                  # EM down"
       log "  wait for RAM to stop climbing"
       log "  $(cmd_up "$ed_model")     # ED up" ;;
-    unload)
-      log "  POST /v1/memory/release on $HOST:$PORT        # EM gives its weights back; nothing stops"
+    stop)
+      log "  $(cmd_stop)                                  # EM down"
       log "  wait for ED on $ed_host:$ed_port              # its OWNER starts ED; pibar starts nothing" ;;
     none)
       log "  no engine verb: ED answers on $ed_host:$ed_port and EM does not move" ;;
@@ -2383,8 +2298,8 @@ cmd_ask() {
     restart)
       log "  $(cmd_stop)                                  # ED down"
       log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg" ;;
-    unload)
-      log "  nothing to stop: EM's next request restores its weights, and ED's owner takes ED down" ;;
+    stop)
+      log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg" ;;
     none)
       log "  nothing to restore: EM was never touched, and pibar drives no engine on that box" ;;
   esac
@@ -2590,7 +2505,7 @@ cmd_ask() {
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
     "engine.em.provider=$EM_PROVIDER" "engine.em.host=$em_host" "engine.em.port=$em_port" \
-    "engine.em.model=$id" "engine.em.transition=$transition" "engine.em.door=$door" \
+    "engine.em.model=$id" "engine.em.transition=$transition" \
     "engine.ed.provider=$ED_PROVIDER" "engine.ed.host=$ed_host" "engine.ed.port=$ed_port" \
     "engine.ed.model=$ed_model" \
     "engine.bin=$(engine_binary)" "env.path=$JOB_PATH" \
@@ -2695,7 +2610,7 @@ cmd_status() {
     # The transition rides in the base, written by `ask` from the PAIR, and it is the field
     # every exit path reads — so it belongs beside the two legs it was derived from, and a
     # record that predates it says so rather than printing an empty word.
-    echo "  transit  $(st engine.em.transition | awk '{print ($0==""?"(none recorded — pre-PM1.c record)":$0)}')  door $(st engine.em.door | awk '{print ($0==""?"-":$0)}')"
+    echo "  transit  $(st engine.em.transition | awk '{print ($0==""?"(none recorded — pre-PM1.c record)":$0)}')"
     echo "  exit     $(st result.exit)"
     echo "  log      $LOG_DIR/$ID.log"
   fi

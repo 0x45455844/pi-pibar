@@ -273,11 +273,15 @@ test("--ed-provider names the delegate's provider, and the record carries two po
   assert.equal(s.engine.em.transition, "stop");
 
   // The ask says so out loud, before the swap rather than in the run log afterwards: the
-  // transition, the reason, and the fact that no `$CTL` verb will be named on this leg.
+  // transition, the reason, and — for a stop leg — the fact that the EM verbs still
+  // go to the box's own port while every ED-side probe goes to ED's own.
   const log = readLog(id);
   assert.match(log, new RegExp(`transition\\s+stop — ED is local \\(localhost:${edPort}\\) and not the EM socket`));
-  assert.match(log, /pibar drives NO engine on this leg/);
+  assert.doesNotMatch(log, /pibar drives NO engine on this leg/);
   assert.match(log, new RegExp(`every ED-side probe goes to localhost:${edPort}`));
+  // The box was not swapped — the ask ran the box gates (EM stop is the point of the leg)
+  // and the plan lines say what the run will issue.
+  assert.match(log, new RegExp(`stop ${port}\\s+# EM down`));
 });
 
 test("the composed handoff's engine line names the ED triple, not EM's", async () => {
