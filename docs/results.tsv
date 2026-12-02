@@ -134,3 +134,14 @@
 2026-12-02 02:19	B	PM1.e	forward_em_ready_s	7.0	s	r-2026-12-02-131812 TIMING row (EM restored 02:19:33Z)
 2026-12-02 02:19	B	PM1.e	forward_leg_s	66.1	s	running 02:18:17Z -> RESULT 02:19:23Z; findings=0, RESULT valid, verdict safe to reintegrate
 2026-12-02 02:19	B	PM1.e	both_modes	valid	-	each record carries its own resolved provider/id/port/model (EM Splash/Inkling-2-Mini @ localhost:8100, ED OMLX/Bolt-E4B @ localhost:8000, transition=stop); both modes valid; the model is Bolt-E4B and was chat-up to reach finish — the mechanics worked, the cooperation did not
+# 2026-12-02 12:58  EM1.e — Strata EM, ONE socket, weights swapped unsloth -> huihui -> unsloth — first non-Splash EM on record  box=Apple M5 Max 128 GB  strata-ctl=569b339 (branch strata-ctl-model-selector)  pibar=b5a5289  run=r-2026-12-02-235505 (forward)  EM=qwen3.8-flash-next-unsloth-ud-q4_k_xl  ED=qwen3.8-flash-next-huihui-ud-q4_k_xl
+2026-12-02 12:58	B	EM1.e	stop_EM_s	12.0	s	r-2026-12-02-235505 TIMING row (em_stopped 12:55:06Z; `strata-ctl stop 8080`, EM pid 8552 gone)
+2026-12-02 12:58	B	EM1.e	ram_settle_s	4.4	s	free-GB reclaimable stopped climbing (SETTLE_MAX 90; RG1's floor is still dykzei's call)
+2026-12-02 12:58	B	EM1.e	ED_ready_s	31.9	s	`MODEL=qwen3.8-flash-next-huihui-ud-q4_k_xl strata-ctl up 8080` -> ACCEPT leg=ED pid 18308 — a new engine, not the EM's process
+2026-12-02 12:58	B	EM1.e	leg_s	88.2	s	running 12:55:54Z -> RESULT 12:57:22Z; one attempt
+2026-12-02 12:58	B	EM1.e	em_ready_s	33.8	s	ED down 12:57:22Z -> EM `restored` 12:58:11Z (pid 20210), attempt 1/3; guard stood down on a terminal `done`
+2026-12-02 12:58	B	EM1.e	box_lockout_s	185	s	em_stopped 12:55:06Z -> EM restored 12:58:11Z: the same-box arm costs the BOX the whole leg
+2026-12-02 12:58	B	EM1.e	RESULT_findings	4	count	state=valid mode=forward end=finished; 4 minor + 3 noted, all duplication in one doc; verdict safe to reintegrate
+2026-12-02 12:58	B	EM1.e	mode	forward	-	exit rule printed `pibar main '…'` and no `pi --session` appears on the pass — a tier-1 EM declares no cache, so `--mode return` is refused at the keyboard (R3)
+2026-12-02 12:58	B	EM1.e	weights_swapped	two distinct ids	-	EM …-unsloth-… vs ED …-huihui-… on one socket 127.0.0.1:8080, ED resolved from /v1/models; both ids sig `flash/q4`, so the pre-EM1.e matcher would have printed `restored` over the sibling — the restore proved the MAIN id on the reported row instead
+2026-12-02 12:58	B	EM1.e	em_source	the session	-	record pins provider=Strata family=strata port 8080 (the socket the verbs drove, EM1.e); 0 `PIBAR_EM_MODEL` on the pass, and the only two hits in the repo are the sentences forbidding it (docs/engines.md)
