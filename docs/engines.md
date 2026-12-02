@@ -35,9 +35,8 @@ Each engine is declared at one tier; higher tiers contain lower ones.
 | 3 cache-aware | tier 1 + persistent-cache semantics: what survives a restart of the same model | splash on this box (advisory — never a gate) |
 
 Tier 2 (the release door) is retired: no declaration declares a door, an engine cannot release
-its weights through pibar, and no `weights`/`release` question exists. The stop transition that
-replaced unload does not ask the caller for a door fact either — the derivation reads only the
-declarations and the seam.
+its weights through pibar, and no `weights`/`release` question exists. The stop transition
+asks nothing of either leg — the derivation reads only the declarations and the seam.
 
 Tier 3 is advisory — the SM return benefits from it, it never blocks a leg, and nothing checks
 it today. A declared row that is not an integer in 0, 1 or 3 is refused by name at the ask,

@@ -67,20 +67,22 @@ and no overlap; the mode is chosen per call.
 
 16. **Any provider in `models.json` may be SM or SD.** The conductor's leg is a provider/port
     pair, not the word `Splash`: the slow remote arm (`Splash2`) is a legitimate SD, same-box
-    `Splash`↔`Splash` is one in both modes, and more arms follow because the engine can unload
-    weights on demand — which is what would let any engine serve a delegate without the stop/start
-    #2 orders today. The unload is measured (PM2): release 0.12 s (`engine.py release`, POST
-    /v1/memory/release), restore 1.93 s on the next live request — recorded in `docs/results.tsv`;
-    the owed rows are `PM1` (the matrix), `SF1` (does a second family earn its keep), `PD1`
-    (the pane debt #14 owes the code), and `HP1` (`hold` and the pen), all in pi-home's roadmap.
+    `Splash`↔`Splash` is one in both modes, and more arms follow because a clean stop is the
+    honest transition — EM stops, ED's owner starts ED on ED's own socket, EM restarts on every
+    exit path, and no release is needed to free the box. (The `unload` release path was retired:
+    PM2 measured release 0.12 s and restore 1.93 s before the retire — recorded in
+    `docs/results.tsv`, kept as history.) The owed rows are `PM1` (the matrix), `SF1` (does a
+    second family earn its keep), `PD1` (the pane debt #14 owes the code), and `HP1`
+    (`hold` and the pen), all in pi-home's roadmap.
 
 17. **EM is the SM session's engine, never a constant — and the loop is provisioned from what the
     engine offers, never from an engine name.** The review loop takes EM from the session that
     launches it — provider/model from the session's own declaration, resolved like any leg
     triple, the port's answer at ask time, pinned in the record — so EM is EM per session and
     nothing anywhere names a weight. The ping-pong between sessions and models is engine-agnostic
-    by the same ruling: an engine offers a tier — readable (0), restart-capable (1), unload-capable
-    (2, the release door, probed not declared) — and the loop provisions from the tier, shelling
+    by the same ruling: an engine offers a tier — readable (0), restart-capable (1),
+    cache-aware (3, advisory — persistent-cache semantics, nothing checks it) — and the loop
+    provisions from the tier, shelling
     the engine's own ctl (`splash-ctl`, `strata-ctl`, …), never a hardcoded verb. The three
     delegate ways — same-box restart, same-box forward-only (fresh SM on EM at the end), and
     m2-box true parallel (no EM verbs) — are presentations of this one loop over this one record,
