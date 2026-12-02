@@ -1251,7 +1251,6 @@ test("pre-flight refuses before touching anything, and says why", async () => {
     { name: "EM on the wrong weights", env: {}, seed: () => serve(ED), code: 3, why: /not the main leg/ },
     { name: "engine busy", env: {}, seed: () => writeFileSync(join(stateDir, "busy"), "1"), code: 4, why: /not idle/ },
     { name: "another live session", env: { FAKE_PI_PIDS: "4242 5150" }, seed: () => {}, code: 5, why: /exactly one live pi session/ },
-    { name: "a bystander engine is resident", env: { FAKE_BYSTANDERS: "8080" }, seed: () => {}, code: 6, why: /second engine is resident/ },
   ];
   for (const row of cases) {
     row.seed();
@@ -1264,6 +1263,20 @@ test("pre-flight refuses before touching anything, and says why", async () => {
     rmSync(join(stateDir, "busy"), { force: true });
     serve(EM);
   }
+});
+
+test("a live unrelated port does not refuse the leg — the box gates read the needs, not the bystanders", async () => {
+  // The bystander refusal (a swap over OTHER_PORTS) was inverted: a restart leg was
+  // refused because an engine that owns none of the leg's ports was resident, even when
+  // EM and ED both fit the box. The gates now read what the leg needs — EM live and
+  // serving the main leg, one session, the engine idle — and a port the leg does not own
+  // is never a refusal. The fake lsof reports 8080 as listening; the ask must pass.
+  const asked = await pibar(["ask"], { env: { FAKE_BYSTANDERS: "8080" } });
+  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.match(readLog(id), /PRECHECK  ok/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "the ask itself must not have touched an engine — the swap runs detached");
 });
 
 test("the sampling knobs a stray shell left behind never reach the server", async () => {

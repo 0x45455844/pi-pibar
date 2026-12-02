@@ -1,6 +1,6 @@
 /**
  * PM1.d — the quirks: the matcher is per-provider, `busy` keeps only the `busy` refusal,
- * and a port a leg declares is not a bystander.
+ * and the bystander refusal is gone — a live unrelated port is never a refusal.
  *
  * The gate is the PM1.d row's own four cases, plus one half the row leaves lying in the seat:
  * the multi-model refusal path must stay UNCHANGED while the single-model path is added —
@@ -241,15 +241,15 @@ test("a genuinely busy engine is still refused", async () => {
                new RegExp(`LEG-GATE FAIL  127\\.0\\.0\\.1:${edLocalPort} is not idle`));
 });
 
-// ---------------------------------------------------------------- bystanders
+// ---------------------------------------------------------------- needs, not bystanders
 
-test("a port the legs declare is not a bystander — the box port is", async () => {
-  // A restart leg declares the box's own port on both legs; `OTHER_PORTS` naming the box
-  // port is a misconfiguration the leg must SURVIVE — the declared port is the leg's own
-  // existence, and the bystander refusal is for ports a schema does not own. With the port
-  // in the seam and a listener on it, the leg is not refused for the box engine running.
+test("a live unrelated port never refuses the leg — the gates read the needs", async () => {
+  // The bystander refusal answered the wrong question: a restart leg was refused because
+  // an unrelated engine was resident on a port the leg does not own — oMLX on :8000 is
+  // not a reason to stop a swap whose EM and ED both fit. The legacy pin (the box port in
+  // the seam) is obsolete: with the seam gone, any live port is just an unrelated one.
   const asked = await pibar(["ask"], {
-    env: { PIBAR_OTHER_PORTS: String(emPort), FAKE_BYSTANDERS: String(emPort) },
+    env: { FAKE_BYSTANDERS: String(emPort) },
   });
   assert.equal(asked.status, 0, asked.stderr);
   assert.doesNotMatch(readLog(requestId(asked.stdout)), /second engine is resident/);

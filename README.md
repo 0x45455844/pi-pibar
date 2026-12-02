@@ -88,9 +88,9 @@ names provider and resolved model itself rather than going through an engine lau
 
 Pre-flight refuses **before** stopping anything: a swap in flight or left stalled (exit 7,
 `doctor` reconciles), no engine binary on the job's PATH, no engine on the port, EM not on
-the main leg, the engine busy, not exactly one live `pi` session, a bystander on
-`:8080`/`:8000`; at exit 8 a role with no profile, a prompt file that is gone, a
-missing `finish` extension; `--mode forward` on a role that may not go forward is exit 2.
+the main leg, the engine busy, not exactly one live `pi` session; at exit 8 a role with no
+profile, a prompt file that is gone, a missing `finish` extension; `--mode forward` on a
+role that may not go forward is exit 2.
 
 ## Seams
 

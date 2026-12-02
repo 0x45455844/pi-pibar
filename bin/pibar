@@ -105,7 +105,6 @@
 #                     so the seam says it: ED on a host outside the seam is `none`, which
 #                     means pibar issues NO engine verb. Read by `lib/leg.py`, verbatim —
 #                     `localhost` and `127.0.0.1` are one socket and two spellings.
-#   PIBAR_OTHER_PORTS bystander engine ports to refuse a swap over  "8080 8000"
 #   PIBAR_DEADLINE_S  PIBAR_POLL_S  PIBAR_SETTLE_MAX  PIBAR_STARTUP_S
 #   PIBAR_READY_S   how long a leg may take to answer /v1/models    120
 #   PIBAR_SD_START_S how long the SD pane may stay a SHELL before the leg is
@@ -166,7 +165,6 @@ ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
 # record, not whatever the previous record happened to write.
 ENV_EM_MODEL="$EM_MODEL"
 ENV_ED_MODEL="$ED_MODEL"
-OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
 # The declaration file a leg is resolved from (PM1.a). The same two names
 # `<family>-ctl` resolve, restated here so `pibar help` prints the
 # default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
@@ -590,8 +588,8 @@ accept_line() { # leg model pid note [host] [port]
 
 serve_pid() { "$(em_ctl)" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
 # The ED side's pid comes from the port, not from any ctl — OMLX is app-managed and has no
-# pid-answering command, so its ACCEPT line printed `?`. lsof is the same read `bystanders`
-# already does for a port, and works for every engine that answers on a port.
+# pid-answering command, so its ACCEPT line printed `?`. lsof reads the port directly,
+# and works for every engine that answers on it.
 ed_pid() { # port -> the pid of the listener on it, or empty
   lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1
 }
@@ -688,33 +686,14 @@ wait_settle() { # -> GB free when it stops climbing
 # gate would pass with ten sessions running. Measured on this box.
 live_sessions() { ps -axo pid=,args= | awk '$2=="pi"{print $1}'; }
 
-bystanders() { # listeners on ports this schema does not own, skipping the ports the legs declare
-  # A port a leg DECLARES is that leg's own existence — skipping it is not an exemption from
-  # the refusal, it is the definition of it: a bystander is a listener this schema does not own.
-  local skip="${1:-}" p out="" s skip_this
-  for p in $OTHER_PORTS; do
-    skip_this=0
-    for s in $skip; do
-      [ "$s" = "$p" ] && skip_this=1
-    done
-    [ "$skip_this" = 1 ] && continue
-    if [ -n "$(lsof -nP -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null | head -1)" ]; then
-      out="$out $p"
-    fi
-  done
-  printf '%s' "${out# }"
-}
-
 # The BOX gates: everything that is true of the machine rather than of the leg, and therefore
 # asked only when the leg is going to CHANGE the machine. `restart` and `stop` are the two
 # transitions that stop EM, so the box gates run for exactly those two; a `none` leg is
-# refused by `leg_gates` instead. The split is not a convenience: the bystander gate refuses
-# a swap over `OTHER_PORTS` = `8080 8000`, and the legs declare their own ports, so a
-# box-gate that ran for a leg declared on `:8000` would refuse it for its own existence —
-# the declared-port exclusion is what keeps the gate honest on that leg.
+# refused by `leg_gates` instead. The gates read the needs, not the bystanders: a port the
+# leg does not own is never a refusal, because the box is fit for the swap whenever EM is
+# live and serving the main leg.
 box_preflight() { # read-only; refuses before anything is stopped
-  # The legs' declared ports are passed so a port a leg declares is not a bystander for itself.
-  local key id state sessions other eng em_port="${1:-}" ed_port="${2:-}"
+  local key id state sessions eng
   eng=$(em_engine) || eng=""
   if [ -z "$eng" ] && [ "$EM_FAMILY" = splash ]; then
     log "PRECHECK FAIL  no engine binary on the PATH the job gets: $JOB_PATH"
@@ -756,12 +735,7 @@ box_preflight() { # read-only; refuses before anything is stopped
     return 5
   fi
 
-  other=$(bystanders "$em_port $ed_port")
-  if [ -n "$other" ]; then
-    log "PRECHECK FAIL  a second engine is resident on: $other — two do not fit"
-    return 6
-  fi
-  log "PRECHECK  ok — EM $PROVIDER/$id on :$PORT, idle, one session, no bystander"
+  log "PRECHECK  ok — EM $PROVIDER/$id on :$PORT, idle, one session"
   return 0
 }
 
@@ -2339,18 +2313,17 @@ cmd_ask() {
   esac
 
   # The gates split with what the transition DOES. The BOX gates are all true of the machine
-  # rather than of the leg — one live session, no bystander, EM idle — and they exist to protect
-  # a stop, so they run for `restart` AND `stop`: a leg that stops EM stops the engine under
-  # every one of those gates exactly like a swap. The bystander gate cannot refuse a `stop` or
-  # an `restart` leg for its own existence: `bystanders()` is passed the ports the legs
-  # declare, and a declared port is that leg's own existence, never a bystander. The LEG gates
-  # ask ED, on ED's own recorded triple, and they run for every leg that is not `restart` —
-  # on `restart` the ED gate is the `run` phase's, after `up`.
+  # rather than of the leg — one live session, EM idle, the engine's own port live and serving
+  # the EM model — and they exist to protect a stop, so they run for `restart` AND `stop`: a leg
+  # that stops EM stops the engine under every one of those gates exactly like a swap. A live
+  # port the leg does not own is never a refusal — the box gates read the needs, not the
+  # bystanders. The LEG gates ask ED, on ED's own recorded triple, and they run for every leg
+  # that is not `restart` — on `restart` the ED gate is the `run` phase's, after `up`.
   case "$transition" in
     restart)
-      box_preflight "$em_port" "$ed_port" || return $? ;;
+      box_preflight || return $? ;;
     stop)
-      box_preflight "$em_port" "$ed_port" || return $?
+      box_preflight || return $?
       leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
     none)
       log "gates   leg-only (none): no engine is stopped, so the box gates do not run"
@@ -2734,9 +2707,6 @@ cmd_status() {
   fi
   echo "engine now:"
   "$(em_ctl)" status "$PORT" 2>&1 | sed 's/^/  /'
-  local other
-  other=$(bystanders "$(st engine.em.port) $(st engine.ed.port)")
-  [ -n "$other" ] && echo "  bystander engine on: $other"
   return 0
 }
 
