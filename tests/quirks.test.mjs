@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -115,10 +115,10 @@ function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", "no-weights", "release-hits", "pane-seq", "pane-line"])
+  for (const junk of ["busy", "pane-seq", "pane-line"])
     rmSync(join(stateDir, junk), { force: true });
   for (const p of [emPort, edLocalPort, edMultiPort]) {
-    for (const junk of ["busy", "no-status", "released", "restoring", "dies"])
+    for (const junk of ["busy", "no-status", "dies"])
       rmSync(join(stateDir, `${junk}-${p}`), { force: true });
   }
   serve(emPort, EM);
@@ -191,8 +191,6 @@ const requestId = (text) => {
 };
 const readLog = (id) => readFileSync(join(home, "log", `${id}.log`), "utf8");
 const serve = (p, id) => writeFileSync(join(stateDir, String(p)), id);
-const releaseHits = () => (existsSync(join(stateDir, "release-hits"))
-  ? readFileSync(join(stateDir, "release-hits"), "utf8").split("\n").filter(Boolean).length : 0);
 
 // ---------------------------------------------------------------- single-model
 
@@ -217,7 +215,6 @@ test("a multi-model provider still refuses a mismatched id, family-match for fam
   assert.equal(asked.status, 1, `a mismatched multi-model leg was accepted: ${asked.stdout}${asked.stderr}`);
   assert.match(readLog(requestId(asked.stdout)),
                new RegExp(`LEG-GATE FAIL  127\\.0\\.0\\.1:${edMultiPort} answers ${MULTI_SERVED}, not the delegate leg`));
-  assert.equal(releaseHits(), 0, "EM released weights for a leg that was never going to run");
 });
 
 // ---------------------------------------------------------------- busy
@@ -240,7 +237,6 @@ test("a genuinely busy engine is still refused", async () => {
   assert.equal(asked.status, 1, `a busy ED was accepted: ${asked.stdout}${asked.stderr}`);
   assert.match(readLog(requestId(asked.stdout)),
                new RegExp(`LEG-GATE FAIL  127\\.0\\.0\\.1:${edLocalPort} is not idle`));
-  assert.equal(releaseHits(), 0, "EM released weights for a leg that was never going to run");
 });
 
 // ---------------------------------------------------------------- bystanders

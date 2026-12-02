@@ -2,8 +2,8 @@
  * EM1.b — the declaration: engines.json resolution, the one lookup the derivation reads.
  *
  * docs/engines.md puts the capabilities file beside models.json and fixes the
- * reading rule; roadmap §4 EM1.b fixes the gate: a fixture pair at known tiers,
- * the lookup answers each, and the unload door stays probed, never declared.
+ * reading rule; roadmap §5 EM1.b fixes the gate: a fixture pair at known tiers,
+ * the lookup answers each, and nothing is declared that the engine answers.
  * lib/engines.py is the only reader — it resolves (family, tier) and nothing else:
  * no state, no probe, no engine verb, no key.
  *
@@ -53,7 +53,7 @@ const parsed = (stdout) => Object.fromEntries(stdout.trim().split("\n")
 
 // A declaration file of the caller's own, in a directory of its own. `engines` is
 // the object engines.json holds, verbatim, so a case can declare a row with no
-// family or a door in it without editing the shared fixture.
+// family or a stray key in it without editing the shared fixture.
 let n = 0;
 const declare = (enginesObj) => {
   const dir = join(root, `f${(n += 1)}`);
@@ -73,9 +73,9 @@ const resolveLookup = (provider, { file } = {}) => {
 
 // ── the fixture: the tiers docs/engines.md names, keyed by name ─────────────────
 
-test("fixture pair at known tiers — Splash (tier 2) and Strata (tier 1) answer their own rows", () => {
+test("fixture pair at known tiers — Splash (tier 3) and Strata (tier 1) answer their own rows", () => {
   const splash = resolveLookup("Splash", { file: FIXTURE });
-  assert.deepEqual([splash.provider, splash.family, splash.tier], ["Splash", "splash", "2"]);
+  assert.deepEqual([splash.provider, splash.family, splash.tier], ["Splash", "splash", "3"]);
   const strata = resolveLookup("Strata", { file: FIXTURE });
   assert.deepEqual([strata.provider, strata.family, strata.tier], ["Strata", "strata", "1"]);
 });
@@ -121,27 +121,14 @@ test("the default path is $PI_CODING_AGENT_DIR/engines.json, else ~/.pi/agent/en
 test("a leading ~ in the passed --file expands against the caller's HOME, once", () => {
   const fakeHome = join(root, `home-${(n += 1)}`);
   mkdirSync(join(fakeHome, ".pi", "agent"), { recursive: true });
-  writeFileSync(join(fakeHome, ".pi", "agent", "engines.json"), JSON.stringify({ engines: { Tilde: { family: "tilde", tier: 2 } } }));
+  writeFileSync(join(fakeHome, ".pi", "agent", "engines.json"), JSON.stringify({ engines: { Tilde: { family: "tilde", tier: 3 } } }));
   const r = engines(["resolve", "--provider", "Tilde", "--file", "~/.pi/agent/engines.json"], { HOME: fakeHome });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(parsed(r.stdout).family, "tilde");
 });
 
-// ── the door is probed, never declared ──────────────────────────────────────────
-
-test("a row that declares the door is refused, naming the key and the reason", () => {
-  for (const key of ["door", "unload", "release", "release_door", "weights"]) {
-    const file = declare({ Splashy: { family: "splash", tier: 2, [key]: true } });
-    const r = engines(["resolve", "--provider", "Splashy", "--file", file]);
-    assert.equal(r.status, BAD_ROW, `${key}: ${r.stdout} ${r.stderr}`);
-    assert.match(r.stderr, /bad-row/);
-    assert.match(r.stderr, new RegExp(`declares ${key}`), r.stderr);
-    assert.match(r.stderr, /probed, never declared/, r.stderr);
-  }
-});
-
 test("a row declaring a key outside {family, tier} is refused, naming the key", () => {
-  const file = declare({ Splashy: { family: "splash", tier: 2, cache: true } });
+  const file = declare({ Splashy: { family: "splash", tier: 1, cache: true } });
   const r = engines(["resolve", "--provider", "Splashy", "--file", file]);
   assert.equal(r.status, BAD_ROW);
   assert.match(r.stderr, /declares a key outside \{family, tier\}: cache/, r.stderr);
@@ -159,7 +146,7 @@ test("a row with a missing or unusable family is refused", () => {
 });
 
 test("a row with a missing, unusable or out-of-range tier is refused", () => {
-  for (const tier of [undefined, "2", true, 4, -1, 2.5]) {
+  for (const tier of [undefined, "2", 2, true, 3.5, 4, -1, 2.5]) {
     const file = declare({ Bad: { family: "splash", ...(tier === undefined ? {} : { tier }) } });
     const r = engines(["resolve", "--provider", "Bad", "--file", file]);
     assert.equal(r.status, BAD_ROW, `tier=${tier}: ${r.stdout} ${r.stderr}`);
@@ -189,7 +176,7 @@ test("a non-object row is refused as no-provider, not bad-row", () => {
 });
 
 test("a provider absent from the file is refused by name, with the declared names", () => {
-  const file = declare({ Splash: { family: "splash", tier: 2 }, Strata: { family: "strata", tier: 1 } });
+  const file = declare({ Splash: { family: "splash", tier: 3 }, Strata: { family: "strata", tier: 1 } });
   const r = engines(["resolve", "--provider", "Odo", "--file", file]);
   assert.equal(r.status, NO_PROVIDER);
   assert.match(r.stderr, /no-provider/);

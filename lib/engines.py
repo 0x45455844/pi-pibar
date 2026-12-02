@@ -7,12 +7,12 @@ the same rule, so pibar, pi and the launchers read one `engines.json` the way th
 read one `models.json`. This file resolves that declaration and nothing else: no
 state, no engine verb, no probe, nothing written.
 
-The tiers (docs/engines.md): 0 readable, 1 restart-capable, 2 unload-capable, 3
-cache-aware (advisory). `family` decides which ctl the loop shells for the EM-side
-verbs; `tier` is the ceiling of what the loop may do with the provider's engine.
-The unload door — the release route at tier 2 — is deliberately NOT in the file: a
-declared door is a stale-able copy of a fact the engine answers. A row that declares
-one is refused, not read.
+The tiers (docs/engines.md): 0 readable, 1 restart-capable, 3 cache-aware
+(advisory). `family` decides which ctl the loop shells for the EM-side verbs;
+`tier` is the ceiling of what the loop may do with the provider's engine. The
+release door is retired: a declared door is a stale-able copy of a fact the engine
+answers, and the stop transition has no door to declare — a row declaring one is
+refused, not read.
 
 Usage:
   engines.py resolve    --provider P   -> provider/family/tier
@@ -30,10 +30,9 @@ Verdicts, each its own exit code and its own word:
   2 bad-call           the command line is wrong (argparse's own code)
   3 no-file            no engines.json there, or not JSON, or no `engines` object
   4 no-provider        that name is not declared — the declared names are printed
-  5 bad-row            the row declares a key outside {family, tier} (a declared
-                       door is refused by name), or family is not a non-empty
-                       string, or tier is not an integer in 0..3 — a row that
-                       is not an object is `no-provider`, not `bad-row`
+  5 bad-row            the row declares a key outside {family, tier}, or family
+                       is not a non-empty string, or tier is not an integer in
+                       0, 1 or 3 — a row that is not an object is `no-provider`, not `bad-row`
 """
 
 import argparse
@@ -47,7 +46,7 @@ NO_PROVIDER = 4
 BAD_ROW = 5
 
 FIELDS = ("provider", "family", "tier")
-TIERS = (0, 1, 2, 3)
+TIERS = (0, 1, 3)
 ALLOWED_KEYS = ("family", "tier")
 
 
@@ -102,10 +101,6 @@ def family_tier(row, name):
     """The row's (family, tier), or a refusal naming the key that isn't one."""
     for key in sorted(row):
         if key not in ALLOWED_KEYS:
-            if key in ("door", "unload", "release", "release_door", "weights"):
-                raise Verdict(BAD_ROW, "bad-row",
-                              f"provider {name} declares {key}: the release door is probed, "
-                              "never declared — ask the engine, do not read it here")
             raise Verdict(BAD_ROW, "bad-row",
                           f"provider {name} declares a key outside {{family, tier}}: {key}")
     family = row.get("family")
@@ -115,10 +110,10 @@ def family_tier(row, name):
     tier = row.get("tier")
     if isinstance(tier, bool) or not isinstance(tier, int):
         raise Verdict(BAD_ROW, "bad-row",
-                      f"provider {name} declares tier {tier!r}, not an integer 0..3")
+                      f"provider {name} declares tier {tier!r}, not an integer in 0, 1 or 3")
     if tier not in TIERS:
         raise Verdict(BAD_ROW, "bad-row",
-                      f"provider {name} declares tier {tier}, outside 0..3")
+                      f"provider {name} declares tier {tier}, outside 0, 1 or 3")
     return family.strip(), tier
 
 

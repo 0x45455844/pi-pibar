@@ -5,7 +5,9 @@ Every answer here is read from the live server, because a model id does not
 identify a box: a local 27B on :8100 carries the same id string as the remote
 Splash2 27B, so "which engine served this" is answered by port and pid, and
 "which weights" by what the port currently serves — the resident model, not
-the first model in whatever list was configured.
+the first model in whatever list was configured. The release door is retired
+(ST1.b): nothing here releases weights, and no `weights`/`release` verb
+remains. `served-id` and `busy` are the two questions that survive.
 
 The API key is passed in, resolved by the caller through `*-ctl key --show`:
 pi resolves a `!command` apiKey at request time and nothing else does, so a
@@ -15,18 +17,6 @@ and reports a live engine as unreachable.
 Usage:
   engine.py served-id --host H --port P --key K [--timeout S]
   engine.py busy      --host H --port P --key K      -> idle | busy <detail> | unknown <reason>
-  engine.py weights   --host H --port P --key K      -> resident | released | restoring | unknown
-  engine.py release   --host H --port P --key K      -> released | busy | unreachable | refused
-
-`weights` and `release` are the two halves of the `unload` door (docs/transition.md), and they
-are kept apart on purpose: `weights` is a question that mutates nothing and is therefore safe
-to ask anywhere, including of an engine nobody has asked to release, while `release` is an
-engine VERB. `can_unload` is answered by the first, never by a declaration in `models.json` —
-a declared capability is a second, stale-able copy of a fact the engine will say out loud.
-
-`/v1/models` CANNOT answer `weights`: it is served by the frontend from app config, so it
-answers with the weights released. Only `/status` carries the `weights` block, and a probe
-that asked the models route would report a released engine as restored.
 
 There is no `turn` any more: the dummy turn that used to sit in the `running` phase is
 gone, and the leg that replaced it generates through its own session, not through a
@@ -36,31 +26,22 @@ request the conductor makes on its behalf (docs/decisions.md).
 import argparse
 import json
 import sys
-import urllib.error
 import urllib.request
 
 
-def send(host, port, key, path, body=None, timeout=10, method=None):
-    """One request, answered: (status, parsed body). Raises HTTPError on 4xx/5xx.
-
-    `method` is a parameter because `POST /v1/memory/release` is FIELDLESS: it takes no body,
-    and a caller that POSTed `{}` to make the method would be sending a body the route does
-    not read. The status code comes back because `release`'s four answers are separated BY
-    CODE (200 released, 409 busy, 503 nobody-home-to-this-verb, anything else refused) and a
-    helper that returned only the body would collapse them into one.
-    """
+def send(host, port, key, path, timeout=10):
+    """One GET, answered: (status, parsed body). Raises on any failure."""
     req = urllib.request.Request(
         f"http://{host}:{port}{path}",
-        data=None if body is None else json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-        method=method or ("POST" if body is not None else "GET"),
+        method="GET",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.status, json.load(resp)
 
 
-def request(host, port, key, path, body=None, timeout=10):
-    return send(host, port, key, path, body, timeout)[1]
+def request(host, port, key, path, timeout=10):
+    return send(host, port, key, path, timeout)[1]
 
 
 def served_id(args):
@@ -152,93 +133,11 @@ def cmd_busy(args):
     return 0
 
 
-# The four answers `weights` gives, and the exit code each one leaves behind. `restoring` is
-# read BEFORE `released` because a restore leaves the weights released until its last image is
-# back: the two flags are both true mid-restore and the honest word for that state is the one
-# that says what is happening, not the one that says what is missing.
-WEIGHT_CODES = {"resident": 0, "released": 1, "restoring": 2, "unknown": 3}
-
-
-def weights_state(status):
-    """The ONE reading of the `weights` block, shared by the probe and by `release`.
-
-    A block that is absent, or carries neither flag as a boolean, is `unknown`: this box's
-    build may carry the door and another build may not, and "the engine does not speak of
-    weights" is a different answer from "the weights are resident" — the first is a missing
-    door, the second is a door that says no.
-    """
-    block = status.get("weights") if isinstance(status, dict) else None
-    if not isinstance(block, dict):
-        return "unknown"
-    if block.get("restoring") is True:
-        return "restoring"
-    if block.get("released") is True:
-        return "released"
-    if block.get("released") is False:
-        return "resident"
-    return "unknown"
-
-
-def cmd_weights(args):
-    """Are the weights resident? Asked of `/status`, because `/v1/models` answers with them
-    released and would call a released engine resident. Never mutates anything."""
-    try:
-        status = request(args.host, args.port, args.key, "/status", timeout=args.timeout)
-    except Exception as exc:  # noqa: BLE001 - an engine that does not answer has no door
-        print(f"unknown no-status ({type(exc).__name__})")
-        return WEIGHT_CODES["unknown"]
-    state = weights_state(status)
-    if state == "unknown":
-        print("unknown no-weights-block")
-    else:
-        print(state)
-    return WEIGHT_CODES[state]
-
-
-def cmd_release(args):
-    """Ask the engine to give its weights back. A MUTATING act: the caller owns the swap.
-
-    Four answers, four codes, and the two that are most alike stay apart: `busy` is an engine
-    that is home and mid-turn and says no, `unreachable` is an engine that did not answer that
-    verb at all. Collapsing them is SU3's shape, and the actions differ: a `busy` is not
-    retried (someone is mid-turn; the human decides), an `unreachable` is a box to go look at.
-    """
-    try:
-        code, body = send(args.host, args.port, args.key, "/v1/memory/release",
-                          timeout=args.timeout, method="POST")
-    except urllib.error.HTTPError as exc:
-        detail = exc.reason or ""
-        try:
-            payload = json.loads(exc.read().decode("utf-8", "replace") or "{}")
-            detail = (payload.get("error") or {}).get("code") or payload.get("error") or detail
-        except Exception:  # noqa: BLE001 - an error body that is not JSON still has a code
-            pass
-        if exc.code == 409:
-            print(f"busy http 409 {detail}")
-            return 1
-        if exc.code == 503:
-            print(f"unreachable http 503 {detail}")
-            return 2
-        print(f"refused http {exc.code} {detail}")
-        return 3
-    except Exception as exc:  # noqa: BLE001 - nothing answered the socket
-        print(f"unreachable no-answer ({type(exc).__name__})")
-        return 2
-    if code == 200 and body.get("released") is True:
-        print("released")
-        return 0
-    # A 200 that does not say `released: true` is not the answer this verb gives. Saying
-    # `released` from the status code alone would report a release the engine never made.
-    print(f"refused http {code} without released=true")
-    return 3
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="engine.py", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     common = dict(type=str)
-    for name, handler in (("served-id", cmd_served_id), ("busy", cmd_busy),
-                          ("weights", cmd_weights), ("release", cmd_release)):
+    for name, handler in (("served-id", cmd_served_id), ("busy", cmd_busy)):
         row = sub.add_parser(name)
         row.add_argument("--host", **common)
         row.add_argument("--port", **common)

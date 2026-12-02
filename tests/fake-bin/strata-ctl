@@ -3,8 +3,8 @@
 # (EM1.a, docs/engines.md). Nothing here opens a port: the "engine" is
 # tests/fake-engine.mjs, and what it serves is the file <FAKE_STATE>/<port>,
 # exactly like the splash twin — so the ctl verb and the served id can never
-# disagree. A tier-1 engine has no release door: there is no `release` verb and no
-# `released-<port>` marker to clear, which is the honest shape of tier 1.
+# disagree. Tier 1 is restart-capable: the stop/up/restart verbs are the whole
+# contract — the release door is retired with the tier.
 #
 # Env the suite sets (same shape as fake-bin/splash-ctl):
 #   FAKE_STATE   directory holding <port> (served id, empty = down) and `busy`

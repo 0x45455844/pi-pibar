@@ -1,6 +1,6 @@
 <!-- budget: ≤ 120 lines / 12 KB — the EM1 design record: the tiers, the instrumentation,
      the declaration seam, the task order — read whole before touching the EM side of the loop.
-     Caps are dykzei's, given with the first commit. At 95 / 5.5 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     Caps are dykzei's, given with the first commit. At 97 / 5.5 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine abstraction: what an engine offers, and the tiers
 
@@ -19,7 +19,7 @@ and the ping-pong between them needs the same verbs with *whatever* the engine o
   answer an EM-side question.
 - **The ping-pong is provisioned from capabilities** — which tiers the engine offers, never from
   an engine name or a hardcoded ctl path. An engine that lacks an ability is a refusal naming
-  the missing door, never a guessed verb.
+  the missing verb, never a guessed verb.
 - **The menu is chosen per call** — same-box restart (the trial's way), same-box forward-only
   (SM loads a fresh session on EM at the end), and m2-box true parallel (no EM verbs — the SM
   session is untouched) are presentations of the same loop over the same record.
@@ -32,16 +32,20 @@ Each engine is declared at one tier; higher tiers contain lower ones.
 |---|---|---|
 | 0 readable | key resolution; `/v1/models` (the served id); `/status` — busy or absent; the leg gates + accept lines | the remote arm (`Splash2`), HTTP-only engines |
 | 1 restart | tier 0 + the family ctl's `up`/`stop`/`restart` — the EM stop/RAM-wait/ED-load/EM-restore machinery | a local splash engine (this box), a strata engine |
-| 2 unload | tier 1 + the release door (`weights` in `/status` + `POST /v1/memory/release`) | splash on this box — the door is **probed, never declared** |
-| 3 cache-aware | tier 2 + persistent-cache semantics: what survives a restart of the same model | splash on this box (advisory — never a gate) |
+| 3 cache-aware | tier 1 + persistent-cache semantics: what survives a restart of the same model | splash on this box (advisory — never a gate) |
 
-Tier 2's door is deliberately not in the declaration: a declared door is a stale-able copy of a
-fact the engine will answer. Tier 3 is advisory — the SM return benefits from it, it never
-blocks a leg, and nothing checks it today.
+Tier 2 (the release door) is retired: no declaration declares a door, an engine cannot release
+its weights through pibar, and no `weights`/`release` question exists. The stop transition that
+replaced unload does not ask the caller for a door fact either — the derivation reads only the
+declarations and the seam.
+
+Tier 3 is advisory — the SM return benefits from it, it never blocks a leg, and nothing checks
+it today. A declared row that is not an integer in 0, 1 or 3 is refused by name at the ask,
+never silently tiered.
 
 An engine that lacks a tier is not refused for its own existence; the transition is *derived
-from the pair* (`same_engine`, `same_box`, the door) exactly as PM1.c shipped, and a pair that
-needs an ability the engine does not offer is refused naming it.
+from the pair* (`same_engine`, `same_box`) exactly as PM1.c shipped, and a pair whose EM pibar
+cannot stop is refused naming `stop`, before any engine verb.
 
 ## The declaration seam
 
@@ -51,10 +55,9 @@ Capabilities live in a sibling file, `engines.json`, beside it in `$PI_CODING_AG
 ```json
 {
   "engines": {
-    "Splash":  {"family": "splash", "tier": 2},
+    "Splash":  {"family": "splash", "tier": 3},
     "Strata":  {"family": "strata", "tier": 1},
     "OMLX":    {"family": "omlx",   "tier": 0},
-    "MTPLX":   {"family": "mtplx",  "tier": 0},
     "Splash2": {"family": "splash", "tier": 0}
   }
 }
@@ -74,9 +77,8 @@ moves. Fake engines per tier, a fake ctl per family:
 
 1. tier-0 fake (no ctl — an OMLX-like HTTP-only engine);
 2. tier-1 fake (a sibling ctl — a `strata`-like twin with `up`/`stop`/`restart` verbs);
-3. tier-2 fake (the release door — splash-like) and the doorless tier-1 (an unload-less one);
-4. tier derivations pinned per the pairs the transitions need — same socket is restart, local
-   second socket is unload-or-none, non-local host is none.
+3. tier derivations pinned per the pairs the transitions need — same socket is restart,
+   local second socket is stop, non-local host is none.
 
 Nothing in the production code moves in this phase; the fixtures and the derivation tests are
 the artifact, and an engine that lacks an ability is pinned as a refusal with the verb named.
@@ -85,7 +87,7 @@ the artifact, and an engine that lacks an ability is pinned as a refusal with th
 
 Tasks, order and gates are not here. This file is the durable mechanism record — what the tiers
 are, how the declaration is read, and why an unmodeable arm is a refusal and not a guess. The
-plan — the five tasks, in the order that pins the interface before the behavior moves — is the
+plan — the tasks, in the order that pins the interface before the behavior moves — is the
 roadmap's §5 (`EM1`), which dies with the row. The gate is the roadmap row's own sentence: a
 round through the session-driven EM, the record pinning the served id, the EM-restore booting
 that id, and no `PIBAR_EM_MODEL` constant anywhere on the pass.

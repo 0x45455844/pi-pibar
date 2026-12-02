@@ -21,10 +21,9 @@
  * there), and PM1.c gates a leg on ED's DECLARED triple — so the declared port has to be a
  * socket the suite answers.
  *
- * What the fake engine adds for this file: `POST /v1/memory/release`, the `weights` block in
- * `/status`, and the knobs `no-weights` (an engine with no weights block), `released-<port>`,
- * `restoring-<port>`, and `busy-<port>` (one engine mid-turn while another sits idle). Those
- * verbs are lib/engine.py's and ST1.b retires them; the transition suite keeps the pins.
+ * What the fake engine adds for this file: /status, and the knobs `busy-<port>` (one engine
+ * mid-turn while another sits idle). The release door is retired (ST1.b); nothing here reads
+ * weights or releases.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -127,10 +126,10 @@ function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", "no-weights", "pane-seq", "pane-line"])
+  for (const junk of ["busy", "pane-seq", "pane-line"])
     rmSync(join(stateDir, junk), { force: true });
   for (const p of [emPort, edLocalPort, edRemotePort]) {
-    for (const junk of ["busy", "released", "restoring", "dies"])
+    for (const junk of ["busy", "dies"])
       rmSync(join(stateDir, `${junk}-${p}`), { force: true });
   }
   serve(emPort, EM);
@@ -386,72 +385,6 @@ test("a busy ED is refused at the leg gate, before anything is asked of EM", asy
   assert.match(readLog(requestId(asked.stdout)),
                new RegExp(`LEG-GATE FAIL  127\\.0\\.0\\.1:${edLocalPort} is not idle`));
   assert.deepEqual(ctlCalls(), []);
-});
-
-// ---------------------------------------------------------------- the two engine questions
-
-const enginePy = (args, over = {}) => new Promise((done, fail) => {
-  const child = spawn(PY, [join(REPO, "lib", "engine.py"), ...args],
-                      { env: { ...process.env, ...over } });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (c) => { stdout += c; });
-  child.stderr.on("data", (c) => { stderr += c; });
-  child.on("error", fail);
-  child.on("close", (status) => done({ status, stdout: stdout.trim(), stderr }));
-});
-const at = (verb, port, extra = []) => [verb, "--host", "127.0.0.1", "--port", String(port),
-                                        "--key", "fakekey", "--timeout", "3", ...extra];
-
-test("`weights` answers the four states, and asks /status — never the models route", async () => {
-  assert.deepEqual(await enginePy(at("weights", emPort)), { status: 0, stdout: "resident", stderr: "" });
-  writeFileSync(join(stateDir, `released-${emPort}`), "released");
-  assert.deepEqual(await enginePy(at("weights", emPort)), { status: 1, stdout: "released", stderr: "" });
-  // A restore leaves the weights released until its last image is back, so BOTH flags are true
-  // mid-restore and the honest word is the one that says what is happening.
-  writeFileSync(join(stateDir, `restoring-${emPort}`), "restoring");
-  assert.deepEqual(await enginePy(at("weights", emPort)), { status: 2, stdout: "restoring", stderr: "" });
-  rmSync(join(stateDir, `restoring-${emPort}`));
-  rmSync(join(stateDir, `released-${emPort}`));
-  // The block absent is `unknown`, and a port that answers nothing is `unknown` too: neither is
-  // `resident`, and a probe that guessed the optimistic word is how a released engine gets
-  // reported as restored.
-  writeFileSync(join(stateDir, "no-weights"), "x");
-  const noBlock = await enginePy(at("weights", emPort));
-  assert.equal(noBlock.stdout.split(" ")[0], "unknown");
-  assert.equal(noBlock.status, 3);
-  rmSync(join(stateDir, "no-weights"));
-  const dead = await enginePy(at("weights", 1));
-  assert.equal(dead.stdout.split(" ")[0], "unknown");
-  assert.equal(dead.status, 3);
-});
-
-test("`release` keeps `busy` and `nobody home` two answers (SU3's shape)", async () => {
-  assert.deepEqual(await enginePy(at("release", emPort)), { status: 0, stdout: "released", stderr: "" });
-  // Idempotent, as the real route is: a repeat call on a released engine answers 200.
-  assert.equal((await enginePy(at("release", emPort))).stdout, "released");
-  rmSync(join(stateDir, `released-${emPort}`));
-
-  writeFileSync(join(stateDir, `busy-${emPort}`), "mid-turn");
-  const busy = await enginePy(at("release", emPort));
-  assert.equal(busy.status, 1);
-  assert.match(busy.stdout, /^busy http 409 engine_busy/);
-  rmSync(join(stateDir, `busy-${emPort}`));
-
-  // An engine with no door: 404, which is `refused` — the socket is home and the verb is not.
-  writeFileSync(join(stateDir, "no-weights"), "x");
-  const refused = await enginePy(at("release", emPort));
-  assert.equal(refused.status, 3);
-  assert.match(refused.stdout, /^refused http 404/);
-  rmSync(join(stateDir, "no-weights"));
-
-  // A stopped engine: the socket is closed, and that is `unreachable`, not `refused` and not
-  // `busy`. Collapsing the two is the SU3 failure this file keeps naming.
-  serve(emPort, "");
-  const gone = await enginePy(at("release", emPort));
-  assert.equal(gone.status, 2);
-  assert.match(gone.stdout, /^unreachable/);
-  serve(emPort, EM);
 });
 
 // ---------------------------------------------------------------- the derivation
