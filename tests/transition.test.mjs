@@ -324,6 +324,9 @@ test("a `stop` leg stops EM, runs on ED's own triple, and restores EM — verb f
   assert.equal(served(emPort), EM, "the main leg is not back after the exit rule");
   assert.equal(state.engine.ed.model, ED_LOCAL, "ED's id is not the id ED's own triple served");
   assert.equal(state.engine.ed.resolved_from, "/v1/models");
+  assert.deepEqual(state.history.map((h) => h.phase),
+    ["em_stopped", "ed_ready", "running", "em_starting", "done"],
+    "the stop leg's phase walk — the same shape the restart leg walks, minus the reload");
   assert.equal(state.phase, "done");
   assert.match(log, /RESUME  pi --session sess-parent-1/);
 });

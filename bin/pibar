@@ -620,11 +620,12 @@ bystanders() { # listeners on ports this schema does not own, skipping the ports
 }
 
 # The BOX gates: everything that is true of the machine rather than of the leg, and therefore
-# asked only when the leg is going to CHANGE the machine. `restart` is the only transition that
-# stops a server, so it is the only transitions that stop EM — `restart` and `stop` — these run for; a `none` leg is refused by
-# `leg_gates` instead. The split is not a convenience: the bystander gate refuses a swap over
-# `OTHER_PORTS` = `8080 8000`, and an OMLX leg is DECLARED on `:8000`, so a box-gate that ran
-# for that leg would refuse it for its own existence.
+# asked only when the leg is going to CHANGE the machine. `restart` and `stop` are the two
+# transitions that stop EM, so the box gates run for exactly those two; a `none` leg is
+# refused by `leg_gates` instead. The split is not a convenience: the bystander gate refuses
+# a swap over `OTHER_PORTS` = `8080 8000`, and the legs declare their own ports, so a
+# box-gate that ran for a leg declared on `:8000` would refuse it for its own existence —
+# the declared-port exclusion is what keeps the gate honest on that leg.
 box_preflight() { # read-only; refuses before anything is stopped
   # The legs' declared ports are passed so a port a leg declares is not a bystander for itself.
   local key id state sessions other eng em_port="${1:-}" ed_port="${2:-}"
@@ -1606,7 +1607,11 @@ run_quiet_leg() { # stop | none
   fi
   # No `stop ED`: ED was never pibar's to stop — its owner started it and its owner stops it,
   # and the box carries only the EM side of this transition. The exit rule reads the record
-  # and restores EM on every exit path.
+  # and restores EM on every exit path. The phase walk of a `stop` leg says so: EM comes back
+  # before the exit rule proves it, exactly as the restart leg walks into `em_starting`.
+  if [ "$how" = stop ]; then
+    st_phase em_starting
+  fi
   exit_rule "$how complete (SD ${SD_END:-?}, RESULT ${SD_STATE:-none})" done || rc=1
   return "$rc"
 }
@@ -2286,7 +2291,7 @@ cmd_ask() {
       log "  $(cmd_up "$ed_model")     # ED up" ;;
     stop)
       log "  $(cmd_stop)                                  # EM down"
-      log "  wait for ED on $ed_host:$ed_port              # its OWNER starts ED; pibar starts nothing" ;;
+      log "  check ED on $ed_host:$ed_port                     # refuse if not up; its OWNER started it; pibar starts nothing" ;;
     none)
       log "  no engine verb: ED answers on $ed_host:$ed_port and EM does not move" ;;
   esac
