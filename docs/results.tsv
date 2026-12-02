@@ -1,3 +1,4 @@
+<!-- budget: none — an append-only measurement log; rows are written at leg boundaries (one row per leg, per mode), never per run or per request; length costs nothing and is never an overflow home. Check: ~/.pi/scripts/doc-budget -->
 # 2026-11-23 14:22  schema=A  splash=1.7.0  strata=0.1.66-metal spec=4 drafting=mtp prefill_cap=1024  box=Apple M5 Max 128 GB
 2026-11-23 14:23	A	M1	stop_EM_s	11.8	s	EM was strata
 2026-11-23 14:23	A	M1	ram_settle_s	8.9	s	free 1.7 -> 21.4 GB
@@ -125,3 +126,11 @@
 2026-11-30 09:15	B	M4	sm_resume_input_tok	not measured	-	serve-8100.log carries several concurrent sessions with no session id, and two serve processes were appending at once (counter 49 appears at 22:17:51 with 77,165 input and at 22:21:48 with 89,764), so the SM's first request on the restored EM cannot be attributed from the serve log alone — MF1's gate asks for this row beside its forward arm, so it is owed there rather than guessed here
 2026-12-01 00:18	B	PM2	unload_release_s	0.12	s	`python3 ~/.pi-pkgs/pibar/lib/engine.py release --host 127.0.0.1 --port 8100 --key "$(splash-ctl key --show 8100)"` (POST /v1/memory/release) — 200 {"released": true} in 0.12 s; engine logged "Weights released on request"; weights door reads resident again once the next request restores (see restore_s row)
 2026-12-01 00:18	B	PM2	restore_s	1.93	s	serve-8100.log 11:18:19->11:18:21 — the next live request restored the weights; pibar issues no reload verb, the restore is the engine's own (unload exit rule)
+# 2026-12-02 02:15  PM1.e — Splash -> OMLX leg, the stop transition, both modes — first non-Splash ED on record  box=Apple M5 Max 128 GB  oMLX 0.8.4  run=r-2026-12-02-131129 (return) + r-2026-12-02-131812 (forward)  ED model=NVIDIA-Nemotron-3.5-Bolt-E4B-MLX-oQ6e
+2026-12-02 02:15	B	PM1.e	return_stop_EM_s	5.2	s	r-2026-12-02-131129 TIMING row (em_stopped 02:11:36Z)
+2026-12-02 02:15	B	PM1.e	return_em_ready_s	7.0	s	r-2026-12-02-131129 TIMING row (EM restored 02:15:13Z)
+2026-12-02 02:15	B	PM1.e	return_leg_s	207.0	s	running 02:11:36Z -> RESULT 02:15:02Z; findings=0, RESULT valid, verdict safe to reintegrate
+2026-12-02 02:19	B	PM1.e	forward_stop_EM_s	4.2	s	r-2026-12-02-131812 TIMING row (em_stopped 02:18:17Z)
+2026-12-02 02:19	B	PM1.e	forward_em_ready_s	7.0	s	r-2026-12-02-131812 TIMING row (EM restored 02:19:33Z)
+2026-12-02 02:19	B	PM1.e	forward_leg_s	66.1	s	running 02:18:17Z -> RESULT 02:19:23Z; findings=0, RESULT valid, verdict safe to reintegrate
+2026-12-02 02:19	B	PM1.e	both_modes	valid	-	each record carries its own resolved provider/id/port/model (EM Splash/Inkling-2-Mini @ localhost:8100, ED OMLX/Bolt-E4B @ localhost:8000, transition=stop); both modes valid; the model is Bolt-E4B and was chat-up to reach finish — the mechanics worked, the cooperation did not

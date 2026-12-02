@@ -52,8 +52,10 @@ and no overlap; the mode is chosen per call.
     one port. A is retired after the rehearsal. **Consequence: SM on strata →
     M2-box delegate only; SM on splash → M2 box or same-box B.**
 12. **Co-residency is out** — measured: `docs/schema-a-b.md`.
-13. **One provider name.** Both legs are `Splash` on `:8100`; no `SplashD`. The
-    control is the conductor logging the resolved `provider / id / port` every
+13. **The leg may name any declared provider.** Both legs share no name by default —
+    `Splash` for EM on `:8100`, `OMLX` (or any other declared provider) for ED on its own
+    socket — and the record carries each leg's triple (provider/host/port/model/transition).
+    The control is the conductor logging the resolved `provider / id / port` every
     round — a model id cannot say which box served it.
 14. **Panes are kept.** A leg's window is named for the leg (`pibar-<id>`), nothing kills one —
     not the deadline path — and the operator closes them; the RESULT landing ends the phase,

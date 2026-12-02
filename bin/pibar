@@ -509,6 +509,12 @@ accept_line() { # leg model pid note [host] [port]
 }
 
 serve_pid() { "$CTL/splash-ctl" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
+# The ED side's pid comes from the port, not from any ctl — OMLX is app-managed and has no
+# pid-answering command, so its ACCEPT line printed `?`. lsof is the same read `bystanders`
+# already does for a port, and works for every engine that answers on a port.
+ed_pid() { # port -> the pid of the listener on it, or empty
+  lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1
+}
 
 # Decided 9 asked about the BOX, so ask the port: is the main leg standing there right
 # now. Weights from the other leg are a no — a delegate engine is not an EM.
@@ -698,6 +704,8 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
     return 1
   fi
   id=$(served_id "$key" 5 "$host" "$port") || id=""
+  local ed_pid_now=""
+  ed_pid_now=$(ed_pid "$port")
   if [ -z "$id" ]; then
     log "LEG-GATE FAIL  no door answers with an id on $host:$port — /api/status, /status, /v1/models (provider $provider)"
     log "  pibar does not START ED. On a \`stop\` or \`none\` leg ED's owner starts it, and a leg"
@@ -733,7 +741,7 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
     *) log "LEG-GATE  $host:$port cannot say whether it is idle ($state) — asked, not assumed" ;;
   esac
   LEG_ID="$id"
-  accept_line ED "$id" "?" "resolved on ED's own triple $host:$port" "$host" "$port"
+  accept_line ED "$id" "${ed_pid_now:-?}" "resolved on ED's own triple $host:$port" "$host" "$port"
   return 0
 }
 

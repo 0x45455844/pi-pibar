@@ -1,11 +1,17 @@
 #!/bin/sh
-# Fake lsof: which bystander engine ports answer, per the suite.
+# Fake lsof: answers which bystander engine ports answer, per the suite. A served port
+# (the fake engine serving a real id) answers with the suite's fake pid, mirroring the
+# real lsof reading the pid of the listener on that port.
 for arg in "$@"; do
   case "$arg" in
-    -tiTCP:*) port=${arg#-tiTCP:}
+    -tiTCP:*)
+      port=${arg#-tiTCP:}
       for p in ${FAKE_BYSTANDERS:-}; do
-        [ "$p" = "$port" ] && echo 99999
-      done ;;
+        [ "$p" = "$port" ] && { echo 99999; exit 0; }
+      done
+      if [ -s "${FAKE_STATE:?}/$port" ]; then
+        echo 777
+      fi ;;
   esac
 done
 exit 0
