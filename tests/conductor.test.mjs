@@ -1075,6 +1075,60 @@ test("EM1.d: a tier-0 EM is refused at ask for a verb-needing transition, naming
   assert.deepEqual(callsText().trim(), "", "a refused ask asked no engine verb");
 });
 
+test("SPLASH_CMD is exported for a splash EM, from the record's pin", async () => {
+  // The job's SPLASH_CMD contract is splash-only: job_path_from_state reads engine.bin
+  // from the record and exports it ONLY when the family is splash — a non-splash family's
+  // ctl resolves no bare binary, so it gets no export (bin/pibar job_path_from_state).
+  // Asserted on the ctl's recorded env, not on the shell: every EM-side ctl call in the
+  // round must see the record's own pin.
+  const asked = await pibar(["ask"], { env: { SPLASH_CMD: "" } });
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  const bin = readState(id).engine.bin;
+  assert.ok(bin, "the splash record pins engine.bin");
+  const ran = await pibar(["run", id], { env: { SPLASH_CMD: "" } });
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  const texts = [...callsText().matchAll(/cmd=\w+ port=\d+ .* SPLASH_CMD=([^\s]+)/g)].map((m) => m[1]);
+  assert.ok(texts.length > 0, `no EM-side ctl recorded its env:\n${callsText()}`);
+  assert.ok(texts.every((v) => v === bin),
+    `every EM-side ctl saw the record's pin: ${texts.join(", ")}`);
+});
+
+test("SPLASH_CMD is NOT exported for a non-splash family", async () => {
+  // The other half of the contract: a family whose ctl resolves no bare binary carries no
+  // export — the record pins no engine.bin for it, so nothing is exported.
+  const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
+  const edModel = "qwen3.8-27b-unsloth-ud-q6_k_xl";
+  const modelsFile = join(root, "strata-models-env.json");
+  writeFileSync(modelsFile, JSON.stringify({
+    providers: {
+      Strata: {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        api: "openai-completions",
+        apiKey: `!$PIBAR_CTL/strata-ctl key --show ${port}`,
+        models: [{ id: sessionEM, reasoning: true, input: ["text", "image"] }],
+      },
+    },
+  }));
+  serve(sessionEM);
+  const asked = await pibar(["ask"], { env: {
+    PI_PROVIDER: "Strata",
+    PI_MODEL: sessionEM,
+    PIBAR_MODELS_JSON: modelsFile,
+    PIBAR_ED_MODEL: edModel,
+    SPLASH_CMD: "",
+  }});
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).engine.bin, "", "a non-splash record pins no engine.bin");
+  const ran = await pibar(["run", id], { env: { SPLASH_CMD: "" } });
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  const texts = [...callsText().matchAll(/strata-env SPLASH_CMD=([^\s]*)/g)].map((m) => m[1]);
+  assert.ok(texts.length > 0, `strata-ctl was never asked:\n${callsText()}`);
+  assert.ok(texts.every((v) => v === ""),
+    `nothing exported SPLASH_CMD into strata-ctl: ${texts.join(", ")}`);
+});
+
 test("EM1.c: a box whose EM differs from every constant, asked with no env override, pins the record and restores that id", async () => {
   // The session declares an EM that is neither the old Flash-Next default nor the
   // built-in delegate model — the box whose EM is not a constant. Nothing in the

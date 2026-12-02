@@ -20,6 +20,7 @@
 set -u
 cmd="${1:-status}"; port="${2:-8080}"
 printf 'strata-ctl %s\n' "$*" >> "${FAKE_CALLS:-/dev/null}"
+printf 'strata-env SPLASH_CMD=%s\n' "${SPLASH_CMD:-}" >> "${FAKE_CALLS:-/dev/null}"
 state="${FAKE_STATE:?}/$port"
 loading="${FAKE_STATE:?}/loading-$port"
 served() { [ -s "$state" ] && cat "$state" || true; }

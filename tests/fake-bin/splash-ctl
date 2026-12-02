@@ -26,8 +26,8 @@
 #                the 27B, so a forgotten MODEL= is a silent wrong engine
 set -u
 cmd="${1:-status}"; port="${2:-8100}"
-printf 'cmd=%s port=%s MODEL=%s TEMPERATURE=%s TOP_P=%s TOP_K=%s SEED=%s CTX=%s\n' \
-  "$cmd" "$port" "${MODEL-}" "${TEMPERATURE-}" "${TOP_P-}" "${TOP_K-}" "${SEED-}" "${CTX-}" \
+printf 'cmd=%s port=%s MODEL=%s TEMPERATURE=%s TOP_P=%s TOP_K=%s SEED=%s CTX=%s SPLASH_CMD=%s\n' \
+  "$cmd" "$port" "${MODEL-}" "${TEMPERATURE-}" "${TOP_P-}" "${TOP_K-}" "${SEED-}" "${CTX-}" "${SPLASH_CMD-}" \
   >> "${FAKE_CALLS:-/dev/null}"
 state="${FAKE_STATE:?}/$port"
 # The marker is the "process exists but weights are not resident" state: the real
