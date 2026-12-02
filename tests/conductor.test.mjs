@@ -152,6 +152,9 @@ function env(over = {}) {
     // case authenticates with the operator's key and no edit to the box's models.json
     // can fail the suite for a reason no case is about.
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
+    // The capabilities file (EM1.d): the same hermeticity the models fixture carries —
+    // no case authenticates against the operator's engines.json.
+    PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
     PI_PROVIDER: "Splash",
@@ -1006,6 +1009,70 @@ test("restore reads the recorded EM back, not the session default", async () => 
     "the restore must start the recorded main leg, not the box default");
   assert.equal(served(), RECORDED_EM, "the box ends on the recorded main leg");
   assert.match(readLog(id), /ACCEPT  leg=EM .*restored/);
+});
+
+test("EM1.d: a restart round driven off the session-driven EM shells the session family's ctl", async () => {
+  // The pair of pins this case carries, both from the session's own declaration and
+  // nothing else: the record pins the family the ask resolved (engine.em.family=strata),
+  // and the verbs shell $CTL/strata-ctl — no splash-ctl anywhere in the round, the same
+  // rule the EM1.c test pins for the model. The fake strata-ctl records its argv under
+  // its own prefix, so the log is read by shape, not by the cmd= prefix the splash twin uses.
+  const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
+  const edModel = "qwen3.8-27b-unsloth-ud-q6_k_xl";
+  // The per-test declaration: the Strata row on the suite's own socket, with the engine's
+  // own model so the record pins a port whose id it really serves. The shared fixture's
+  // Strata row points at :8080, which this box does not own.
+  const modelsFile = join(root, "strata-models.json");
+  writeFileSync(modelsFile, JSON.stringify({
+    providers: {
+      Strata: {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        api: "openai-completions",
+        apiKey: `!$PIBAR_CTL/strata-ctl key --show ${port}`,
+        models: [{ id: sessionEM, reasoning: true, input: ["text", "image"] }],
+      },
+    },
+  }));
+  serve(sessionEM);
+  const asked = await pibar(["ask"], { env: {
+    PI_PROVIDER: "Strata",
+    PI_MODEL: sessionEM,
+    PIBAR_MODELS_JSON: modelsFile,
+    PIBAR_ED_MODEL: edModel,
+  }});
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  const rec = readState(id);
+  assert.equal(rec.engine.em.provider, "Strata", "the record pins the session's provider");
+  assert.equal(rec.engine.em.family, "strata", "the record pins the family the ask resolved");
+  assert.equal(rec.engine.em.model, sessionEM, "the record pins the port's answer");
+  const ran = await pibar(["run", id], { env: { PIBAR_ED_MODEL: edModel } });
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  const text = callsText();
+  assert.equal(text.includes("splash-ctl"), false,
+    `no verb shelled the splash ctl — the family table did not move:\n${text}`);
+  assert.match(text, /strata-ctl key \--show /,
+    `the EM key came through strata-ctl:\n${text}`);
+  assert.match(text, /strata-ctl stop /, "the restart leg stopped EM through strata-ctl");
+  assert.match(text, /strata-ctl up /, "the restore started EM through strata-ctl");
+  assert.equal(served(), sessionEM, "the box ends on the session's EM");
+});
+
+test("EM1.d: a tier-0 EM is refused at ask for a verb-needing transition, naming `stop`", async () => {
+  // The fixture declares OMLX at tier 0 — readable, no ctl verbs. A restart leg on that
+  // EM is refused here, before the record exists: the pair derives `restart`, and the
+  // tier says what this box can do with the pair (engines.md — the transition is derived
+  // from the declarations, and an EM pibar cannot stop is refused naming `stop`).
+  const r = await pibar(["ask"], { env: {
+    PI_PROVIDER: "OMLX",
+    PI_MODEL: "Qwen3.8-27B-oQ6e-fp16-mtp",
+  }});
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /tier 0/);
+  assert.match(r.stderr, /stop/);
+  assert.match(r.stderr, /OMLX/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
+  assert.deepEqual(callsText().trim(), "", "a refused ask asked no engine verb");
 });
 
 test("EM1.c: a box whose EM differs from every constant, asked with no env override, pins the record and restores that id", async () => {

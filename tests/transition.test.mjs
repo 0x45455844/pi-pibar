@@ -146,6 +146,8 @@ function env(over = {}) {
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
     PIBAR_MODELS_JSON: modelsFile,
+    // EM1.d: the capabilities file — the same hermeticity the models file carries.
+    PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PIBAR_PORT: String(emPort),
     PIBAR_HOST: "127.0.0.1",
     PI_PROVIDER: "Splash",

@@ -61,6 +61,7 @@ const bare = (over = {}) => {
   const e = { ...process.env, PATH: `/bin:/usr/bin:/usr/sbin:/sbin`, HOME };
   delete e.PIBAR_MODELS_JSON;
   delete e.PI_CODING_AGENT_DIR;
+  delete e.PIBAR_ENGINES_JSON;
   return { ...e, ...over };
 };
 
@@ -607,6 +608,9 @@ const askPreview = (r, over = {}) => spawnSync(BIN, ["ask", "--dry-run"], {
     PIBAR_HOME: join(r.dir, "home"),
     PIBAR_CTL: r.ctl,
     PIBAR_MODELS_JSON: r.models,
+    // The capabilities file the ask reads (EM1.d): the shared fixture — the rig's
+    // declared provider is the fixture's own Splash row.
+    PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PI_PROVIDER: "Splash",
     PI_MODEL: "em-model",
     PIBAR_PORT: "1", // nothing listens here, and a closed port answers at once
@@ -644,6 +648,7 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
       PIBAR_HOME: join(dir, "home"),
       PIBAR_CTL: FAKE_BIN,
       PIBAR_MODELS_JSON: FIXTURE_MODELS,
+      PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
       PI_PROVIDER: "Strata",
       PI_MODEL: "qwen3.8-flash-next-unsloth-ud-q4_k_xl",
       PIBAR_PORT: "1",

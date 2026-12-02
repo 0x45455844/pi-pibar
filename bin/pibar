@@ -57,8 +57,9 @@
 #   ED's owner starts it, and nothing is loaded by pibar; `none` runs the leg against another
 #   box and touches nothing local at all. A pair whose EM pibar cannot stop is refused at
 #   `ask` naming `stop` — the derivation reads only the declarations and the seam, and asks
-#   nothing of the engine. EM is still the engine `$CTL/splash-ctl` stops and starts on
-#   `$HOST:$PORT`, so `--em-provider` other than `$PROVIDER` is still refused: an EM this
+#   nothing of the engine. EM is still the engine the session's own declaration names —
+#   the `$CTL/<family>-ctl` the record pins (EM1.d) stops and starts on `$HOST:$PORT`,
+#   so `--em-provider` other than `$PROVIDER` is still refused: an EM this
 #   conductor cannot bring back up is not a leg, it is a box left without an engine.
 #   --ed-model is what the ED verbs target, and `run` still replaces `engine.ed.model` with
 #   the id the engine actually served, beside `engine.ed.resolved_from=/v1/models`.
@@ -153,6 +154,12 @@ HOST="${PIBAR_HOST:-127.0.0.1}"
 # answer, and a launchd one-shot reads that record, not the air. The DELEGATE's model is a
 # different question and keeps its seam.
 EM_MODEL="${PI_MODEL:-}"
+# The session engine's family and tier, resolved lazily and cached per process (EM1.d):
+# every EM-side verb shells $CTL/<family>-ctl, never a hardcoded splash-ctl. The record's
+# own pin (engine.em.family) beats the file for a one-shot verb; the file is the fallback
+# for a record written before EM1.d, and the only source in ask (which writes the pin).
+EM_FAMILY=""
+EM_TIER=""
 ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
 # The env defaults, captured before any loop can mutate the globals: the readers
 # move the legs, and a per-record reset reads the env value at the top of a
@@ -161,13 +168,18 @@ ENV_EM_MODEL="$EM_MODEL"
 ENV_ED_MODEL="$ED_MODEL"
 OTHER_PORTS="${PIBAR_OTHER_PORTS:-8080 8000}"
 # The declaration file a leg is resolved from (PM1.a). The same two names
-# `splash-ctl` and `strata-ctl` resolve, restated here so `pibar help` prints the
+# `<family>-ctl` resolve, restated here so `pibar help` prints the
 # default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
 # `PI_CODING_AGENT_DIR` is a directory, and `lib/leg.py` applies the same rule. A
 # leading `~` is expanded THERE, not here: a shell does not expand one inside a
 # variable assignment, so the resolver is the side that sees the raw value, and it
 # expands the passed `--file` and its own default alike.
 MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json}"
+# The capabilities file beside models.json (EM1.b): the EM's family and tier, read by the
+# same rule and the same seam as models.json. The ask resolves it and refuses an EM it
+# cannot name a family for — never silently tiered; the one-shot verbs read the record's
+# own pin. A leading `~` is expanded in lib/engines.py, the same rule as models.json.
+ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engines.json}"
 # The provider each LEG resolves its declaration through, and the ONLY place either one
 # is set apart from `ask`'s --em-provider / --ed-provider. Schema B runs BOTH legs under
 # one provider name (Decided 13), so the default of each is `$PROVIDER` and every call site
@@ -178,7 +190,7 @@ MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models
 # launchd job inherits none of this. What is deliberately NOT here is a per-leg HOST and PORT:
 # a leg whose key came from provider X while its host and port came from `$HOST`/`$PORT` is the
 # split-brain PM1.c names, so every ED-side probe asks ED's RECORDED triple and every EM-side
-# verb asks `$HOST:$PORT` — the box's own socket, which is what `$CTL/splash-ctl` drives.
+# verb asks `$HOST:$PORT` — the box's own socket, which is what the family's ctl drives.
 EM_PROVIDER="$PROVIDER"
 ED_PROVIDER="$PROVIDER"
 DEADLINE_S="${PIBAR_DEADLINE_S:-3600}"
@@ -290,7 +302,7 @@ lease_force() { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$1" "$LEASE_S" --forc
 # to tell a load in progress from a conductor that stopped moving.
 engine_state() {
   local out
-  out=$("$CTL/splash-ctl" status "$PORT" 2>/dev/null) || { echo unknown; return 0; }
+  out=$("$(em_ctl)" status "$PORT" 2>/dev/null) || { echo unknown; return 0; }
   case "$out" in
     *READY*) echo ready ;;
     *loading*) echo loading ;;
@@ -315,9 +327,21 @@ held() { # the human's override: a FILE, so it works with pibar itself wedged
   return 0
 }
 
-engine_binary() { # what splash-ctl will find with `command -v`, in the JOB's PATH
-  PATH="$JOB_PATH" command -v "${SPLASH_CMD:-splash}" 2>/dev/null ||
-    PATH="$JOB_PATH" command -v splash-m1 2>/dev/null || return 1
+em_engine() { # the engine binary the family ctl will find with `command -v`, in the JOB's PATH
+  # Splash has a command -v contract ($SPLASH_CMD, then splash, splash-m1); a family
+  # whose ctl resolves its own install dir (strata) or is app-managed (omlx) has no bare
+  # binary for pibar to name, so it returns empty and the preflight skips its binary
+  # check rather than guess a name.
+  local fam
+  fam=$(em_family) || return 1
+  case "$fam" in
+    splash)
+      PATH="$JOB_PATH" command -v "${SPLASH_CMD:-splash}" 2>/dev/null && return 0
+      PATH="$JOB_PATH" command -v splash-m1 2>/dev/null && return 0
+      return 1 ;;
+    *)
+      return 0 ;;
+  esac
 }
 
 job_path_from_state() { # a hand-run `pibar run` gets the recorded PATH too
@@ -325,7 +349,11 @@ job_path_from_state() { # a hand-run `pibar run` gets the recorded PATH too
   recorded=$(st env.path)
   [ -n "$recorded" ] && export PATH="$recorded"
   recorded=$(st engine.bin)
-  [ -n "$recorded" ] && export SPLASH_CMD="$recorded"
+  # The SPLASH_CMD contract is splash-only: a family whose ctl resolves no bare binary
+  # gets no export, and a record written by a pre-EM1.d ask (which recorded a splash
+  # binary under a non-splash family has never existed, so the old export survives) is
+  # the one case this needs to stay honest by name.
+  [ -n "$recorded" ] && [ "$(em_family 2>/dev/null)" = splash ] && export SPLASH_CMD="$recorded"
   return 0
 }
 
@@ -456,6 +484,11 @@ use_recorded_models() { # reads the open request; no-op when it names no model
   [ -n "$rec_em" ] && EM_PROVIDER="$rec_em"
   rec_ed=$(st engine.ed.provider)
   [ -n "$rec_ed" ] && ED_PROVIDER="$rec_ed"
+  # EM1.d: the record pins the family the ask resolved from engines.json — the one-shot
+  # verbs re-read THAT, never a file that may have moved under them. A record written
+  # before EM1.d names no family: the file is the fallback, and every verb re-resolves
+  # it through the standard em_family() path.
+  EM_FAMILY=$(st engine.em.family)
   # The one source besides the record is the session's own env, read in the config
   # block. If either side is missing, there is no EM to bring back or to land on — say
   # so HERE, in the reader every verb goes through, not in the verb that would guess.
@@ -468,6 +501,53 @@ use_recorded_models() { # reads the open request; no-op when it names no model
     exit 2
   fi
   return 0
+}
+
+# The session engine's family and tier, resolved from engines.json — the one answer
+# every EM-side verb derives from (EM1.d). The record's own pin beats the file; the file
+# is the fallback for a record written before EM1.d, and the only source in `ask`, which
+# writes the pin. Results are cached per process; a per-record reset (use_recorded_models)
+# re-seeds the family from the record, never from the previous request. A refusal logs the
+# verdict word and returns non-zero — the caller refuses by name, never silently tiered.
+em_declaration() { # -> "family tier" on stdout; non-zero with the verdict logged
+  if [ -n "${EM_FAMILY:-}" ]; then
+    printf '%s %s' "$EM_FAMILY" "${EM_TIER:-}"
+    return 0
+  fi
+  local err out rc=0
+  err="$HOME_DIR/engines.err"
+  mkdir -p "$HOME_DIR" 2>/dev/null || true
+  : >"$err" 2>/dev/null || err=/dev/null
+  out=$("$PY" "$LIB/engines.py" resolve --provider "$EM_PROVIDER" --file "$ENGINES_JSON" 2>"$err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    log_err "  ! $(head -1 "$err" 2>/dev/null | cut -c1-160)"
+    return "$rc"
+  fi
+  EM_FAMILY=$(printf '%s\n' "$out" | sed -n 's/^family=//p' | head -1)
+  EM_TIER=$(printf '%s\n' "$out" | sed -n 's/^tier=//p' | head -1)
+  printf '%s %s' "$EM_FAMILY" "$EM_TIER"
+}
+
+em_family() { # -> the family string on stdout; non-zero when it cannot be resolved
+  if [ -n "${EM_FAMILY:-}" ]; then printf '%s' "$EM_FAMILY"; return 0; fi
+  local rec
+  rec=""
+  [ -n "$STATE_FILE" ] && rec=$(st engine.em.family 2>/dev/null)
+  if [ -n "$rec" ]; then
+    EM_FAMILY="$rec"
+    printf '%s' "$rec"
+    return 0
+  fi
+  local decl
+  decl=$(em_declaration) || return 1
+  printf '%s' "${decl%% *}"
+}
+
+em_ctl() { # the family's ctl -> the absolute path; non-zero when the family is unresolvable
+  local fam
+  fam=$(em_family) || return 1
+  [ -n "$fam" ] || return 1
+  printf '%s/%s-ctl' "$CTL" "$fam"
 }
 
 # The engines spell the same weights differently, so "is this the model I asked
@@ -508,7 +588,7 @@ accept_line() { # leg model pid note [host] [port]
   log "ACCEPT  leg=$1 provider=$(leg_provider "$1") model=$2 port=${6:-$PORT} base=${5:-$HOST}:${6:-$PORT} pid=${3:-?} $4"
 }
 
-serve_pid() { "$CTL/splash-ctl" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
+serve_pid() { "$(em_ctl)" status "$PORT" 2>/dev/null | awk '/^pid/{print $2; exit}'; }
 # The ED side's pid comes from the port, not from any ctl — OMLX is app-managed and has no
 # pid-answering command, so its ACCEPT line printed `?`. lsof is the same read `bystanders`
 # already does for a port, and works for every engine that answers on a port.
@@ -529,16 +609,16 @@ em_standing() {
 # ------------------------------------------------------- engine verbs (schema B)
 
 # Commands as STRINGS, so a dry run prints exactly what the run will execute.
-cmd_stop() { printf '%s' "$CTL/splash-ctl stop $PORT"; }
+cmd_stop() { printf '%s' "$(em_ctl) stop $PORT"; }
 cmd_up()   { # model
   local scrub="" name
   for name in $SCRUB; do scrub="$scrub -u $name"; done
-  printf 'env%s MODEL=%s %s/splash-ctl up %s' "$scrub" "'$1'" "$CTL" "$PORT"
+  printf 'env%s MODEL=%s %s up %s' "$scrub" "'$1'" "$(em_ctl)" "$PORT"
 }
 cmd_restart() {
   local scrub="" name
   for name in $SCRUB; do scrub="$scrub -u $name"; done
-  printf 'env%s MODEL=%s %s/splash-ctl restart %s' "$scrub" "'$1'" "$CTL" "$PORT"
+  printf 'env%s MODEL=%s %s restart %s' "$scrub" "'$1'" "$(em_ctl)" "$PORT"
 }
 
 # Every engine verb is a mutating act, so every one of them first proves the
@@ -635,15 +715,15 @@ bystanders() { # listeners on ports this schema does not own, skipping the ports
 box_preflight() { # read-only; refuses before anything is stopped
   # The legs' declared ports are passed so a port a leg declares is not a bystander for itself.
   local key id state sessions other eng em_port="${1:-}" ed_port="${2:-}"
-  eng=$(engine_binary) || eng=""
-  if [ -z "$eng" ]; then
+  eng=$(em_engine) || eng=""
+  if [ -z "$eng" ] && [ "$EM_FAMILY" = splash ]; then
     log "PRECHECK FAIL  no engine binary on the PATH the job gets: $JOB_PATH"
     log "  splash-ctl tries \$SPLASH_CMD, then splash, then splash-m1. This is what broke"
     log "  the first live swap: EM got stopped and then nothing could be started."
     log "  run ask from a shell whose PATH has it, or set PIBAR_PATH / SPLASH_CMD."
     return 2
   fi
-  log "PRECHECK  engine binary: $eng"
+  [ -n "$eng" ] && log "PRECHECK  engine binary: $eng"
   key=$(key_of "$EM_PROVIDER")
   id=$(served_id "$key" 5) || id=""
   if [ -z "$id" ]; then
@@ -1334,7 +1414,7 @@ cmd_run() {
   # --- can this record be driven at all, and by which transition? ----------
   # PM1.b put a PROVIDER on each leg of the record and PM1.c put the PAIR's transition on it,
   # and from here on the record is what a leg means. What this file drives with verbs is ONE
-  # engine — `$PROVIDER` on `$HOST:$PORT` through `$CTL/splash-ctl` — which is why EM is still
+  # engine — `$PROVIDER` on `$HOST:$PORT` through `$CTL/<family>-ctl` — which is why EM is still
   # refused at `ask` when it names another provider: an EM this conductor cannot bring back up
   # is a box left without an engine, not a leg. ED may name any declared engine, because ED is asked over HTTP on its own recorded triple
   # and never through the box's ctl — `none` drives nothing, `stop` drives only the EM side,
@@ -1350,7 +1430,7 @@ cmd_run() {
   # leg this box can run.
   if [ -z "$rec_em" ] || ! leg_resolve "$rec_em" >/dev/null 2>&1; then
     log "REFUSED  the record names EM=${rec_em:-(none)}, which no declaration names"
-    log "  EM is the engine \`$CTL/splash-ctl\` stops and starts, and pibar brings back no other"
+    log "  EM is the engine \`$(em_ctl)\` stops and starts, and pibar brings back no other"
     log "  one. No engine verb has run: EM still stands, and nothing was swapped."
     exit_rule "EM provider not drivable (${rec_em:-(none)})" failed
     return 1
@@ -2151,14 +2231,16 @@ cmd_ask() {
   if [ -z "$ed_model_asked" ] && [ "$ed_from" = '--ed-provider' ]; then
     ed_model="$(triple_field "$ed_trip" model)"
   fi
-  # EM IS the engine this process drives: `$CTL/splash-ctl stop|up|restart` on `$HOST:$PORT`,
+  # EM IS the engine this process drives: `$CTL/<family>-ctl stop|up|restart` on `$HOST:$PORT`,
   # and the same three verbs to put it back on every exit path. Naming another provider for
   # EM is not "a leg with a different main engine", it is a claim about a box this file cannot
   # bring back up, and a record like that is one `pibar restore` away from an engine verb
   # aimed at the wrong server. Refused HERE, before the record exists, naming the missing box.
   if [ "$em_provider" != "$PROVIDER" ]; then
     echo "pibar ask: $em_from $em_provider is refused: EM is the engine this box stops and" >&2
-    echo "  starts on $HOST:$PORT through \$CTL/splash-ctl, and pibar drives no other engine yet." >&2
+    local box_ctl
+    box_ctl=$(em_ctl 2>/dev/null) || box_ctl="the session engine's ctl"
+    echo "  starts on $HOST:$PORT through $box_ctl, and pibar drives no other engine yet." >&2
     echo "  A non-\$PROVIDER EM is not an engine this conductor can bring back up, and the" >&2
     echo "  recorded transition does not change that. Nothing was written and no engine was asked." >&2
     return 2
@@ -2170,6 +2252,15 @@ cmd_ask() {
   # has to leave the same record behind as its proof.
   EM_PROVIDER="$em_provider"
   ED_PROVIDER="$ed_provider"
+  # EM1.d: the session engine's family and tier, from engines.json — the ask refuses an
+  # EM it cannot resolve by name, before anything is written or probed. The record pins
+  # the family from this single resolution, so every one-shot verb re-reads it from the
+  # record, never from a file that may have moved under it.
+  if ! em_declaration >/dev/null; then
+    echo "pibar ask: the session's EM ($em_provider) is not resolvable from $ENGINES_JSON —" >&2
+    echo "  nothing was written, no handoff was composed, and no port was probed" >&2
+    return 2
+  fi
   local em_host em_port ed_host ed_port
   em_host=$(triple_field "$em_trip" host); em_port=$(triple_field "$em_trip" port)
   ed_host=$(triple_field "$ed_trip" host); ed_port=$(triple_field "$ed_trip" port)
@@ -2232,6 +2323,20 @@ cmd_ask() {
   fi
   transition=$(printf '%s\n' "$trans_out" | sed -n 's/^transition=//p' | head -1)
   log "transition  $transition — $(printf '%s\n' "$trans_out" | sed -n 's/^reason=//p' | head -1)"
+  # EM1.d: an EM that declares tier 0 offers no ctl verbs, so a leg whose transition needs
+  # them is refused here — naming `stop` — before the record exists and before any engine
+  # verb. A `none` leg drives nothing, so its EM is never asked the question.
+  case "$transition" in
+    restart|stop)
+      case "${EM_TIER:-}" in
+        1|3) ;;
+        *)
+          echo "pibar ask: EM declares tier ${EM_TIER:-?} (readable) — the $transition leg needs stop, up and restart," >&2
+          echo "  which this engine does not offer (engines.json, provider $em_provider). Nothing was written," >&2
+          echo "  no handoff was composed, and no engine was asked." >&2
+          return 2 ;;
+      esac ;;
+  esac
 
   # The gates split with what the transition DOES. The BOX gates are all true of the machine
   # rather than of the leg — one live session, no bystander, EM idle — and they exist to protect
@@ -2266,10 +2371,10 @@ cmd_ask() {
   # a human sees, before the swap, that the two are not the same box.
   log "legs  EM $EM_PROVIDER/$id @ $em_host:$em_port   ED $ED_PROVIDER/$ed_model @ $ed_host:$ed_port   # declared in $MODELS_JSON"
   if [ "$transition" = none ]; then
-    log "  ! pibar drives NO engine on this leg: $CTL/splash-ctl is not named, ED's owner starts"
+    log "  ! pibar drives NO engine on this leg: $(em_ctl) is not named, ED's owner starts"
     log "    ED, and every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT."
   elif [ "$transition" = stop ]; then
-    log "  ! pibar drives EM only: $CTL/splash-ctl stops and restarts EM on $HOST:$PORT"
+    log "  ! pibar drives EM only: $(em_ctl) stops and restarts EM on $HOST:$PORT"
     log "    every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT. ED's owner starts ED."
   fi
 
@@ -2518,10 +2623,10 @@ cmd_ask() {
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
     "engine.em.provider=$EM_PROVIDER" "engine.em.host=$em_host" "engine.em.port=$em_port" \
-    "engine.em.model=$id" "engine.em.transition=$transition" \
+    "engine.em.model=$id" "engine.em.transition=$transition" "engine.em.family=$EM_FAMILY" \
     "engine.ed.provider=$ED_PROVIDER" "engine.ed.host=$ed_host" "engine.ed.port=$ed_port" \
     "engine.ed.model=$ed_model" \
-    "engine.bin=$(engine_binary)" "env.path=$JOB_PATH" \
+    "engine.bin=$(em_engine)" "env.path=$JOB_PATH" \
     "result.path=$result_file" \
     "log=$LOG" phase=requested "request.created_at=$(now)" || {
     log "could not write the state file"
@@ -2628,7 +2733,7 @@ cmd_status() {
     echo "  log      $LOG_DIR/$ID.log"
   fi
   echo "engine now:"
-  "$CTL/splash-ctl" status "$PORT" 2>&1 | sed 's/^/  /'
+  "$(em_ctl)" status "$PORT" 2>&1 | sed 's/^/  /'
   local other
   other=$(bystanders "$(st engine.em.port) $(st engine.ed.port)")
   [ -n "$other" ] && echo "  bystander engine on: $other"
@@ -3178,7 +3283,7 @@ usage() {
   # THE RANGE IS THE HEADER. A line added to the block above moves the last line of the verb
   # list, and `pibar help` then stops mid-sentence with no error anywhere — the cut is what
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
-  sed -n '4,64p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,65p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:
