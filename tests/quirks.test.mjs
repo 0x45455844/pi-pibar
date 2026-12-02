@@ -246,10 +246,10 @@ test("a genuinely busy engine is still refused", async () => {
 test("a live unrelated port never refuses the leg — the gates read the needs", async () => {
   // The bystander refusal answered the wrong question: a restart leg was refused because
   // an unrelated engine was resident on a port the leg does not own — oMLX on :8000 is
-  // not a reason to stop a swap whose EM and ED both fit. The legacy pin (the box port in
-  // the seam) is obsolete: with the seam gone, any live port is just an unrelated one.
+  // not a reason to stop a swap whose EM and ED both fit. 8080 is a port the legs declare none of (the leg's own port is 8100), and it is live
+  // in this case.
   const asked = await pibar(["ask"], {
-    env: { FAKE_BYSTANDERS: String(emPort) },
+    env: { FAKE_BYSTANDERS: "8080" },
   });
   assert.equal(asked.status, 0, asked.stderr);
   assert.doesNotMatch(readLog(requestId(asked.stdout)), /second engine is resident/);
