@@ -2793,6 +2793,7 @@ cmd_ask() {
     ${mrecord[@]+"${mrecord[@]}"} \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" "parent.tmux_id=$(tmux_target_id)" \
+    "parent.tmux_boot=$(tmux_boot)" \
     "engine.em.provider=$EM_PROVIDER" "engine.em.host=$em_host" "engine.em.port=$em_port" \
     "engine.em.model=$id" "engine.em.transition=$transition" "engine.em.family=$EM_FAMILY" \
     "engine.ed.provider=$ED_PROVIDER" "engine.ed.host=$ed_host" "engine.ed.port=$ed_port" \
@@ -2840,32 +2841,45 @@ tmux_target_id() {
   return 0
 }
 
-# The handle for the SM window, for every step that addresses it. The record holds BOTH
-# the name (for a human reading a log or a plan) and the id (for the keystroke), and
-# every step after the ask takes the id.
+# When the SM session was created, as the witness that the server answering now is the
+# server the ask saw. A window id cannot carry that proof on its own: measured on tmux 3.8,
+# a server that restarts hands its window numbers out from the start again, and a recorded
+# `pi:@1` then resolves CLEANLY (exit 0, session `pi`) at a DIFFERENT window — the session
+# name matches, so no name check can see the swap. `session_created` is the fact that does
+# change: the same session name recreated after a restart reports a new creation epoch.
+tmux_boot() {
+  [ -n "${TMUX:-}" ] || return 0
+  tmux display-message -p -t "${TMUX_PANE:-last}" '#{session_created}' 2>/dev/null
+  return 0
+}
+
+# The handle for the SM window, for every step that addresses it. The record holds the
+# name (for a human reading a log or a plan), the id (the keystroke), and the session's
+# creation epoch (the proof the id still means the window the ask pointed at).
 #
-# A recorded id that does not resolve is NO WINDOW, and it never degrades into the name:
-# the name is precisely the handle that can mean a DIFFERENT window (auto-rename moves it),
-# so falling back to it would send C-d to some other pi and run the leg in a window this
-# request does not own. Only a record written before ids existed — one that carries no
-# `parent.tmux_id` at all — is addressed by name, and that is the old behaviour unchanged.
+# A recorded id that does not resolve, or resolves in a session that was created after the
+# ask, is NO WINDOW, and it never degrades into the name: the name is precisely the handle
+# that can mean a DIFFERENT window (auto-rename moves it), so falling back to it would send
+# C-d to some other pi and run the leg in a window this request does not own. Only a record
+# that carries no `parent.tmux_id` at all — one written before ids existed — is addressed by
+# name, and that is the old behaviour unchanged. A record with an id but no boot (written
+# between the two) is addressed by id on existence alone: there is no witness to compare.
 #
 # Silent by design: callers capture this through `$( )`, and `log` prints to stdout.
 # The step that takes the handle says it in its own line.
 sm_target() { # -> the window handle to address; non-zero when there is none
-  local id name sess want
+  local id name boot boot_now
   id=$(st parent.tmux_id)
   if [ -n "$id" ]; then
-    # The id names the same window or nothing — with ONE exception the id alone cannot
-    # see: a tmux SERVER that restarted between the ask and this step numbers its windows
-    # from the start again, so a stale `@N` can sit on a live window of some other
-    # session. The session the record named is the witness, and `list-panes` answers both
-    # questions — is it there, and which session is it in — in one call.
-    want=""
-    case "$id" in *:*) want="${id%%:*}" ;; esac
-    sess=$(tmux list-panes -t "$id" -F '#{session_name}' 2>/dev/null | head -1)
-    [ -n "$sess" ] || return 1
-    [ -z "$want" ] || [ "$sess" = "$want" ] || return 1
+    # One call answers both questions: is the window there, and is its session the one the
+    # ask stood in.
+    boot_now=$(tmux list-panes -t "$id" -F '#{session_created}' 2>/dev/null | head -1)
+    [ -n "$boot_now" ] || return 1
+    boot=$(st parent.tmux_boot)
+    if [ -n "$boot" ] && [ "$boot_now" != "$boot" ]; then
+      log "  $id is in a session created at $boot_now, not the recorded $boot — the tmux server restarted" >&2
+      return 1
+    fi
     printf '%s' "$id"
     return 0
   fi

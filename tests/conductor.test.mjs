@@ -401,6 +401,7 @@ test("the window handle is the id; the name the close leaves behind is refused",
   // the id for the keystroke that has to survive the close.
   assert.equal(asked.parent.tmux, "pi:1");
   assert.equal(asked.parent.tmux_id, "pi:@1");
+  assert.equal(String(asked.parent.tmux_boot), "1700000000", "the ask records the session's epoch");
   // The plan a person reads before submitting keeps the readable name.
   assert.match(readLog(id), /close SM in pi:1/);
 
@@ -426,10 +427,11 @@ test("the window handle is the id; the name the close leaves behind is refused",
 // window, so typing at it would C-d someone else's pi and run the leg in a window this
 // request does not own — the failure the id was ruled to eliminate. Only a record that
 // carries no id at all (one written before the id existed) is addressed by name. And an id
-// that resolves into a DIFFERENT session than the record named is no window either: a server
-// that restarted hands `@N` out again, so the session is the witness that the number is not
-// the same window.
-test("a window id that is gone, or sits in another session, is no window; a record with no id takes the name", async () => {
+// that resolves into a session CREATED AFTER THE ASK is no window either: measured on tmux
+// 3.8, a server that restarts re-hands `@N` out and the recorded `pi:@N` then resolves
+// cleanly at a DIFFERENT window with the same session name, so the session's creation epoch
+// is the witness — the one fact that moves when the number lies.
+test("a window id that is gone, or whose session was recreated after the ask, is no window; a record with no id takes the name", async () => {
   // (a) the id is recorded and the window is not there.
   const id = requestId((await pibar(["ask"])).stdout);
   assert.equal(readState(id).parent.tmux_id, "pi:@1");
@@ -464,20 +466,22 @@ test("a window id that is gone, or sits in another session, is no window; a reco
   assert.match(callsText(), /select-window -t pi:1/);
   assert.equal(readState(old).sd.end, "finished", "an id-less record still runs its leg, by name");
 
-  // (c) the id still resolves, but into ANOTHER session — which is what a tmux server that
-  // restarted between the ask and this step does to window numbers: `@N` is handed out from
-  // the start again, so a stale id can sit on a live window of some other session. The
-  // session the record named is the witness, and one `list-panes` answers both questions.
+  // (c) the id still resolves and its session name still matches, but the session was
+  // CREATED AFTER THE ASK — the measured shape of a tmux server that restarted: it hands
+  // `@N` out again, so the recorded `pi:@N` resolves cleanly at a different window, and no
+  // name check can see it. `session_created` is the fact that moves, and it refuses.
   resetHome();
   rmSync(join(stateDir, "pane-seq"), { force: true });
   serve(EM);
   const moved = requestId((await pibar(["ask"])).stdout);
+  assert.equal(String(readState(moved).parent.tmux_boot), "1700000000", "the ask records the epoch");
   const movedRan = await pibar(["run", moved],
-    { env: { PIBAR_SM_CLOSE_S: "2", FAKE_NAME_GONE: "0", FAKE_TMUX_SESSION: "elsewhere" } });
-  assert.equal(movedRan.status, 1, "an id that now sits in another session is no window");
+    { env: { PIBAR_SM_CLOSE_S: "2", FAKE_NAME_GONE: "0", FAKE_TMUX_BOOT: "2" } });
+  assert.equal(movedRan.status, 1, "an id whose session was recreated after the ask is no window");
+  assert.match(readLog(moved), /the tmux server restarted/);
   assert.match(readLog(moved), /the window this request owns .* is gone or is not this request's/);
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
-    "no engine verb ran for a window in someone else's session");
+    "no engine verb ran for a window a restarted server re-handed");
   assert.doesNotMatch(callsText(), /-t pi:1/);
 });
 

@@ -8,10 +8,13 @@
 #   FAKE_TMUX_HAS     exit code for `has-session`
 #   FAKE_TMUX_TARGET  the answer to `#{session_name}` / `#{window_name}` (default pi:1)
 #   FAKE_TMUX_WIN_ID  the answer to `#{session_name}:#{window_id}` (default pi:@1)
-#   FAKE_TMUX_SESSION the session `list-panes -F '#{session_name}'` reports for the
-#                     recorded window (default pi). Set it to another name to model a
-#                     RESTARTED SERVER: the recorded `@N` still exists, but it now sits in
-#                     a different session, so it is not the window the request owns.
+#   FAKE_TMUX_BOOT    the session creation epoch reported by `#{session_created}` in both
+#                     `display-message` (what `ask` records) and `list-panes -F` (what the
+#                     step re-reads). Default 1700000000, so ask and step agree by default.
+#                     Set it to another value on the RUN only to model the measured restart:
+#                     a server that restarted hands `@N` out again, the recorded `pi:@N`
+#                     still resolves and its session name still matches, but the session was
+#                     created later — the one fact that moves when the id lies.
 #   FAKE_NAME_GONE    when 1, every NAME-shaped `-t` target answers the way tmux 3.8
 #                     answers a window whose auto-name has moved on: `can't find window:
 #                     <name>`, exit 1 — for `select-window`, `send-keys` and `kill-pane`.
@@ -111,7 +114,7 @@ case "$cmd" in
     if sd_gone; then exit 1; fi
     name_gone && exit 1
     case "$*" in
-      *'#{session_name}'*) printf '%s\n' "${FAKE_TMUX_SESSION:-pi}" ;;
+      *'#{session_created}'*) printf '%s\n' "${FAKE_TMUX_BOOT:-1700000000}" ;;
     esac
     exit 0 ;;
   select-window)
@@ -161,6 +164,7 @@ case "$cmd" in
   display-message)
     case "$*" in
       *pane_current_command*) pane_cmd ;;
+      *session_created*)      printf '%s\n' "${FAKE_TMUX_BOOT:-1700000000}" ;;
       *window_id*)            printf '%s\n' "${FAKE_TMUX_WIN_ID:-pi:@1}" ;;
       *session_name*)         printf '%s\n' "${FAKE_TMUX_TARGET:-pi:1}" ;;
       *)                      printf '\n' ;;
