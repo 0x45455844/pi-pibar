@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The two facts about a pi session that a leg owes its own return.
 
-  tools        FILE [--last]         the tool names the session DECLARED, comma-joined
+  tools        FILE                    the tool names the session DECLARED, comma-joined
   warm-return  FILE [--min-cached N] whether the FIRST request after the LAST return
                                       line came back warm (the leg that just ran)
 
