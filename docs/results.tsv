@@ -171,3 +171,27 @@
 2026-12-03 10:58	B	LM1b2	mode	return	-	parent reopened by session id 01a23b6d-1d0d-72c8-aad2-d24b80aece8b on the restored EM
 2026-12-03 10:58	B	LM1b2	RESULT_findings	3	count	minor 2 + trivial 1 + 4 noted — the dead `before_agent_start` handler, pi's dropped tool-fence hint line, a comment naming the wrong mechanism; verdict: safe to reintegrate
 2026-12-03 10:58	B	LM1b2	warm_return_gate	warm	-	`session.py warm-return <parent session> --min-cached 3520` -> input=325 cached=72640 verdict=warm, exit 0 — the FIRST request of the first return of a session started AFTER the canonicalizer landed; the floor passed 20x, so the head is stable on the wire
+# 2026-12-03 14:05  LM1b2 round 2 — delta review leg, reviewer, return  box=Apple M5 Max 128 GB  run=r-2026-12-04-005648  deadline=9000s  gate=inherited: package.json
+2026-12-03 14:05	B	LM1b2.R2	stop_EM_s	2.1	s	r-2026-12-04-005648 TIMING row (phase em_stopped 13:56:51Z)
+2026-12-03 14:05	B	LM1b2.R2	ram_settle_s	4.4	s	RAM settled at 99.2 GB reclaimable (13:56:57Z) — the floor this branch adds asks 48 GB, so the leg cleared it by 51 GB
+2026-12-03 14:05	B	LM1b2.R2	ED_ready_s	11.2	s	ACCEPT leg=ED after ready (TIMING row)
+2026-12-03 14:05	B	LM1b2.R2	EM_ready_s	15.0	s	ACCEPT leg=EM restored 14:05:09Z (TIMING row)
+2026-12-03 14:05	B	LM1b2.R2	box_lockout_s	498	s	em_stopped 13:56:51Z -> EM restored 14:05:09Z: the same-box arm costs the BOX for the whole leg
+2026-12-03 14:05	B	LM1b2.R2	mode	return	-	parent reopened by session id 01a23bbb-005d-74d8-aa02-8bf84db73756 on the restored EM
+2026-12-03 14:05	B	LM1b2.R2	RESULT_findings	0	count	0 defects + 6 noted — R1-F1 verified fixed, the refuted pin gone from typed line, preview and record; 2 pre-existing stale doc refs named (pi-home roadmap row SD1). verdict: safe to reintegrate
+# 2026-12-03 14:23  RG1 round 1 — whole-branch review leg, reviewer, return  box=Apple M5 Max 128 GB  run=r-2026-12-04-011610  deadline=9000s  gate=inherited: package.json
+2026-12-03 14:23	B	RG1.R1	stop_EM_s	1.5	s	r-2026-12-04-011610 TIMING row (phase em_stopped 14:16:14Z)
+2026-12-03 14:23	B	RG1.R1	ram_settle_s	4.9	s	RAM settled at 99.6 GB reclaimable (14:16:19Z) — the floor under review asks 48 GB
+2026-12-03 14:23	B	RG1.R1	ED_ready_s	11.1	s	ACCEPT leg=ED after ready (TIMING row)
+2026-12-03 14:23	B	RG1.R1	EM_ready_s	15.6	s	ACCEPT leg=EM restored 14:23:02Z (TIMING row)
+2026-12-03 14:23	B	RG1.R1	box_lockout_s	408	s	em_stopped 14:16:14Z -> EM restored 14:23:02Z: the same-box arm costs the BOX for the whole leg
+2026-12-03 14:23	B	RG1.R1	mode	return	-	parent reopened by session id on the restored EM
+2026-12-03 14:23	B	RG1.R1	RESULT_findings	1	count	1 trivial + 3 noted — the RAM-floor case's `doesNotMatch(log, /start ED/)` could never fail (run_cmd names its description only on a non-zero exit). verdict: safe to reintegrate; the finding is fixed in the round-1 fix commit
+# 2026-12-03 14:42  RG1 round 2 — delta review leg, reviewer, return  box=Apple M5 Max 128 GB  run=r-2026-12-04-013500  deadline=9000s  gate=inherited: package.json
+2026-12-03 14:42	B	RG1.R2	stop_EM_s	2.1	s	r-2026-12-04-013500 TIMING row (phase em_stopped 14:35:03Z)
+2026-12-03 14:42	B	RG1.R2	ram_settle_s	4.4	s	RAM settled at 99.3 GB reclaimable (14:35:09Z)
+2026-12-03 14:42	B	RG1.R2	ED_ready_s	11.4	s	ACCEPT leg=ED after ready (TIMING row)
+2026-12-03 14:42	B	RG1.R2	EM_ready_s	15.4	s	ACCEPT leg=EM restored 14:42:37Z (TIMING row)
+2026-12-03 14:42	B	RG1.R2	box_lockout_s	454	s	em_stopped 14:35:03Z -> EM restored 14:42:37Z: the same-box arm costs the BOX for the whole leg
+2026-12-03 14:42	B	RG1.R2	mode	return	-	parent reopened by session id on the restored EM
+2026-12-03 14:42	B	RG1.R2	RESULT_findings	0	count	0 defects + 2 noted — R1-F1 resolved: the assertion fails with the floor check neutered and passes only via the refusal (both directions checked by the round). verdict: safe to reintegrate
