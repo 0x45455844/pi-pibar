@@ -51,10 +51,10 @@ exit rule spends a **bound declared on the request** (`request.attempts_max`,
 
 ## The delegate leg
 
-SD is a **window in SM's own tmux session**, opened with `new-window` and driven with
-`send-keys` — not a child of `run`, and not `pi -p`. The pane's process is the shell with
-pi as its child, so the window survives pi exiting and the conductor can still drive it;
-`pipe-pane` logs it, `select-window` shows it. Its argv is built from the role's
+SD runs in **SM's own tmux window** — one window, SM closed first (ruling 18) — driven with
+`send-keys`, not a child of `run`, not `pi -p`, not a `new-window`. The pane's process is the
+shell with pi as its child, so the window survives pi exiting and the conductor still drives
+it; `pipe-pane` logs it, and every call addresses it by **id**. Its argv is built from the role's
 `profiles/sd.json`, in this repo — tools, extensions, thinking, prompt — plus
 `--no-extensions --no-skills --no-mcp` and the `finish` tool, which `--tools` needs named
 because it is an allowlist. `extensions/pibar-finish.js` loads by `--extension`, never by

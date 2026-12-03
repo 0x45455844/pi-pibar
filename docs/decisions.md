@@ -45,12 +45,6 @@ and no overlap; the mode is chosen per call.
 10. **ED is the 27B, and both models are already on this box**: `models.local`
     maps QFN to strata's own shards (+mmproj), and the 27B Q6 with its DFlash2
     draft is in the HF cache. No download on either leg.
-11. **B is chosen — row 1 measured it.** QFN prefill on splash beat strata by
-    ~30% at 8k and 32k, two runs each (`results.tsv`); M4 reuse (50→83%) says B
-    daily-drives up to the ctx ceiling. Swap tax is comparable (A 40–49 s,
-    B 48–65 s), so B wins on the leg SM lives on, and fits #13: one provider,
-    one port. A is retired after the rehearsal. **Consequence: SM on strata →
-    M2-box delegate only; SM on splash → M2 box or same-box B.**
 12. **Co-residency is out** — measured: `docs/schema-a-b.md`.
 13. **The leg may name any declared provider.** Both legs share no name by default —
     `Splash` for EM on `:8100`, `OMLX` (or any other declared provider) for ED on its own
@@ -101,6 +95,12 @@ and no overlap; the mode is chosen per call.
     `return` types `pi --session <id> <msg>`, `forward` types `pibar main <msg>`. Multi-window
     was rejected: the return message can only land where SM is dead, and one window is where
     the deadness is verifiable. An unclosable SM is a refusal — no engine verb runs.
+    **The window is addressed by id, never by name.** A window name is a label the window
+    outgrows: automatic-rename names it after the command its pane runs, so it is `node` while
+    pi is up and the shell's name once SM exits, and the name recorded at ask time then names
+    nothing — `select-window` answers `can't find window` and the leg dies `no_window` without
+    launching. The record keeps both handles: `parent.tmux` the name, for the human reading a
+    plan or a log, `parent.tmux_id` the target for every keystroke after the ask.
 
 ## What the trial proved, and what it did not
 

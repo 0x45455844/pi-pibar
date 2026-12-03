@@ -872,6 +872,28 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
 
 SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
 
+# Log every window the tmux server currently has — the close step and the
+# select-window step both need to answer "which window did the close leave
+# behind", and the window title tracks pane_current_command (automatic-rename),
+# so the name a record pinned at ask time is not the name later steps find.
+log_windows() { # $1 the header line; then one line per window of the recorded session
+  local header="$1" target session list win
+  target=$(sm_target); [ -n "$target" ] || return 0
+  [ -n "${target%%:*}" ] || return 0
+  session="${target%%:*}"
+  # display-message can show which window the record pinned, but the name in the
+  # record is stale after the close — list ALL windows of that session instead.
+  local list
+  list=$(tmux list-windows -t "$session" -F '#{window_id} | #{window_name} | #{pane_current_command}' 2>/dev/null) || {
+    log "  (could not list windows of session $session — tmux answered: $?)"
+    return 1
+  }
+  log "$header"
+  printf '%s\n' "$list" | while IFS= read -r win; do
+    log "    $win"
+  done
+}
+
 # SM closes BEFORE any engine verb: a live SM across the swap is the one state the
 # comeback refuses. Ctrl-D is the one non-destructive quit documented for pi
 # (`app.exit`: exit when the editor is empty) — and it is the WHOLE gesture: a
@@ -880,8 +902,9 @@ SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
 # editor state, so guessing is the one move it must not make.
 sm_close() { # the window this request owns — the SM window
   local target pane t0
-  target=$(st parent.tmux)
+  target=$(sm_target)
   [ -n "$target" ] || { log "no tmux target in the record — no window to close"; return 0; }
+  log "  SM window handle $target  (name at ask: $(st parent.tmux))"
   tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
   pane=$(pane_cmd "$target")
   case "$pane" in
@@ -902,6 +925,7 @@ sm_close() { # the window this request owns — the SM window
     sleep "$POLL_S"
   done
   log "  SM did not exit within ${SM_CLOSE_S}s — refusing the leg rather than closing a session mid-thought"
+  log_windows "  windows at the close timeout"
   return 1
 }
 
@@ -941,7 +965,7 @@ sm_reopen() { # reopen SM after EM is restored
     log "        already typed at $(st parent.resume_typed) — showing it, not typing it twice"
     return 0
   fi
-  target=$(st parent.tmux)
+  target=$(sm_target)
   [ -n "$target" ] || { log "  no tmux target in the record — the line above is the whole answer"; return 1; }
   tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
   pane=$(pane_cmd "$target")
@@ -956,6 +980,7 @@ sm_reopen() { # reopen SM after EM is restored
         return 0
       fi
       log "  could not type into $target"
+      log_windows "  windows at the reopen (the typing failed)"
       return 1 ;;
     *)
       tmux display-message -t "$target" -p "pibar: $line" 2>/dev/null &&
@@ -994,10 +1019,7 @@ RESULT_FILE=""
 sd_target() { # the window this request owns — the SM window, which the leg
   # closes, fills with SD, and reopens. Single window (ruled by dykzei): pi runs in
   # one pane — SM closes, SD runs, SM restarts from the same shell.
-  local target
-  target=$(st parent.tmux)
-  [ -n "$target" ] || return 1
-  printf '%s' "$target"
+  sm_target
 }
 
 pane_cmd() { # what is running IN the pane right now
@@ -1084,7 +1106,10 @@ sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has 
   # log line where the value should be.
   local id="$1"
   SD_TARGET=$(sd_target) || { log "  no tmux target in the record — there is no window to open"; return 1; }
-  run_cmd "open the leg window" "tmux select-window -t $(q "$SD_TARGET")" || return 1
+  run_cmd "open the leg window" "tmux select-window -t $(q "$SD_TARGET")" || {
+    log_windows "  windows at open (the select failed)"
+    return 1
+  }
   # THE PATH IS QUOTED INSIDE THE PIPED COMMAND, not only outside it: `pipe-pane` hands its
   # argument to `sh -c`, so the quoting the outer `eval` needs and the quoting THAT shell needs
   # are two different ones. An unquoted path with a space in it (`Application Support`) sent a
@@ -1223,7 +1248,7 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
   deadline=$(( SD_T0 + SD_DEADLINE_S ))
   SD_LOG="${RESULT_FILE%/*}/$ID.sd.log"
   local win=""
-  win=$(st parent.tmux); win="${win#*:}"
+  win=$(sm_target); win="${win#*:}"
   st_set "sd.window=$win" "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
   if sd_open "$id"; then
     st_set "sd.target=$SD_TARGET" "sd.launch=$SD_LINE" "sd.started_at=$SD_T0"
@@ -2743,7 +2768,7 @@ cmd_ask() {
     ${no_measure:+request.no_measure=1} \
     ${mrecord[@]+"${mrecord[@]}"} \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
-    "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" \
+    "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" "parent.tmux_id=$(tmux_target_id)" \
     "engine.em.provider=$EM_PROVIDER" "engine.em.host=$em_host" "engine.em.port=$em_port" \
     "engine.em.model=$id" "engine.em.transition=$transition" "engine.em.family=$EM_FAMILY" \
     "engine.ed.provider=$ED_PROVIDER" "engine.ed.host=$ed_host" "engine.ed.port=$ed_port" \
@@ -2775,6 +2800,40 @@ tmux_target() {
   [ -n "${TMUX:-}" ] || return 0
   tmux display-message -p -t "${TMUX_PANE:-last}" '#{session_name}:#{window_name}' 2>/dev/null
   return 0
+}
+
+# The same window by its ID. A window NAME is a label the window outgrows: with
+# automatic-rename tmux names a window after the command its pane runs, so the window
+# holding pi is named `node` while pi is up and the shell's name the moment SM exits.
+# Measured on tmux 3.8: after SM closes, `select-window -t pi:node` answers
+# `can't find window: node` and exits 1 — the name recorded at ask time names nothing
+# by the time the leg needs the window. The window id is stable for the window's life
+# and a server never reuses one, so `@N` names the same window or names nothing at all;
+# it can never name a different window, which is the mistake a name can make.
+tmux_target_id() {
+  [ -n "${TMUX:-}" ] || return 0
+  tmux display-message -p -t "${TMUX_PANE:-last}" '#{session_name}:#{window_id}' 2>/dev/null
+  return 0
+}
+
+# The handle for the SM window, for every step that addresses it. The record holds BOTH
+# the name (for a human reading a log or a plan) and the id (for the keystroke), and
+# every step after the ask takes the id. A record written before the id existed has no
+# `parent.tmux_id` and falls back to the name — the old behaviour, and the only case
+# where the name is still the best answer there is.
+#
+# Silent by design: callers capture this through `$( )`, and `log` prints to stdout.
+# The step that takes the handle says it in its own line.
+sm_target() { # -> the window handle to address; non-zero when the record names none
+  local id name
+  id=$(st parent.tmux_id)
+  if [ -n "$id" ] && tmux list-panes -t "$id" >/dev/null 2>&1; then
+    printf '%s' "$id"
+    return 0
+  fi
+  name=$(st parent.tmux)
+  [ -n "$name" ] || return 1
+  printf '%s' "$name"
 }
 
 # The window the leg will own, before there is a record to read it from.

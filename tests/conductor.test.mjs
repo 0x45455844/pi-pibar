@@ -332,7 +332,7 @@ test("the swap walks every phase, prints both acceptance lines, and hands EM bac
   // the SAME window (single window — SM → SD → SM in one pane), and the pane is watched.
   // Nothing launched in this case (no FAKE_TMUX_EXEC), so the honest answer is a leg that
   // never started — and the swap still ends with EM on the main leg and the parent resumed.
-  assert.match(callsText(), new RegExp(`tmux send-keys -t pi:1 -l sh .*launch/${id}\\.sh`));
+  assert.match(callsText(), new RegExp(`tmux send-keys -t pi:@1 -l sh .*launch/${id}\\.sh`));
   assert.match(log, /RESULT  state=none mode=return findings=0 end=never_started/);
   for (const key of ["em_stop_s", "ram_settle_s", "ed_ready_s", "delegate_wall_s", "em_ready_s"]) {
     assert.notEqual(state.timing[key], undefined, `timing.${key} was never recorded`);
@@ -349,9 +349,9 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   const log1 = readLog(id);
   // SM closed before anything swung (the walk's first two lines are the close), then
   // reopened after EM stood back up.
-  assert.match(log1, /SM closed in pi:1/);
-  assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --session sess-parent-1/);
-  assert.match(log1, /typed into pi:1 — Enter sent; SM is coming back from the RESULT/);
+  assert.match(log1, /SM closed in pi:@1/);
+  assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --session sess-parent-1/);
+  assert.match(log1, /typed into pi:@1 — Enter sent; SM is coming back from the RESULT/);
 
   // A second request needs a clean home: one swap in flight, enforced. The leftover
   // pane walk from the first leg is dropped — this leg is SM-live, which is a constant
@@ -366,7 +366,9 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   const log2 = readLog(id2);
   assert.match(log2, /SM would not close/);
   assert.match(log2, /EM is still standing/);
-  assert.match(log2, /shown in pi:1/);
+  assert.match(log2, /shown in pi:@1/);
+  assert.match(log2, /windows at the close timeout/);
+  assert.match(log2, /@1 \| 1 \| node/);
   assert.doesNotMatch(log2, /typed into/);
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
     "no engine verb ran for a refused close");
@@ -376,6 +378,43 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   assert.equal(readState(id2).phase, "failed");
   const again = await pibar(["restore"], { env: { FAKE_PANE_CMD: "zsh" } });
   assert.equal(again.status, 0);
+});
+
+// THE WINDOW IS ADDRESSED BY ID, not by name. A window NAME is a label the window
+// outgrows: automatic-rename names it after the command the pane runs, so the window is
+// `node` while pi is up and the shell's name the moment SM exits — and the name recorded
+// at ask time then names nothing. Measured on tmux 3.8: after the close, `select-window
+// -t pi:node` answers `can't find window: node` and exits 1, so the leg dies `no_window`
+// without ever launching (the leg r-2026-12-03-115501 died exactly that way). The id is
+// stable and never reused, so it names the same window or names nothing — never another
+// window. `FAKE_NAME_GONE` makes the fake answer every name-shaped target the way the
+// real server does, which makes this case the falsifier: point the handle back at the
+// name and the leg below never starts.
+test("the window handle is the id; the name the close leaves behind is refused", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const asked = readState(id);
+  // The record carries BOTH handles: the name for the human reading a plan or a log,
+  // the id for the keystroke that has to survive the close.
+  assert.equal(asked.parent.tmux, "pi:1");
+  assert.equal(asked.parent.tmux_id, "pi:@1");
+  // The plan a person reads before submitting keeps the readable name.
+  assert.match(readLog(id), /close SM in pi:1/);
+
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv({ FAKE_NAME_GONE: "1" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  const state = readState(id);
+
+  assert.match(log, /SM window handle pi:@1/);
+  assert.doesNotMatch(log, /NO WINDOW/);
+  assert.match(callsText(), /select-window -t pi:@1/);
+  assert.match(callsText(), new RegExp(`send-keys -t pi:@1 -l sh .*launch/${id}\\.sh`));
+  assert.equal(state.sd.end, "finished", "the leg ran in a window whose NAME was gone");
+  assert.equal(state.result.state, "valid");
+  // The reopen is the other keystroke that lands after the close, and it takes the
+  // same handle — the comeback is the step a name can least afford to miss.
+  assert.match(log, /typed into pi:@1 — Enter sent; SM is coming back from the RESULT/);
 });
 
 // ---------------------------------------------------------------- the kill -9
@@ -471,7 +510,7 @@ test("the leg's argv is the profile's surface on the leg's model — never the p
   // this line carries, and nothing else.
   // The typed line is the launch script's path; the SURFACE is what the script execs, which is
   // what the fake `pi` recorded below.
-  assert.match(callsText(), new RegExp(`send-keys -t pi:1 -l sh .*launch/${id}\\.sh`));
+  assert.match(callsText(), new RegExp(`send-keys -t pi:@1 -l sh .*launch/${id}\\.sh`));
   // The brief is handed over as a path to READ, not pasted into a shell line: one argv
   // value, and the recorded exec line is what carries it (it has spaces in it, so the
   // split token is not where it shows up). And since c2b-ii the path is the COMPOSED
@@ -501,7 +540,7 @@ test("a finished leg with a valid RESULT forwards a NEW session on the main leg"
   // The forward line is `pibar main`, not a frozen `pi --model`: the new session's
   // provider and model are whatever the port is standing on when Enter is pressed.
   assert.match(log, /RESUME  pibar main .*Read the delegate RESULT at/);
-  assert.match(callsText(), new RegExp(`send-keys -t pi:1 -l pibar main .*Read the delegate RESULT at ${state.result.path}`));
+  assert.match(callsText(), new RegExp(`send-keys -t pi:@1 -l pibar main .*Read the delegate RESULT at ${state.result.path}`));
   assert.equal(served(), EM, "the box is back on the main leg before a new session opens on it");
 });
 
@@ -558,8 +597,8 @@ test("a leg that never finishes: warn in-pane, kill the PANE, never the engine, 
   const log = readLog(id);
 
   assert.match(log, /warned in-pane: \d+s left/);
-  assert.match(callsText(), new RegExp(`display-message -t pi:1 pibar: \\d+s left on this leg`));
-  assert.match(callsText(), new RegExp(`kill-pane -t pi:1`));
+  assert.match(callsText(), new RegExp(`display-message -t pi:@1 pibar: \\d+s left on this leg`));
+  assert.match(callsText(), new RegExp(`kill-pane -t pi:@1`));
   assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
 
   // stop EM, up ED, and then the exit rule's restart — nothing else touched the server.
@@ -624,7 +663,7 @@ test("a pane that will not die at the deadline is reported as LEFT RUNNING, not 
   const log = readLog(id);
 
   assert.equal(ran.status, 1, "a leg whose pane would not die is still a leg that ate its budget");
-  assert.match(callsText(), new RegExp(`kill-pane -t pi:1`));
+  assert.match(callsText(), new RegExp(`kill-pane -t pi:@1`));
   assert.match(log, /the pane would not die — it is left running, and the engine is still untouched/);
   assert.ok(!/the pane is already gone/.test(log), "the window WAS there — the two facts are not interchangeable");
   assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
@@ -730,8 +769,8 @@ test("the leg's record names the window, the launch line, and how the pane ended
   assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
   const state = readState(id);
 
-  assert.equal(String(state.sd.window), `1`);
-  assert.equal(state.sd.target, `pi:1`);
+  assert.equal(String(state.sd.window), `@1`);
+  assert.equal(state.sd.target, `pi:@1`);
   assert.equal(state.sd.end, "finished");
   assert.match(state.sd.launch, /^env PIBAR_RESULT=.* --no-extensions/);
   assert.match(state.sd.log, new RegExp(`${id}\\.sd\.log$`), "the pane is logged to a file the operator can tail");
@@ -1540,7 +1579,7 @@ test("the resume line never comes out blank, and restore does not rewrite histor
   writeFileSync(base, JSON.stringify(rec));
   assert.equal((await pibar(["run", id])).status, 0);
   assert.match(readLog(id), /RESUME  pi --continue/);
-  assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --continue/);
+  assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --continue/);
 
   // A finished request is history. `restore` may bring the engine up, but it does
   // not get to relabel a completed swap, add a row to the measurement, or type a

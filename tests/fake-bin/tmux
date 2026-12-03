@@ -6,7 +6,14 @@
 # Env the suite sets:
 #   FAKE_CALLS        every invocation is appended here
 #   FAKE_TMUX_HAS     exit code for `has-session`
-#   FAKE_TMUX_TARGET  the answer to `#{session_name}` (default pi:1)
+#   FAKE_TMUX_TARGET  the answer to `#{session_name}` / `#{window_name}` (default pi:1)
+#   FAKE_TMUX_WIN_ID  the answer to `#{session_name}:#{window_id}` (default pi:@1)
+#   FAKE_NAME_GONE    when 1, every NAME-shaped `-t` target answers the way tmux 3.8
+#                     answers a window whose auto-name has moved on: `can't find window:
+#                     <name>`, exit 1 — for `select-window`, `send-keys` and `kill-pane`.
+#                     An ID target (`@N`) still works. This is the measured fact the
+#                     window-id handle exists for: the pane's command renames the window,
+#                     so the name recorded while pi was alive names nothing after the close.
 #   FAKE_PANE_CMD     the constant answer to `#{pane_current_command}` (zsh)
 #   FAKE_PANE_SEQ     PATH to a file whose LINES are the sequence the SD pane walks:
 #                     each query consumes the first line and drops it, and the
@@ -75,16 +82,33 @@ sd_gone() {
   [ "$(head -1 "$FAKE_PANE_SEQ")" = gone ]
 }
 
+# The `-t` target, name-shaped or id-shaped: `pi:1` / `pi:node` is a name, `pi:@1` is an
+# id. A name target under FAKE_NAME_GONE is the gone window tmux says it is.
+name_gone() {
+  [ "${FAKE_NAME_GONE:-0}" = 1 ] || return 1
+  case "$target" in
+    "" | *@* | %* ) return 1 ;;
+  esac
+  printf "can't find window: %s\n" "${target#*:}" >&2
+  return 0
+}
+
 # The line a `send-keys -l` typed, kept until the Enter that would run it.
 typed() { [ -n "${FAKE_PANE_LINE:-}" ] && cat "$FAKE_PANE_LINE" 2>/dev/null; }
 
 case "$cmd" in
   has-session)     exit "${FAKE_TMUX_HAS:-0}" ;;
   list-panes)
-    # `list-panes -t <target>`: does the window exist? Any target on a `gone` line answers no.
+    # `list-panes -t <target>`: does the window exist? Any target on a `gone` line answers no,
+    # and under FAKE_NAME_GONE so does every name-shaped target.
     if sd_gone; then exit 1; fi
+    name_gone && exit 1
+    exit 0 ;;
+  select-window)
+    name_gone && exit 1
     exit 0 ;;
   send-keys)
+    name_gone && exit 1
     case "$*" in
       *-l\ *)
         # the literal payload is the LAST argument of the -l call
@@ -103,6 +127,7 @@ case "$cmd" in
     esac
     exit 0 ;;
   pipe-pane)
+    name_gone && exit 1
     # tmux runs the `-O` command through `/bin/sh -c` and feeds it the pane's output for the
     # pane's lifetime. The fake runs it ONCE with one line on stdin: enough to prove the path
     # the conductor built survives BOTH shells — the `eval` of the conductor's command string
@@ -113,14 +138,22 @@ case "$cmd" in
       printf 'pane output\n' | /bin/sh -c "$pipe" >/dev/null 2>&1
     fi
     exit 0 ;;
+  list-windows)
+    # one window — the SM window the close step owns; the fake emits it with the
+    # session's pane command constant (never the walk: log_windows is called right
+    # after the close, when the walk is stale).
+    printf '%s | %s | %s\n' "@1" "1" "${FAKE_PANE_CMD:-zsh}"
+    exit 0 ;;
   display-message)
     case "$*" in
       *pane_current_command*) pane_cmd ;;
+      *window_id*)            printf '%s\n' "${FAKE_TMUX_WIN_ID:-pi:@1}" ;;
       *session_name*)         printf '%s\n' "${FAKE_TMUX_TARGET:-pi:1}" ;;
       *)                      printf '\n' ;;
     esac
     exit 0 ;;
   kill-pane)
+    name_gone && exit 1
     # Measured on tmux 3.8 against a throwaway session: `kill-pane -t <session>:<gone-window>`
     # says `can't find window` and exits 1, and the session's OTHER windows are left
     # standing — so a gone target fails on its own, and there is no fallback that could kill
