@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 140 / 10.0 KB → ok: a new ruling or a new
+     anyone changing how a leg is asked or ended. At 140 / 10.3 KB → ok: a new ruling or a new
      number pays in the same edit, and the number's home is `results.tsv`, not this file.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -60,8 +60,8 @@ and no overlap; the mode is chosen per call.
 14. **Panes are kept.** A leg's window is named for the leg (`pibar-<id>`), nothing kills one —
     not the deadline path — and the operator closes them; the RESULT landing ends the phase,
     which is the event #7 already names. The pane is where SD gets rewound and checked, and
-    T10's best evidence came out of a pane killed mid-answer. The resume line stays a hazard:
-    press it only once SM is dead — Enter on a live SM forks a second pi on one session file.
+    T10's best evidence came out of a pane killed mid-answer. How the SM window is driven is
+    ruling 18.
 15. **Don't stop the box for a diff you can read in the dark.** A leg costs the swap (32.7 s)
     plus the box dark for the whole leg (735 s), so under one screen — 50 changed lines — read
     it and stay up. It prices a SWAP, never a review: `AGENTS.md`'s threshold still decides
@@ -94,6 +94,14 @@ and no overlap; the mode is chosen per call.
     chosen per call. The full design: `docs/engines.md`; the task breakdown: `EM1` in pi-home's
     roadmap.
 
+18. **One window — the comeback is automatic.** SM runs in one window; pibar closes it before
+    SD starts (Ctrl-D — pibar cannot see pi's editor state, and guessing is the one move it
+    must not make) and reopens it after EM is restored, typed AND Entered: the opening message
+    is the session's to triage, and a line typed without Enter is a decision left to a human.
+    `return` types `pi --session <id> <msg>`, `forward` types `pibar main <msg>`. Multi-window
+    was rejected: the return message can only land where SM is dead, and one window is where
+    the deadness is verifiable. An unclosable SM is a refusal — no engine verb runs.
+
 ## What the trial proved, and what it did not
 
 Proved, with rows in `docs/results.tsv`: the swap lands the box back on every exit path — success,
@@ -124,16 +132,9 @@ the live `run_phase` path is exercised by no test, only by the legs themselves.
 | full review, 2 files +192/−16, same box, 27B forward | leg 735 s + swap 32.7 s | `results.tsv` T6 rows |
 | delta review, remote | ~2400 s | `delegates/NOTES.md` run-1 row |
 
-Derived: `wall ≈ gen ÷ decode + turns × prefill tax`. A logged delta round is
-reproduced to within ~20% by prefill alone (~500k new tokens ÷ 176 tok/s ≈
-48 min), so a review round is **prefill-bound**.
-
-The 7.7× a MoE-vs-dense comparison suggests is not the ratio: the 27B on this
-box measured **985 tok/s @8k against the M2's 176 — ~5.6×** (`results.tsv`).
-
-**A return is not the 33 s the timing row shows.** That row is the engine's tax;
-the session pays its own on the way back, and the bill is whether the index still
-holds its states: the 184k session re-prefilled all of it, while 69.9k came back at
-0.6 s and 163.8k at 1.1 s. Fullness is not the discriminator — the largest warm
-return beat the cold one — so the one behaviour that measurably helped is asking the
-engine for nothing during the lockout: block through it, do not poll.
+**A return is not the 33 s the timing row shows.** The row is the engine's tax;
+the session's own bill is whether the index still holds its states: 184k
+re-prefilled, 69.9k came back in 0.6 s, 163.8k in 1.1 s. Fullness is not the
+discriminator — the largest warm return beat the cold one — and the one
+behaviour that measurably helped is asking the engine for nothing during the
+lockout: block through it, do not poll.

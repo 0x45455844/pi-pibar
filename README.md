@@ -6,11 +6,12 @@
 # pibar — the same-box conductor
 
 One box, one resident engine, ping-pong (schema B). The main session
-(SM) runs on **EM**, the main leg; a review needs the 27B, so pibar stops EM,
-starts the same server on the delegate weights (**ED**), opens the delegate leg
-(**SD**) in a tmux window, stops it, brings EM back, and prints the line that
-brings SM back — a new session on the RESULT, or the old one resumed. Two engines
-do not fit on 128 GB: no warm path, no overlap. Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
+(SM) runs on **EM**, the main leg; a review needs the 27B, so pibar closes SM,
+stops EM, starts the same server on the delegate weights (**ED**), runs the leg
+(**SD**) in SM's window, brings EM back, and reopens SM on the RESULT — a fresh
+session (forward) or the parent resumed (return), the opening message typed and
+Entered. Two engines do not fit on 128 GB: no warm path, no overlap. Rulings and
+measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
 
 **Both legs are provider `Splash` on `:8100`** — one server, weights swapped. A model id
 cannot say which box served a round, so every round logs the resolved `provider / model
@@ -21,8 +22,8 @@ and a leg on the remote box measures nothing.
 ## The exit rule is the product
 
 On **every** exit path — success, EM stop failed, ED never ready, ED served the wrong
-weights, the leg never started, the leg's deadline, `kill -9` — EM is up again and a resume
-line is printed. A box left with no engine is the only unacceptable outcome.
+weights, the leg never started, the leg's deadline, `kill -9` — EM is up again and SM is
+reopened. A box left with no engine is the only unacceptable outcome.
 
 Two processes make that true, because no trap catches `SIGKILL`:
 
@@ -107,8 +108,7 @@ swap would erase the only record that the box is standing with no engine.
 
 `npm test` — fake engines only, and **the case names are the list** of what it pins. Three
 carry a ruling: the happy path walks every phase with both acceptance lines; **`kill -9`
-mid-swap** — the moment the box has no engine — ends with EM on the main leg and the resume
-line; and the fork is pinned from both sides, a finished SD landing a new SM and a killed
+mid-swap** — the moment the box has no engine — ends with EM on the main leg and SM reopened; and the fork is pinned from both sides, a finished SD landing a new SM and a killed
 one landing the parent. The incident pins are case names too: `ask` refuses on a missing
 engine binary **before** anything stops; a duplicate `run` issues no verb; `hold` refuses
 everything; past the bound `GIVE UP`; a third model on the port is `NOT MINE TO STOP`.

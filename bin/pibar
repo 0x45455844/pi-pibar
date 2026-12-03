@@ -78,7 +78,7 @@
 # box for the same reason.
 #
 # The one non-negotiable (Decided 9): on EVERY exit path — success, ED never
-# ready, deadline, SIGKILL — EM is up again and a resume line is printed. TWO
+# ready, deadline, SIGKILL — EM is up again and SM is reopened (the return line, typed and Entered). TWO
 # processes make that true, because no trap catches SIGKILL and launchd does not
 # respawn a killed `submit` job (measured on this box, macOS 27.2: the label
 # lingered at status -9 and no new pid appeared). So `run` advances the machine
@@ -115,7 +115,8 @@
 #   PIBAR_SD_START_S how long the SD pane may stay a SHELL before the leg is
 #                   called never-started (the line is typed; pi has to wake up)  60
 #   PIBAR_SD_WARN_S how long before the leg's deadline to warn in-pane           120
-#   PIBAR_SD_WINDOW the SD window's name prefix (the window is <prefix>-<id>)    pibar
+#   PIBAR_SM_CLOSE_S how long SM may take to close before the leg refuses        15
+#   PIBAR_SD_WINDOW the SD session's name prefix (the session is <prefix>-<id>)  pibar
 #   PIBAR_DELEGATOR the role profiles the leg's surface is read from
 #                   default <repo>/profiles/sd.json — the conductor's own policy,
 #                   never the box's pi-delegator.json
@@ -860,73 +861,108 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
   return 0
 }
 
-# ------------------------------------------------------------------- the resume
+# ----------------------------------------------------------------- the comeback
 
-tmux_inject() { # the resume line, into SM's window if it is a shell again.
-  # Exit 0 ONLY when the line was typed. Showing it, or finding no pane to type into,
-  # is 1: the caller records "typed" from that, so a pass that could not type leaves the
-  # next one free to try — a shown line is not a delivered keystroke.
-  local target line pane_cmd
+# The automatic comeback: the window layout is ONE window — SM runs in it, pibar
+# closes SM before the leg starts, SD runs in the same window, and pibar reopens
+# SM after EM is restored. Multi-window was rejected: the return message can only
+# be delivered to a window where SM is dead (a live SM cannot take it — Enter on a
+# live SM forks a second pi on one session file), so multi-window never gets there.
+# Single window, SM restarts from the shell.
+
+SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
+
+# SM closes BEFORE any engine verb: a live SM across the swap is the one state the
+# comeback refuses. Ctrl-D is the one non-destructive quit documented for pi
+# (`app.exit`: exit when the editor is empty) — and it is the WHOLE gesture: a
+# non-empty editor costs one deleted character, never a cleared editor, and a pi
+# that still will not close is refused, not guessed at. pibar cannot see pi's
+# editor state, so guessing is the one move it must not make.
+sm_close() { # the window this request owns — the SM window
+  local target pane t0
   target=$(st parent.tmux)
-  line="$1"
-  [ -n "$target" ] || return 1
+  [ -n "$target" ] || { log "no tmux target in the record — no window to close"; return 0; }
   tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
-  pane_cmd=$(tmux display-message -p -t "$target" '#{pane_current_command}' 2>/dev/null)
-  case "$pane_cmd" in
-    zsh | bash | sh | login)
-      # Typed, not executed: the human decides when to come back.
-      if tmux send-keys -t "$target" -l "$line" 2>/dev/null; then
-        # Bring the window forward: a line typed into a window nobody is looking at is
-        # a line nobody reads, and the SD window is the one that has been on screen.
+  pane=$(pane_cmd "$target")
+  case "$pane" in
+    zsh | bash | sh | dash | ksh | login | fish | -zsh)
+      log "  SM is already at a shell in $target"
+      return 0 ;;
+  esac
+  t0=$(now)
+  tmux send-keys -t "$target" C-d 2>/dev/null
+  while :; do
+    pane=$(pane_cmd "$target")
+    case "$pane" in
+      zsh | bash | sh | dash | ksh | login | fish | -zsh)
+        log "  SM closed in $target ($(dur "$t0")s)"
+        return 0 ;;
+    esac
+    if [ "$(( $(now) - t0 ))" -ge "$SM_CLOSE_S" ]; then break; fi
+    sleep "$POLL_S"
+  done
+  log "  SM did not exit within ${SM_CLOSE_S}s — refusing the leg rather than closing a session mid-thought"
+  return 1
+}
+
+# THE OPENING MESSAGE is the one thing pibar owes the session: it names the RESULT
+# and nothing else. It is typed AND Entered — a resume line typed without Enter is
+# a decision left to a human who may not be watching — and SM is dead (the pane is
+# a shell), so the Enter starts SM, never forks one. The skill owns the decision
+# of what happens NEXT; pibar delivers the return.
+#
+# THE FORK. A valid RESULT and a request that asked to go forward opens a NEW session
+# on the main leg, reading the RESULT; anything else resumes the PARENT, because the
+# parent wrote the task and the parent is the thing that triages a failed leg. The
+# forward line is `pibar main`, not a frozen `pi --model …`: the new session's
+# provider and model are whatever the port is standing on when pi starts, which is the
+# SU2 rule applied to the one command a person actually types.
+reopen_cmd() {
+  local sid msg mode
+  msg="Read the delegate RESULT at $(st result.path) and continue from it — it answers the task that was sent."
+  mode=$(st result.mode)
+  if [ "$mode" = forward ]; then
+    printf 'pibar main %s' "$(q "$msg")"
+    return 0
+  fi
+  sid=$(st parent.session_id)
+  if [ -n "$sid" ]; then printf 'pi --session %s %s' "$sid" "$(q "$msg")"; else printf 'pi --continue'; fi
+}
+
+# Typed at most ONCE per request. The reopen line is typed so the dead
+# session's pane gets the command; a second copy concatenates into one broken input
+# line, and every later exit rule — a manual `restore`, a guard that arrives after
+# the fact — would otherwise add one. The pane is not a log.
+sm_reopen() { # reopen SM after EM is restored
+  local target line pane
+  line=$(reopen_cmd)
+  log "RESUME  $line   # mode=$(st result.mode) cwd=$(st parent.cwd)  EM=$EM_PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
+  if [ -n "$(st parent.resume_typed)" ]; then
+    log "        already typed at $(st parent.resume_typed) — showing it, not typing it twice"
+    return 0
+  fi
+  target=$(st parent.tmux)
+  [ -n "$target" ] || { log "  no tmux target in the record — the line above is the whole answer"; return 1; }
+  tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
+  pane=$(pane_cmd "$target")
+  case "$pane" in
+    zsh | bash | sh | dash | ksh | login | fish | -zsh)
+      if tmux send-keys -t "$target" -l "$line" 2>/dev/null &&
+         tmux send-keys -t "$target" Enter 2>/dev/null; then
+        # Bring the window forward: the reopen has to land where the human is looking.
         tmux select-window -t "$target" 2>/dev/null
-        log "  typed into $target (no Enter — press it)"
+        st_set "parent.resume_typed=$(now)"
+        log "  typed into $target — Enter sent; SM is coming back from the RESULT"
         return 0
       fi
       log "  could not type into $target"
       return 1 ;;
     *)
       tmux display-message -t "$target" -p "pibar: $line" 2>/dev/null &&
-        log "  shown in $target (a session is still running there; nothing typed)"
+        log "  shown in $target (SM is still running there; nothing typed)"
       ;;
   esac
   return 1
-}
-
-# The resume line is the payoff of the whole exit rule, so it must never come out
-# blank: with no parent id captured (ask run from a plain terminal, not from SM)
-# the honest line is `pi --continue`, which opens the newest session for the cwd.
-#
-# THE FORK. A valid RESULT and a request that asked to go forward opens a NEW session
-# on the main leg, reading the RESULT; anything else resumes the PARENT, because the
-# parent wrote the task and the parent is the thing that triages a failed leg. The
-# line is `pibar main`, not a frozen `pi --model …`: the new session's provider and
-# model are whatever the port is standing on when the human presses Enter, which is
-# the SU2 rule applied to the one command a person actually types.
-resume_cmd() {
-  local sid
-  if [ "$(st result.mode)" = forward ]; then
-    printf 'pibar main %s' "$(q "Read the delegate RESULT at $(st result.path) and continue from it — it answers the task that was sent.")"
-    return 0
-  fi
-  sid=$(st parent.session_id)
-  if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"; else printf 'pi --continue'; fi
-}
-
-resume_line() {
-  local cmd
-  cmd=$(resume_cmd)
-  log "RESUME  $cmd   # mode=$(st result.mode) cwd=$(st parent.cwd)  EM=$EM_PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
-  # Typed at most ONCE per request. The line is typed so a dead session's pane gets
-  # the command; a second copy concatenates into one broken input line, and every
-  # later exit rule — a manual `restore`, a guard that arrives after the fact — would
-  # otherwise add one. The pane is not a log.
-  if [ -n "$(st parent.resume_typed)" ]; then
-    log "        already typed at $(st parent.resume_typed) — showing it, not typing it twice"
-    return 0
-  fi
-  if tmux_inject "$cmd"; then
-    st_set "parent.resume_typed=$(now)"
-  fi
 }
 
 # ------------------------------------------------------------- the delegate leg
@@ -955,11 +991,13 @@ SD_T0=""
 SD_DEADLINE_S=""
 RESULT_FILE=""
 
-sd_target() { # the pane this request owns, in SM's tmux session
-  local session
-  session=$(st parent.tmux)
-  [ -n "$session" ] || return 1
-  printf '%s:%s' "${session%%:*}" "${SD_WINDOW}-${ID}"
+sd_target() { # the window this request owns — the SM window, which the leg
+  # closes, fills with SD, and reopens. Single window (ruled by dykzei): pi runs in
+  # one pane — SM closes, SD runs, SM restarts from the same shell.
+  local target
+  target=$(st parent.tmux)
+  [ -n "$target" ] || return 1
+  printf '%s' "$target"
 }
 
 pane_cmd() { # what is running IN the pane right now
@@ -1028,8 +1066,11 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # typing changes, and it changes to something that cannot outgrow the pipe.
   local script="$HOME_DIR/launch/$ID.sh"
   mkdir -p "$HOME_DIR/launch" 2>/dev/null || true
-  if ! printf '#!/bin/sh\n# pibar %s — the leg command line, in a FILE because a typed line this\n# long loses its tail in the pane pty. The pane is typed: sh %s\nexec %s\n' \
-        "$ID" "$script" "$SD_LINE" >"$script" 2>/dev/null; then
+  # Single window: the pane is the SM window, and the shell is SM's. The leg must
+  # work in the repo, so the cd rides in the script — the typed line stays one
+  # short token, and the SM window's shell is left in its own cwd for the reopen.
+  if ! printf '#!/bin/sh\n# pibar %s — the leg command line, in a FILE because a typed line this\n# long loses its tail in the pane pty. The pane is typed: sh %s\ncd %s\nexec %s\n' \
+        "$ID" "$script" "$(q "$(st request.repo)")" "$SD_LINE" >"$script" 2>/dev/null; then
     log "  ! cannot write the leg's launch script at $script — the leg cannot be launched"
     return 1
   fi
@@ -1037,15 +1078,13 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   SD_TYPED="sh $(q "$script")"
 }
 
-sd_open() { # the resolved ED id -> 0 once the window is up and the line has been run
+sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has been run
   # Sets SD_TARGET and SD_LINE rather than printing them: `run_cmd` logs to stdout, and
   # a function that both logs and returns its value through stdout hands its caller a
   # log line where the value should be.
-  local id="$1" session
+  local id="$1"
   SD_TARGET=$(sd_target) || { log "  no tmux target in the record — there is no window to open"; return 1; }
-  session="${SD_TARGET%%:*}"
-  run_cmd "open the SD window" "tmux new-window -d -t $(q "$session") -n $(q "${SD_TARGET#*:}") \
-    -c $(q "$(st request.repo)")" || return 1
+  run_cmd "open the leg window" "tmux select-window -t $(q "$SD_TARGET")" || return 1
   # THE PATH IS QUOTED INSIDE THE PIPED COMMAND, not only outside it: `pipe-pane` hands its
   # argument to `sh -c`, so the quoting the outer `eval` needs and the quoting THAT shell needs
   # are two different ones. An unquoted path with a space in it (`Application Support`) sent a
@@ -1183,7 +1222,9 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
   case "$SD_DEADLINE_S" in "" | *[!0-9]*) SD_DEADLINE_S="$DEADLINE_S" ;; esac
   deadline=$(( SD_T0 + SD_DEADLINE_S ))
   SD_LOG="${RESULT_FILE%/*}/$ID.sd.log"
-  st_set "sd.window=${SD_WINDOW}-${ID}" "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
+  local win=""
+  win=$(st parent.tmux); win="${win#*:}"
+  st_set "sd.window=$win" "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
   if sd_open "$id"; then
     st_set "sd.target=$SD_TARGET" "sd.launch=$SD_LINE" "sd.started_at=$SD_T0"
     # The window's line names ED's RECORDED triple, not `$HOST:$PORT`: on a non-swap leg the box's
@@ -1192,11 +1233,11 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
     local ed_host ed_port
     ed_host=$(st engine.ed.host); [ -n "$ed_host" ] || ed_host="$HOST"
     ed_port=$(st engine.ed.port); [ -n "$ed_port" ] || ed_port="$PORT"
-    log "SD window $SD_TARGET — $(st request.role) on $(st engine.ed.provider)/$id@$ed_host:$ed_port"
+    log "SD in $SD_TARGET — $(st request.role) on $(st engine.ed.provider)/$id@$ed_host:$ed_port"
     sd_watch "$SD_TARGET" "$deadline" || rc=1
   else
     SD_END=no_window
-    log "NO SD WINDOW — nothing to watch; the box comes back and the parent gets the reason"
+    log "NO WINDOW — the SM window could not be used; the box comes back and the parent gets the reason"
   fi
   st_set "sd.end=${SD_END:-no_window}" "sd.ended_at=$(now)"
   sd_fork
@@ -1255,7 +1296,14 @@ exit_rule() { # reason, terminal phase (done|failed)
     phase=failed
     reason="$reason (EM not standing)"
   fi
-  resume_line
+  if [ "$rc" = 0 ]; then
+    sm_reopen
+  else
+    # EM is not standing: the reopen line is printed but never typed — the session
+    # must not start on a box that cannot serve it. The operator presses it by hand
+    # when the box is up, which is the one thing the typed Enter cannot know.
+    log "RESUME  $(reopen_cmd)   # EM is down — not typed; press it when the box is up"
+  fi
   # `keep` means the request was already terminal: history. No timing row, no
   # rewritten result.exit — a manual `restore` that changed nothing must not add a
   # row to the measurement or overwrite `swap complete` with `manual restore`.
@@ -1549,12 +1597,23 @@ cmd_run() {
     return 1
   fi
 
+  # --- SM goes dead before anything is stopped ----------------------------
+  # The comeback is the point of the whole leg: SM must not be alive across the swap,
+  # so the close happens here — before the first engine verb, before the port is probed
+  # again. A refusal is cheap because nothing has moved; SM is left alone and the exit
+  # rule prints the resume line.
+  if ! sm_close; then
+    log "REFUSED  SM would not close — no engine verb has run, EM is still standing"
+    exit_rule "SM would not close" failed
+    return 1
+  fi
+
   # --- which transition does this record name? ----------------------------
   # The record decides, never the box: `ask` derived the transition from the PAIR of declared
   # legs and wrote it in, and a rule that re-derived it here would be a second opinion about
   # which machine a leg is on — which is how a remote leg ends up issuing local engine verbs.
   # The three paths share everything above this line (the lease, the drivability of the record,
-  # the handoff boundary) and differ only in what they do to an engine.
+  # the handoff boundary, the close) and differ only in what they do to an engine.
   case "$transition" in
     restart) run_restart_leg; return $? ;;
     stop|none) run_quiet_leg "$transition"; return $? ;;
@@ -2473,7 +2532,7 @@ cmd_ask() {
   esac
   log "  the leg's surface from the $role profile: the profile's tools, extensions,"
   log "  thinking and prompt, plus the finish tool; the model from the PORT, never the profile"
-  log "  open $(sd_target_preview) in the repo, type the launch line, watch the pane"
+  log "  close SM in $(sd_target_preview), run the leg in the same window, reopen SM there — the one window the comeback needs"
   log "  until the RESULT lands, the pane is a shell again, or ${deadline}s is up"
   case "$transition" in
     restart)
@@ -2484,7 +2543,7 @@ cmd_ask() {
     none)
       log "  nothing to restore: EM was never touched, and pibar drives no engine on that box" ;;
   esac
-  log "  resume line, printed on every exit path"
+  log "  the return line, typed and Entered on every exit path"
   # What §4 would hold, from the SAME resolver the pen calls and in the SAME order — and
   # RUNG ONLY: `measure.py rung` names the rung and the commands, and EXECUTES NOTHING
   # (T4b.3c1). The preview used to call `ladder`, which was honest only while `ask` could
@@ -2537,14 +2596,14 @@ cmd_ask() {
   if [ "$mode" = forward ]; then
     resume_preview="pibar main 'Read the delegate RESULT …'   # a NEW session on the main leg"
   elif [ -n "$session" ]; then
-    resume_preview="pi --session $session"
+    resume_preview="pi --session $session 'Read the delegate RESULT …'   # the parent resumed on the main leg"
   else
     resume_preview="pi --continue"
   fi
   # cwd=$PWD, not cwd=$repo: `pi --continue` opens the most recent session FOR THE
   # CURRENT DIRECTORY, and the session that dies is the one running this ask, not one
   # sitting in the repo under review. `$PWD` is the same value the state records as
-  # parent.cwd and the exit rule prints, so preview and resume line cannot disagree.
+  # parent.cwd and the exit rule prints, so preview and the return line cannot disagree.
   log "RESUME  $resume_preview   # cwd=$PWD  EM=$PROVIDER/$id@$HOST:$PORT"
 
   # --- the brief, composed HERE on the pen's ONE write path --------------------
@@ -2720,10 +2779,10 @@ tmux_target() {
 
 # The window the leg will own, before there is a record to read it from.
 sd_target_preview() {
-  local session
-  session=$(tmux_target)
-  [ -n "$session" ] || session="<no tmux>"
-  printf '%s:%s-%s' "${session%%:*}" "$SD_WINDOW" "$ID"
+  local target
+  target=$(tmux_target)
+  [ -n "$target" ] || target="<no tmux>"
+  printf '%s' "$target"
 }
 
 # The leg's own surface, checked while stopping EM is still a decision and not a fact.
@@ -3368,7 +3427,7 @@ Seams and defaults:
   PIBAR_VERIFY_S=$VERIFY_S  the guard's check on the port after a terminal \`done\`
   PIBAR_DELEGATOR=$DELEGATOR  the role profiles the leg's surface is read from
   PIBAR_FINISH_EXT=$FINISH_EXT  the extension that gives the leg its finish tool
-  PIBAR_SD_WINDOW=$SD_WINDOW  the SD window's name prefix (the window is <prefix>-<id>)
+  PIBAR_SD_WINDOW=$SD_WINDOW  the SD session's name prefix (the session is <prefix>-<id>)
   PIBAR_SD_START_S=$SD_START_S  how long the pane may stay a shell before the leg is called never-started
   PIBAR_SD_WARN_S=$SD_WARN_S  how long before the leg's deadline to warn in-pane
 TXT

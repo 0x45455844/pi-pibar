@@ -4,14 +4,16 @@
 # SD is watched, not headless
 
 `tmux` is already how the main session runs (`tmux ls` → `pi: 1 windows
-(attached)`). SD is a **window in that same session**, not a new session: SM's
-window becomes a shell when EM dies, and that session is where you already are.
+(attached)`). SD runs in **SM's own window**, not a new one — one window, pi
+restarting SM → SD → SM. SM closes before the leg starts (Ctrl-D, the documented
+non-destructive quit), leaving the pane a shell, and the launch line and the
+reopen line are both typed into that same shell.
 
 ```sh
-tmux new-window -d -t pi -n pibar -c <repo>        # no command: see below
-tmux send-keys   -t pi:pibar "$LAUNCH" Enter       # drive it once ED is ready
-tmux pipe-pane   -t pi:pibar -O 'cat >> <log>/sd.log'
-tmux select-window -t pi:pibar                     # yours, any time
+# the window already exists: SM's. The pane is the SM pane.
+tmux send-keys   -t pi:1 "$LAUNCH" Enter           # drive it once ED is ready
+tmux pipe-pane   -t pi:1 -O 'cat >> <log>/sd.log'
+tmux select-window -t pi:1                          # yours, any time
 ```
 
 **Which window survives its process depends on how it was made** — the probe is
@@ -23,7 +25,9 @@ command *is* the pane process, and the window closes when it does.
 
 So the conductor uses the **`send-keys` form on purpose**, not just for
 survival but because it has to drive the window later. And SM's window surviving
-is a feature: after EM is killed it is a live shell to print the resume line in.
+is the point of the one-window layout: the pane is a shell before the leg starts
+and after EM is restored, which is the only place the return message can be typed —
+a live SM cannot be handed the opening message (Enter on one forks a second pi).
 
 ## How the conductor knows SD is done
 

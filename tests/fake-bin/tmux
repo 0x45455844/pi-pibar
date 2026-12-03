@@ -37,9 +37,10 @@
 cmd=""
 for arg in "$@"; do case "$arg" in -*) ;; *) cmd="$arg"; break ;; esac; done
 
-# The `-t` target, because the conductor watches TWO panes at once: SM's window (where
-# the resume line goes) and the SD window (whether the leg is still running). One answer
-# for both would make a case about a busy SM window hang on a leg that never ends.
+# The `-t` target. Single window: the pane the conductor watches is the SM window —
+# the close, the SD launch and the reopen all land in ONE pane, so one walk answers
+# every target. (The walk models the lifecycle: SM alive -> SM closed -> SD running ->
+# SD exited; the first line is consumed by the sm_close poll.)
 target=""
 prev=""
 for arg in "$@"; do
@@ -47,42 +48,27 @@ for arg in "$@"; do
   prev="$arg"
 done
 
-# UNQUOTED on purpose: a quoted expansion in a `case` pattern is a LITERAL string, so
-# "*pibar-*" would match nothing and every SD pane would answer as SM's pane does —
-# which for a case that pins SM's pane as `node` is a leg that never ends.
-SD_GLOB="${FAKE_SD_TARGET_GLOB:-*pibar-*}"
-target_is_sd() { case "$1" in $SD_GLOB) return 0 ;; esac; return 1; }
-
 pane_cmd() {
-  # The SD pane walks a SEQUENCE; SM's pane is one constant. With no sequence written,
-  # the SD pane is an idle shell — a leg nobody scripted is a leg that never started,
-  # not a leg that runs forever.
-  if target_is_sd "$target"; then
-    if [ -n "${FAKE_PANE_SEQ:-}" ] && [ -s "${FAKE_PANE_SEQ}" ]; then
-      head=$(head -1 "$FAKE_PANE_SEQ")
-      # `gone` models what tmux 3.8 MEASURES as the answer for a window that is not
-      # there: `display-message -p -t <gone-window> '#{pane_current_command}'` exits 0 and
-      # prints what the CURRENT pane runs — SM's pane, `node` while pi is up. A fake that
-      # answered "" here would test a behavior tmux does not have and let the conductor
-      # pass by deciding on an empty string. The line sticks: a closed window does not
-      # reopen on the next poll.
-      case "$head" in
-        gone) printf '%s\n' "${FAKE_PANE_CMD:-zsh}"; return 0 ;;
-      esac
-      printf '%s\n' "$head"
-      if [ "$(wc -l < "$FAKE_PANE_SEQ" | tr -d ' ')" -gt 1 ]; then
-        tail -n +2 "$FAKE_PANE_SEQ" > "${FAKE_PANE_SEQ}.next" &&
-          mv "${FAKE_PANE_SEQ}.next" "$FAKE_PANE_SEQ"
-      fi
-      return 0
+  if [ -n "${FAKE_PANE_SEQ:-}" ] && [ -s "${FAKE_PANE_SEQ}" ]; then
+    head=$(head -1 "$FAKE_PANE_SEQ")
+    # `gone` models what tmux 3.8 MEASURES as the answer for a window that is not
+    # there: `display-message -p -t <gone-window> '#{pane_current_command}'` exits 0 and
+    # prints what the CURRENT pane runs — SM's pane, `node` while pi is up. The line
+    # sticks: a closed window does not reopen on the next poll.
+    case "$head" in
+      gone) printf '%s\n' "${FAKE_PANE_CMD:-zsh}"; return 0 ;;
+    esac
+    printf '%s\n' "$head"
+    if [ "$(wc -l < "$FAKE_PANE_SEQ" | tr -d ' ')" -gt 1 ]; then
+      tail -n +2 "$FAKE_PANE_SEQ" > "${FAKE_PANE_SEQ}.next" &&
+        mv "${FAKE_PANE_SEQ}.next" "$FAKE_PANE_SEQ"
     fi
-    printf '%s\n' "${FAKE_SD_PANE_CMD:-zsh}"
     return 0
   fi
-  printf '%s\n' "${FAKE_PANE_CMD:-zsh}"
+  printf '%s\n' "${FAKE_SD_PANE_CMD:-${FAKE_PANE_CMD:-zsh}}"
 }
 
-# Is the SD window still there? `list-panes` is the question the conductor asks, and it
+# Is the window still there? `list-panes` is the question the conductor asks, and it
 # is the one tmux answers honestly — unlike `display-message`, it fails on a gone target.
 sd_gone() {
   [ -n "${FAKE_PANE_SEQ:-}" ] && [ -s "${FAKE_PANE_SEQ}" ] || return 1
@@ -95,9 +81,8 @@ typed() { [ -n "${FAKE_PANE_LINE:-}" ] && cat "$FAKE_PANE_LINE" 2>/dev/null; }
 case "$cmd" in
   has-session)     exit "${FAKE_TMUX_HAS:-0}" ;;
   list-panes)
-    # `list-panes -t <target>`: does the window exist? Only the SD window is ever scripted
-    # away, so only an SD target on a `gone` line answers no.
-    if target_is_sd "$target" && sd_gone; then exit 1; fi
+    # `list-panes -t <target>`: does the window exist? Any target on a `gone` line answers no.
+    if sd_gone; then exit 1; fi
     exit 0 ;;
   send-keys)
     case "$*" in
@@ -141,7 +126,7 @@ case "$cmd" in
     # standing — so a gone target fails on its own, and there is no fallback that could kill
     # the wrong pane. FAKE_KILL_PANE_FAIL is the other fact: a window that IS there and
     # refuses to die.
-    if target_is_sd "$target" && sd_gone; then exit 1; fi
+    if sd_gone; then exit 1; fi
     [ -z "${FAKE_KILL_PANE_FAIL:-}" ] || exit 1
     exit 0 ;;
 esac

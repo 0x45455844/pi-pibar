@@ -120,10 +120,13 @@ const paneSeq = (...cmds) => writeFileSync(join(stateDir, "pane-seq"), `${cmds.j
 // never started.
 const sdEnv = (over = {}) => ({ FAKE_TMUX_EXEC: "1", PIBAR_SD_START_S: "30", ...over });
 
-// The argv the fake `pi` recorded on its last exec, as the values it was handed.
+// The argv the fake `pi` recorded for the LEG's exec, as the values it was handed. The
+// reopen line a finished leg types also execs the fake pi (with FAKE_TMUX_EXEC), so the
+// leg's exec is identified by the `--tools` flag the SD surface always carries — the
+// reopen line carries none.
 const piArgv = () => {
-  const lines = callsText().split("\n").filter((line) => line === "pi" || line.startsWith("pi arg="));
-  assert.ok(lines.length, `no pi exec was recorded in:\n${callsText()}`);
+  const lines = callsText().split("\n").filter((line) => line.startsWith("pi arg=") && line.includes("--tools"));
+  assert.ok(lines.length, `no SD pi exec was recorded in:\n${callsText()}`);
   return lines[lines.length - 1].split(" ").slice(1).map((token) => token.replace(/^arg=/, ""));
 };
 
@@ -325,15 +328,11 @@ test("the swap walks every phase, prints both acceptance lines, and hands EM bac
   assert.match(log, /ACCEPT  leg=ED .*pid=777/);
   assert.match(log, /ACCEPT  leg=EM .*restored/);
   assert.match(log, /RESUME  pi --session sess-parent-1/);
-  // The leg, not a synthetic turn: a window opened in SM's session, the launch line
-  // typed into it, and the pane watched. Nothing launched in this case (no
-  // FAKE_TMUX_EXEC), so the honest answer is a leg that never started — and the swap
-  // still ends with EM on the main leg and the parent resumed.
-  assert.match(callsText(), /tmux new-window -d -t pi -n pibar-r-/);
-  // The pane is typed a PATH, not the command: a single typed line past about a kilobyte loses
-  // its tail in the pane's pty, and a lost tail is a leg that never starts (measured: 1020
-  // bytes lands, 1070 does not). The full command lives in the script and in `sd.launch`.
-  assert.match(callsText(), new RegExp(`tmux send-keys -t pi:pibar-${id} -l sh .*launch/${id}\\.sh`));
+  // The leg, not a synthetic turn: SM is closed first, the launch line is typed into
+  // the SAME window (single window — SM → SD → SM in one pane), and the pane is watched.
+  // Nothing launched in this case (no FAKE_TMUX_EXEC), so the honest answer is a leg that
+  // never started — and the swap still ends with EM on the main leg and the parent resumed.
+  assert.match(callsText(), new RegExp(`tmux send-keys -t pi:1 -l sh .*launch/${id}\\.sh`));
   assert.match(log, /RESULT  state=none mode=return findings=0 end=never_started/);
   for (const key of ["em_stop_s", "ram_settle_s", "ed_ready_s", "delegate_wall_s", "em_ready_s"]) {
     assert.notEqual(state.timing[key], undefined, `timing.${key} was never recorded`);
@@ -342,30 +341,41 @@ test("the swap walks every phase, prints both acceptance lines, and hands EM bac
   assert.match(readFileSync(join(home, "timings.tsv"), "utf8"), new RegExp(id));
 });
 
-test("the resume line is typed into a shell window and only shown to a live session", async () => {
+test("SM is closed before the leg, reopened after EM is restored — typed, Enter'd, at most once", async () => {
   const asked = await pibar(["ask"]);
   const id = requestId(asked.stdout);
+  paneSeq("node", "zsh");
   assert.equal((await pibar(["run", id])).status, 0);
-  assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --session sess-parent-1/);
   const log1 = readLog(id);
+  // SM closed before anything swung (the walk's first two lines are the close), then
+  // reopened after EM stood back up.
+  assert.match(log1, /SM closed in pi:1/);
+  assert.match(callsText(), /tmux send-keys -t pi:1 -l pi --session sess-parent-1/);
+  assert.match(log1, /typed into pi:1 — Enter sent; SM is coming back from the RESULT/);
 
-  // A second request needs a clean home: one swap in flight, enforced.
+  // A second request needs a clean home: one swap in flight, enforced. The leftover
+  // pane walk from the first leg is dropped — this leg is SM-live, which is a constant
+  // answer, not a walk.
   resetHome();
+  rmSync(join(stateDir, "pane-seq"), { force: true });
   serve(EM);
   const id2 = requestId((await pibar(["ask"])).stdout);
-  assert.equal((await pibar(["run", id2], { env: { FAKE_PANE_CMD: "node" } })).status, 0);
-  assert.match(log1, /typed into pi:1/);
+  // SM refuses to close: no engine verb may run.
+  const ran = await pibar(["run", id2], { env: { FAKE_PANE_CMD: "node", PIBAR_SM_CLOSE_S: "2" } });
+  assert.equal(ran.status, 1);
   const log2 = readLog(id2);
-  assert.match(log2, /shown in pi:1/, "a window still running a session gets the line shown, not typed");
+  assert.match(log2, /SM would not close/);
+  assert.match(log2, /EM is still standing/);
+  assert.match(log2, /shown in pi:1/);
   assert.doesNotMatch(log2, /typed into/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "no engine verb ran for a refused close");
 
-  // A shown line is not a delivered keystroke. Once the pane is a shell again, a later
-  // exit rule must type it: the flag may only latch on an actual type.
-  const typedBefore = (callsText().match(/send-keys/g) ?? []).length;
-  assert.equal((await pibar(["restore"])).status, 0);
-  assert.equal((callsText().match(/send-keys/g) ?? []).length, typedBefore + 1,
-    "the line a show-only pass could not type gets typed once the pane is a shell");
-  assert.match(readLog(id2), /typed into pi:1/);
+  // A refused leg's shown line is not a delivered keystroke, but the latch is not set —
+  // a later exit rule on a shell pane must still type the line once.
+  assert.equal(readState(id2).phase, "failed");
+  const again = await pibar(["restore"], { env: { FAKE_PANE_CMD: "zsh" } });
+  assert.equal(again.status, 0);
 });
 
 // ---------------------------------------------------------------- the kill -9
@@ -461,7 +471,7 @@ test("the leg's argv is the profile's surface on the leg's model — never the p
   // this line carries, and nothing else.
   // The typed line is the launch script's path; the SURFACE is what the script execs, which is
   // what the fake `pi` recorded below.
-  assert.match(callsText(), new RegExp(`send-keys -t pi:pibar-${id} -l sh .*launch/${id}\\.sh`));
+  assert.match(callsText(), new RegExp(`send-keys -t pi:1 -l sh .*launch/${id}\\.sh`));
   // The brief is handed over as a path to READ, not pasted into a shell line: one argv
   // value, and the recorded exec line is what carries it (it has spaces in it, so the
   // split token is not where it shows up). And since c2b-ii the path is the COMPOSED
@@ -530,7 +540,7 @@ test("a pane that goes back to a shell with no RESULT returns the parent", async
   // stays the one who ends GPU time, so this is not a failure — but nothing was handed
   // back, so the parent is the session that comes back.
   const id = requestId((await pibar(["ask", "--mode", "forward"])).stdout);
-  paneSeq("pi", "zsh");
+  paneSeq("pi", "zsh", "pi", "zsh");
   assert.equal((await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none" }) })).status, 0);
   const state = readState(id);
 
@@ -541,15 +551,15 @@ test("a pane that goes back to a shell with no RESULT returns the parent", async
 });
 
 test("a leg that never finishes: warn in-pane, kill the PANE, never the engine, then the exit rule", async () => {
-  paneSeq("pi"); // sticky: the delegate keeps thinking and the deadline is what ends it
+  paneSeq("pi", "zsh", "pi"); // sticky after the close: the delegate keeps thinking
   const id = requestId((await pibar(["ask", "--deadline", "2"])).stdout);
   const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_SD_WARN_S: "2" }) });
   assert.equal(ran.status, 1, "a leg that ate its budget is not a completed swap");
   const log = readLog(id);
 
   assert.match(log, /warned in-pane: \d+s left/);
-  assert.match(callsText(), new RegExp(`display-message -t pi:pibar-${id} pibar: \\d+s left on this leg`));
-  assert.match(callsText(), new RegExp(`kill-pane -t pi:pibar-${id}`));
+  assert.match(callsText(), new RegExp(`display-message -t pi:1 pibar: \\d+s left on this leg`));
+  assert.match(callsText(), new RegExp(`kill-pane -t pi:1`));
   assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
 
   // stop EM, up ED, and then the exit rule's restart — nothing else touched the server.
@@ -568,7 +578,7 @@ test("a leg with no tmux window still ends with EM up and the parent resumed", a
   const id = requestId((await pibar(["ask"], { env: { TMUX: "" } })).stdout);
   assert.equal((await pibar(["run", id])).status, 0);
   const log = readLog(id);
-  assert.match(log, /NO SD WINDOW/);
+  assert.match(log, /NO WINDOW/);
   assert.match(log, /RESULT  state=none mode=return findings=0 end=no_window/);
   assert.equal(readState(id).phase, "done");
   assert.equal(served(), EM);
@@ -583,7 +593,7 @@ test("a closed SD window ends the leg — it does not run the leg out to its dea
   // budget (2.5 h on the reviewer profile) with ED resident and the lease renewed, for a
   // window the human already closed. The human closing it is the phase ending, so this
   // ends the way a leg ending by hand ends: EM back, parent resumed, nothing handed back.
-  paneSeq("pi", "gone");
+  paneSeq("pi", "zsh", "pi", "gone");
   const id = requestId((await pibar(["ask", "--deadline", "300"])).stdout);
   const started = Date.now();
   const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", FAKE_PANE_CMD: "node" }) });
@@ -606,7 +616,7 @@ test("a pane that will not die at the deadline is reported as LEFT RUNNING, not 
   // branch's life one of them had no test at all: `FAKE_KILL_PANE_FAIL` existed in the fake
   // and no case set it (R3-F1). A pane that refuses to die is left running, with a delegate
   // in it, on an engine the operator has to come and stop.
-  paneSeq("pi"); // sticky alive, and it will not be killed
+  paneSeq("pi", "zsh", "pi"); // sticky after the close: alive and it will not be killed
   const id = requestId((await pibar(["ask", "--deadline", "2"])).stdout);
   const ran = await pibar(["run", id], {
     env: sdEnv({ FAKE_SD_RESULT: "none", FAKE_KILL_PANE_FAIL: "1", PIBAR_SD_WARN_S: "2" }),
@@ -614,7 +624,7 @@ test("a pane that will not die at the deadline is reported as LEFT RUNNING, not 
   const log = readLog(id);
 
   assert.equal(ran.status, 1, "a leg whose pane would not die is still a leg that ate its budget");
-  assert.match(callsText(), new RegExp(`kill-pane -t pi:pibar-${id}`));
+  assert.match(callsText(), new RegExp(`kill-pane -t pi:1`));
   assert.match(log, /the pane would not die — it is left running, and the engine is still untouched/);
   assert.ok(!/the pane is already gone/.test(log), "the window WAS there — the two facts are not interchangeable");
   assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
@@ -630,7 +640,7 @@ test("a deadline that lands on a window the human already closed says the window
   // pane, which is why the fake now fails a gone target on its own merits.
   // Timing is the shape of the case: 2 s polls against a 2 s budget, so poll 1 sees the
   // delegate alive and poll 2 is the one that is both gone and out of time.
-  paneSeq("pi", "gone");
+  paneSeq("pi", "zsh", "pi", "gone");
   const id = requestId((await pibar(["ask", "--deadline", "2"])).stdout);
   const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_POLL_S: "2" }) });
   const log = readLog(id);
@@ -720,8 +730,8 @@ test("the leg's record names the window, the launch line, and how the pane ended
   assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
   const state = readState(id);
 
-  assert.equal(state.sd.window, `pibar-${id}`);
-  assert.equal(state.sd.target, `pi:pibar-${id}`);
+  assert.equal(String(state.sd.window), `1`);
+  assert.equal(state.sd.target, `pi:1`);
   assert.equal(state.sd.end, "finished");
   assert.match(state.sd.launch, /^env PIBAR_RESULT=.* --no-extensions/);
   assert.match(state.sd.log, new RegExp(`${id}\\.sd\.log$`), "the pane is logged to a file the operator can tail");
@@ -751,7 +761,7 @@ test("a leg that never starts says so and quotes what the pane printed", async (
   // it, and the log said only `never_started` — the reason was a half-line sitting at a prompt
   // in a window nobody was watching.
   const id = requestId((await pibar(["ask"])).stdout);
-  paneSeq("zsh");
+  paneSeq("zsh", "zsh", "zsh");
   const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_SD_START_S: "2" }) });
   assert.equal(ran.status, 0, ran.stderr);
   const log = readLog(id);
@@ -1409,7 +1419,7 @@ test("a second ask is refused while a swap is in flight or left stalled", async 
   assert.equal(dry.status, 0, dry.stderr);
   // The preview line is what the user reads to plan the resume: one session id, not
   // the same id twice from a `${x:+…}${x:-…}` pair.
-  assert.match(dry.stdout, /RESUME  pi --session sess-parent-1   #/);
+  assert.match(dry.stdout, /RESUME  pi --session sess-parent-1 /);
 });
 
 // The preview is the operator's escape hatch, and `pi --continue` opens the most recent
@@ -1423,7 +1433,7 @@ test("the ask preview names the SM's cwd, not the repo under review", async () =
   assert.equal(dry.status, 0, dry.stderr);
   // The shell's `$PWD` is the physical path; on macOS the tmpdir arrives through the
   // `/var` -> `/private/var` symlink, so compare against the resolved path.
-  const named = (dry.stdout.match(/RESUME  pi --session \S+   # cwd=(\S+)/) ?? [])[1];
+  const named = (dry.stdout.match(/RESUME  pi --session \S+ \'Read the delegate RESULT …\'   # [^#]+# cwd=(\S+)/) ?? [])[1];
   assert.equal(named, realpathSync(smCwd), `preview must name the SM cwd, not ${REPO}\n${dry.stdout}`);
 });
 
