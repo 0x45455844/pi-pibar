@@ -145,3 +145,29 @@
 2026-12-02 12:58	B	EM1.e	mode	forward	-	exit rule printed `pibar main '…'` and no `pi --session` appears on the pass — a tier-1 EM declares no cache, so `--mode return` is refused at the keyboard (R3)
 2026-12-02 12:58	B	EM1.e	weights_swapped	two distinct ids	-	EM …-unsloth-… vs ED …-huihui-… on one socket 127.0.0.1:8080, ED resolved from /v1/models; both ids sig `flash/q4`, so the pre-EM1.e matcher would have printed `restored` over the sibling — the restore proved the MAIN id on the reported row instead
 2026-12-02 12:58	B	EM1.e	em_source	the session	-	record pins provider=Strata family=strata port 8080 (the socket the verbs drove, EM1.e); 0 `PIBAR_EM_MODEL` on the pass, and the only two hits in the repo are the sentences forbidding it (docs/engines.md)
+# 2026-12-03 07:10  SL1b — return leg, reviewer, simple doc-review task  box=Apple M5 Max 128 GB  run=r-2026-12-03-180216  deadline=9000s  gate=inherited: package.json (docs review — no gate ran)  scope=pi-home agent/AGENTS.md (duplication audit)
+2026-12-03 07:10	B	SL1b	stop_EM_s	1.9	s	r-2026-12-03-180216 TIMING row (SM closed 07:02:19Z; EM pid 30927 stopped 07:02:20Z, SIGINT clean stop)
+2026-12-03 07:10	B	SL1b	ram_settle_s	5.3	s	RAM settled at 105.5 GB reclaimable (07:02:25Z)
+2026-12-03 07:10	B	SL1b	ED_ready_s	11.1	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL (pid 32757) — ACCEPT leg=ED after ready
+2026-12-03 07:10	B	SL1b	leg_s	465	s	running 07:02:36Z -> RESULT 07:10:21Z; findings=2; state=valid; end=finished
+2026-12-03 07:10	B	SL1b	em_ready_s	7.2	s	EM back on the main leg (pid 36734), attempt 1/3; guard stood down on a terminal `done`
+2026-12-03 07:10	B	SL1b	box_lockout_s	475	s	em_stopped 07:02:19Z -> EM restored 07:10:34Z: the same-box arm costs the BOX for the whole leg
+2026-12-03 07:10	B	SL1b	RESULT_findings	2	count	minor 2 — fresh SD session stated twice at L117/119; pipeline + branch-unit fact re-stated from the deferred review-loop skill at L80-82; 3 noted lines (borderline defers-to/route overlap at L116-117; similar remedies at L18/L123; near-identical "foreground" wording at L22/L123/L134); verdict: review complete; file NOT rewritten, fix is dykzei's call
+2026-12-03 07:10	B	SL1b	mode	return	-	parent reopened by session id on the restored EM — opening message typed and Entered at 07:10:34Z
+# 2026-12-03 07:37  SL1b — forward leg, reviewer, simple doc-review task  box=Apple M5 Max 128 GB  run=r-2026-12-03-183003  deadline=9000s  gate=inherited: package.json (docs review — no gate ran)  scope=pi-home agent/AGENTS.md (duplication audit)
+2026-12-03 07:37	B	SL1b	stop_EM_s	2.1	s	r-2026-12-03-183003 TIMING row (SM closed 07:30:06Z; EM pid 36734 stopped 07:30:08Z, SIGINT clean stop)
+2026-12-03 07:37	B	SL1b	ram_settle_s	4.6	s	RAM settled at 104.8 GB reclaimable (07:30:12Z)
+2026-12-03 07:37	B	SL1b	ED_ready_s	11.7	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL (pid 38887) — ACCEPT leg=ED after ready
+2026-12-03 07:37	B	SL1b	leg_s	435	s	running 07:30:23Z -> RESULT 07:37:38Z; findings=8; state=valid; end=finished
+2026-12-03 07:37	B	SL1b	em_ready_s	7.5	s	EM back on the main leg (pid 42630), attempt 1/3; guard stood down on a terminal `done`
+2026-12-03 07:37	B	SL1b	box_lockout_s	464	s	em_stopped 07:30:06Z -> EM restored 07:37:49Z: the same-box arm costs the BOX for the whole leg
+2026-12-03 07:37	B	SL1b	RESULT_findings	8	count	minor 8 + 1 noted — all duplication in one doc (agent/AGENTS.md); verdict: safe — no correctness defect; file NOT rewritten, fix is dykzei's call
+2026-12-03 07:37	B	SL1b	mode	forward	-	fresh session on the main leg via pibar main — opening message typed and Entered at 07:37:50Z (SM1 01a23ad6, created 07:37:50Z)
+2026-12-03 07:37	B	SL1b	fresh_session_resume	warm	-	SM1 (01a23ad6)'s first request: input 9,261 / cached 9,184 / TTFT 0.1 s — the shared prefix only (18:37:51 local)
+# 2026-12-03 10:29  LM1b2 — return leg, reviewer, the warm-return gate  box=Apple M5 Max 128 GB  run=r-2026-12-03-212937  gate=lib/session.py warm-return --min-cached 3520  scope=pi-home agent/extensions/stable-prompt-head.ts (prompt-head canonicalizer)
+2026-12-03 10:58	B	LM1b2	stop_EM_s	1.4	s	r-2026-12-03-212937 timings.tsv row; EM Splash :8100, transition restart
+2026-12-03 10:58	B	LM1b2	ram_settle_s	4.9	s	timings.tsv row
+2026-12-03 10:58	B	LM1b2	ED_ready_s	11.9	s	timings.tsv row; `done` — swap complete, SD finished, RESULT valid
+2026-12-03 10:58	B	LM1b2	mode	return	-	parent reopened by session id 01a23b6d-1d0d-72c8-aad2-d24b80aece8b on the restored EM
+2026-12-03 10:58	B	LM1b2	RESULT_findings	3	count	minor 2 + trivial 1 + 4 noted — the dead `before_agent_start` handler, pi's dropped tool-fence hint line, a comment naming the wrong mechanism; verdict: safe to reintegrate
+2026-12-03 10:58	B	LM1b2	warm_return_gate	warm	-	`session.py warm-return <parent session> --min-cached 3520` -> input=325 cached=72640 verdict=warm, exit 0 — the FIRST request of the first return of a session started AFTER the canonicalizer landed; the floor passed 20x, so the head is stable on the wire
