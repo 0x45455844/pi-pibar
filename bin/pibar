@@ -952,26 +952,13 @@ sm_close() { # the window this request owns — the SM window
 # forward line is `pibar main`, not a frozen `pi --model …`: the new session's
 # provider and model are whatever the port is standing on when pi starts, which is the
 # SU2 rule applied to the one command a person actually types.
-# THE LOADOUT PIN (LM1b2). A resumed pi restores its tool loadout from the transcript's tool
-# DELTAS, and a tool that was already there when the session was created carries no delta, so
-# it comes back in REGISTRY order — not the order the fresh process that started the session
-# enumerated. The `<tools>` and `<rules>` sections of the head prompt follow that order, so
-# the head no longer matches the prefix every cached entry was built under: measured on the
-# box, the engine reused 4,160 tokens of a 63,706-token return and re-prefilled the rest
-# (TTFT 35.5 s against 0.7 s warm), and only the FIRST return paid it, because the transcript
-# adopts the flipped order at that first resume and every later one agrees with itself.
-#
-# An explicit `--tools` list is a SET to pi (it matches names, it never orders by them) and
-# it skips the transcript-restore path, so the resumed process enumerates the fresh order —
-# which is the order in the cache. The set is the parent's OWN last `<tools>` section, read
-# once at ask and recorded, so the plan printed and the line typed are the same bytes. An
-# empty field means nothing was read, and then nothing is added: a resume line with no pin is
-# today's line, and guessing a loadout is worse than not pinning one.
-resume_tools_pin() { # -> " --tools a,b,c" from the record, or ""
-  local tools
-  tools=$(st parent.tools)
-  if [ -n "$tools" ]; then printf ' --tools %s' "$tools"; fi
-}
+# THE HEAD, NOT THE LINE (LM1b2). A resumed pi renders its tool declarations in an order that
+# is a race across launches, and the `<tools>`/`<rules>` head sections follow it; the fix is a
+# payload-level canonicalizer in `~/.pi/agent/extensions/stable-prompt-head.ts`, not a launcher
+# flag. A `--tools` list is a SET to pi — it never orders — and a resume inherits the order its
+# transcript recorded whether the flag is there or not (measured: the pin changed nothing, and
+# `-p` resumes wrote no patch with or without it). The resume line therefore carries no loadout
+# flag: `session.py warm-return` is how a return's warmth gets checked, and the pin is gone.
 
 reopen_cmd() {
   local sid msg mode
@@ -991,14 +978,8 @@ reopen_cmd() {
   sid=$(st parent.session_id)
   # `pi [options] [--] [@files...] [messages...]` — a positional message rides on
   # `--continue` exactly as it rides on `--session`, so the opening message is owed by
-  # every branch of this function, not by the two that happen to name a session. The pin
-  # rides on both too: the loadout is the resumed session's problem whichever way it opens.
-  local pin; pin=$(resume_tools_pin)
-  if [ -n "$sid" ]; then
-    printf 'pi --session %s%s %s' "$sid" "$pin" "$(q "$msg")"
-  else
-    printf 'pi --continue%s %s' "$pin" "$(q "$msg")"
-  fi
+  # every branch of this function, not by the two that happen to name a session.
+  if [ -n "$sid" ]; then printf 'pi --session %s %s' "$sid" "$(q "$msg")"; else printf 'pi --continue %s' "$(q "$msg")"; fi
 }
 
 # Typed at most ONCE per request. The reopen line is typed so the dead
@@ -2668,22 +2649,13 @@ cmd_ask() {
     fi
   fi
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
-  # THE LOADOUT PIN (LM1b2), read ONCE here and recorded with the rest of the base, so the
-  # plan below and the line typed after the swap cannot disagree — the same reason `cwd=$PWD`
-  # is read once. `forward` opens a NEW session, whose head is new whatever this says, so the
-  # pin rides only on the two branches that resume a session.
-  local parent_tools="" parent_pin=""
-  if [ -n "${PI_SESSION_FILE:-}" ] && [ -r "$PI_SESSION_FILE" ]; then
-    parent_tools=$("$PY" "$LIB/session.py" tools "$PI_SESSION_FILE" 2>/dev/null) || parent_tools=""
-  fi
-  if [ -n "$parent_tools" ]; then parent_pin=" --tools $parent_tools"; fi
   local resume_preview
   if [ "$mode" = forward ]; then
     resume_preview="pibar main 'Read the delegate RESULT …'   # a NEW session on the main leg"
   elif [ -n "$session" ]; then
-    resume_preview="pi --session $session$parent_pin 'Read the delegate RESULT …'   # the parent resumed on the main leg"
+    resume_preview="pi --session $session 'Read the delegate RESULT …'   # the parent resumed on the main leg"
   else
-    resume_preview="pi --continue$parent_pin"
+    resume_preview="pi --continue"
   fi
   # cwd=$PWD, not cwd=$repo: `pi --continue` opens the most recent session FOR THE
   # CURRENT DIRECTORY, and the session that dies is the one running this ask, not one
@@ -2828,7 +2800,6 @@ cmd_ask() {
     ${no_measure:+request.no_measure=1} \
     ${mrecord[@]+"${mrecord[@]}"} \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
-    "parent.tools=$parent_tools" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" "parent.tmux_id=$(tmux_target_id)" \
     "parent.tmux_boot=$(tmux_boot)" \
     "engine.em.provider=$EM_PROVIDER" "engine.em.host=$em_host" "engine.em.port=$em_port" \

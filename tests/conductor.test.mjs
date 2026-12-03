@@ -122,10 +122,8 @@ const sdEnv = (over = {}) => ({ FAKE_TMUX_EXEC: "1", PIBAR_SD_START_S: "30", ...
 
 // The argv the fake `pi` recorded for the LEG's exec, as the values it was handed. The
 // reopen line a finished leg types also execs the fake pi (with FAKE_TMUX_EXEC), so the
-// leg's exec is identified by the `--tools` flag the SD surface always carries. A reopen line
-// carries `--tools` too WHEN the parent session recorded a loadout to pin (LM1b2), and only
-// the pin cases below write such a session file; a case that pins one and asks for the SD argv
-// would read its own reopen line, so the pin cases assert on the typed keystrokes instead.
+// leg's exec is identified by the `--tools` flag the SD surface always carries — the
+// reopen line carries none (LM1b2 ruled the resume line carries no loadout flag).
 const piArgv = () => {
   const lines = callsText().split("\n").filter((line) => line.startsWith("pi arg=") && line.includes("--tools"));
   assert.ok(lines.length, `no SD pi exec was recorded in:\n${callsText()}`);
@@ -308,56 +306,29 @@ test("a dry run prints the acceptance line and touches no engine", async () => {
                "a body-less dry run wrote a handoff");
 });
 
-// ---------------------------------------------------------------- the loadout pin (LM1b2)
+// ---------------------------------------------------------------- the resume line (LM1b2)
 //
-// A resumed pi restores its tool loadout from the transcript's tool DELTAS, and a tool already
-// present when the session was created carries no delta — so it comes back in REGISTRY order,
-// not the order the fresh process enumerated. The `<tools>` and `<rules>` sections of the HEAD
-// prompt follow that order, so the head stops matching the prefix every cached entry was built
-// under: measured on the box the engine reused 4,160 tokens of a 63,706-token return and
-// re-prefilled the rest (TTFT 35.5 s against 0.7 s warm), and only the first return of a
-// session paid it. The pin is the parent's own declared tool set, read at ask, recorded, and
-// carried as `--tools` on the resume line — an explicit list is a SET to pi and it skips the
-// restore path, so the resumed process enumerates the order the cache holds.
-const parentWithTools = (name, names) => {
-  const path = join(root, name);
-  writeFileSync(path, `${JSON.stringify({
+// A resumed pi renders its tool declarations in an order that is a race across launches, and
+// the <tools>/<rules> head sections follow it — that moved head is what made the first return
+// cold (measured on the box: 4,160 of 63,706 reused, TTFT 35.5 s). A `--tools` list is a SET to
+// pi: it never orders, and a resume inherits the order its transcript recorded whether the
+// flag is present or not, so pinning the parent's loadout on the resume line changed nothing
+// (probe in $TMPDIR/probe-lm1b2: `-p` resumes wrote no tools/rules patch with or without the
+// pin, and the pin could not move the wire bytes). The fix is a payload-level canonicalizer
+// (~/.pi/agent/extensions/stable-prompt-head.ts); the launcher owes no flag. This case pins
+// that the resume line carries none — a re-introduced pin would be a dead mechanism back in a
+// typed keystroke.
+
+test("the resume line carries no loadout flag: the head is fixed in the payload, not the line", async () => {
+  const file = join(root, "no-pin-preview.jsonl");
+  writeFileSync(file, `${JSON.stringify({
     type: "message",
     message: {
       role: "system", content: "",
-      sections: { tools: `<tools>\n${names.map((n) => `- ${n}: does things`).join("\n")}\n</tools>` },
+      sections: { tools: "<tools>\n- read: does things\n- bash: does things\n</tools>" },
     },
   })}\n`);
-  return path;
-};
-
-test("the plan's RESUME line pins the parent's declared loadout", async () => {
-  const file = parentWithTools("pin-preview.jsonl",
-    ["read", "bash", "web_search", "agent_browser", "delegate", "codemode"]);
   const r = await pibar(["ask", "--dry-run"], { env: { PI_SESSION_FILE: file } });
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(readLog(requestId(r.stdout), true),
-    /RESUME  pi --session sess-parent-1 --tools read,bash,web_search,agent_browser,delegate,codemode 'Read the delegate RESULT …'/);
-});
-
-test("a leg types the pin into the pane and the record says what it pinned", async () => {
-  const file = parentWithTools("pin-leg.jsonl", ["read", "bash", "codemode", "delegate"]);
-  const asked = await pibar(["ask"], { env: { PI_SESSION_FILE: file } });
-  assert.equal(asked.status, 0, asked.stderr);
-  const id = requestId(asked.stdout);
-  paneSeq("node", "zsh");
-  assert.equal((await pibar(["run", id])).status, 0);
-  // The record holds the pin, so the line typed after the swap is the line the plan printed —
-  // the run job never re-reads the parent's session file, which may have moved on.
-  assert.equal(readState(id).parent.tools, "read,bash,codemode,delegate");
-  assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --session sess-parent-1 --tools read,bash,codemode,delegate /);
-});
-
-test("no parent session to read — no pin: the resume line stays today's line, never a guessed loadout", async () => {
-  // The suite's PI_SESSION_FILE names a file that does not exist. Inventing a loadout from
-  // defaults would REMOVE a tool the session had, which is a behaviour change dressed as a
-  // cache fix; the honest answer is to add nothing.
-  const r = await pibar(["ask", "--dry-run"]);
   assert.equal(r.status, 0, r.stderr);
   const log = readLog(requestId(r.stdout), true);
   assert.match(log, /RESUME  pi --session sess-parent-1 'Read the delegate RESULT …'/);
