@@ -99,8 +99,8 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     outgrows: automatic-rename names it after the command its pane runs, so it is `node` while
     pi is up and the shell's name once SM exits, and the name recorded at ask time then names
     nothing — `select-window` answers `can't find window` and the leg dies `no_window` without
-    launching. The record keeps both handles: `parent.tmux` the name, for the human reading a
-    plan or a log, `parent.tmux_id` the target for every keystroke after the ask.
+    launching. The record keeps three handles: `parent.tmux` the name, for a human reading a
+    log; `parent.tmux_id` the target of every keystroke; `parent.tmux_boot` the session epoch.
 
 ## What the trial proved, and what it did not
 

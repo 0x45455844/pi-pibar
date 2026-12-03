@@ -2867,6 +2867,13 @@ tmux_boot() {
 #
 # Silent by design: callers capture this through `$( )`, and `log` prints to stdout.
 # The step that takes the handle says it in its own line.
+#
+# The residual risk, stated as it stands: the id witnesses window identity for the life of
+# a server, and the epoch witnesses the session's life, so together they catch a restarted
+# server UNLESS the session is recreated inside the same epoch second the original was
+# created in — tmux reports seconds, so that one confusion is invisible to any pair of
+# reads. It needs a server restart and a session recreation in the same second as the
+# original creation, minutes after the ask; the id alone misses every restart.
 sm_target() { # -> the window handle to address; non-zero when there is none
   local id name boot boot_now
   id=$(st parent.tmux_id)
