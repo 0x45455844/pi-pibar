@@ -1,0 +1,215 @@
+/**
+ * LM1b2 — the two facts about a pi session a leg owes its own return: the loadout to pin,
+ * and the number that says whether the return came back warm.
+ *
+ * WHY THE PIN EXISTS. pi rebuilds the system prompt for every request and the `<tools>` /
+ * `<rules>` sections follow the ACTIVE TOOL ORDER, so the head of the prompt is a function of
+ * that order. A fresh `pi` and a resumed one enumerate different orders: the resume path
+ * restores the loadout from the transcript's tool DELTAS, and a tool already present when the
+ * session was created carries no delta, so it returns in registry order. Measured on the box,
+ * every resumed session's head then differs from every cached prefix at one place — the engine
+ * reused 4,160 tokens of a 63,706-token return and re-prefilled the rest (TTFT 35.5 s against
+ * 0.7 s warm) — and only the FIRST return paid, because the transcript adopts the flipped
+ * order at that resume and every later one agrees with itself.
+ *
+ * What that makes impossible, and is pinned here:
+ *
+ *   * `tools` reading the FIRST `<tools>` section: the head the cache was built under is the
+ *     one the session runs with NOW, which is the last one — the section a resume appends;
+ *   * a guessed loadout: no file, no system message, no tools section, no torn tail — an
+ *     empty answer and exit 0, so the resume line stays the line pibar types today. A pin
+ *     invented from a default would remove a tool the session had, which is a behaviour
+ *     change dressed as a cache fix;
+ *   * `warm-return` shopping forward for a turn that did report tokens: the turn after the
+ *     return line is the gate's request, and an aborted one is no evidence at all. Reading a
+ *     later, warm turn as the return's own is the one false pass this gate could make;
+ *   * a verdict from a bad call: no file, no return line, a non-numeric `--min-cached` are
+ *     exit 2, never the exit-1 "cold" the row is about — the same shape as the measure
+ *     resolver's codes, where 1 is the only verdict.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+
+const REPO = resolve(import.meta.dirname, "..");
+const SESSION_PY = join(REPO, "lib", "session.py");
+const PY = process.env.PY || "python3";
+
+const dir = () => mkdtempSync(join(tmpdir(), "pibar-session-"));
+
+const run = (args) => spawnSync(PY, [SESSION_PY, ...args], { encoding: "utf8" });
+
+// ---------------------------------------------------------------- the fixtures
+
+const systemTools = (names) => JSON.stringify({
+  type: "message",
+  message: {
+    role: "system",
+    content: "",
+    sections: { tools: `<tools>\n${names.map((n) => `- ${n}: does things`).join("\n")}\n\nAdditional tools may be available.\n</tools>` },
+  },
+});
+const user = (text) => JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
+const assistant = (usage, stopReason = "toolUse") => JSON.stringify({
+  type: "message", message: { role: "assistant", content: [], usage, stopReason },
+});
+const RETURN = "Read the delegate RESULT at /Users/dykzei/Library/Application Support/pibar/result/r-1.md and continue from it — it answers the task that was sent.";
+const NO_RESULT = "The delegate leg left no RESULT (end=never_started state=none) — read the leg log and decide what to do next.";
+
+const fixture = (name, lines) => {
+  const path = join(dir(), name);
+  writeFileSync(path, `${lines.join("\n")}\n`);
+  return path;
+};
+
+// ------------------------------------------------------------------ tools
+
+test("tools answers with the order the session runs with NOW — the LAST <tools> section", () => {
+  // A session that has come back from a leg carries two system messages, and the second one
+  // is the head its cached prefix was built under. Reading the first would pin the order the
+  // FIRST resume already moved away from — the pin would then be the bug, in the other
+  // direction, and it would look like a warm return that never happened.
+  const file = fixture("flipped.jsonl", [
+    systemTools(["read", "bash", "agent_browser", "delegate", "codemode"]),
+    user("hi"),
+    assistant({ input: 10, cacheRead: 0 }),
+    systemTools(["read", "bash", "agent_browser", "codemode", "delegate"]),
+    user(RETURN),
+  ]);
+  assert.equal(run(["tools", file]).stdout.trim(), "read,bash,agent_browser,codemode,delegate");
+});
+
+test("tools names only tools: the wrapper, the prose line and a rules section are not names", () => {
+  const file = fixture("one.jsonl", [systemTools(["read", "bash", "edit", "write", "codemode", "delegate"])]);
+  assert.equal(run(["tools", file]).stdout.trim(), "read,bash,edit,write,codemode,delegate");
+});
+
+test("nothing to read is not a guess: empty answer, exit 0, so the resume line carries no pin", () => {
+  const cases = {
+    "no system message": fixture("no-system.jsonl", [user("hi"), assistant({ input: 1, cacheRead: 0 })]),
+    "a system message with no tools section": fixture("no-tools.jsonl", [
+      JSON.stringify({ type: "message", message: { role: "system", content: "", sections: { rules: "<rules>x</rules>" } } }),
+    ]),
+    "an empty tools section": fixture("empty-tools.jsonl", [systemTools([])]),
+  };
+  for (const [what, path] of Object.entries(cases)) {
+    const r = run(["tools", path]);
+    assert.equal(r.status, 0, `${what}: exit ${r.status} (${r.stderr.trim()}) — a missing fact is not an error`);
+    assert.equal(r.stdout.trim(), "", `${what}: invented an answer`);
+  }
+});
+
+test("a torn trailing line is skipped: a session file is being appended to while a leg reads it", () => {
+  const path = join(dir(), "torn.jsonl");
+  writeFileSync(path, `${systemTools(["read", "bash"])}\n{"type": "message", "message": {"ro`);
+  const r = run(["tools", path]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "read,bash");
+});
+
+test("a bad call is exit 2, not an empty answer", () => {
+  assert.equal(run(["tools"]).status, 2);
+  // A session file that is not there is a bad call, not "this session declared no tools": the
+  // caller named a file and it does not exist. `ask` guards with `-r` before it calls, so the
+  // empty answer is reserved for a file that exists and genuinely says nothing.
+  const absent = run(["tools", join(dir(), "absent.jsonl")]);
+  assert.equal(absent.status, 2);
+  assert.match(absent.stderr, /cannot read/);
+});
+
+// -------------------------------------------------------------- warm-return
+
+test("the first return: the provider reported no cached tokens, so the verdict is cold", () => {
+  // The shape of the measured cold return: the whole prompt re-prefilled.
+  const file = fixture("cold.jsonl", [
+    systemTools(["read", "bash", "delegate", "codemode"]),
+    user("work"),
+    assistant({ input: 145612, cacheRead: 143000 }),
+    user(RETURN),
+    assistant({ input: 145612, cacheRead: 0 }),
+  ]);
+  const r = run(["warm-return", file, "--min-cached", "9184"]);
+  assert.equal(r.status, 1, `expected the cold verdict, got: ${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /input=145612 cached=0 verdict=cold/);
+});
+
+test("a later return of the same session: the head came back from the SSD cache, so it is warm", () => {
+  // Round 2 of the same change unit: the transcript already holds the flipped order, so the
+  // head matches and the provider bills only the new tokens as input.
+  const file = fixture("warm.jsonl", [
+    systemTools(["read", "bash", "delegate", "codemode"]),
+    user(RETURN),
+    assistant({ input: 145612, cacheRead: 0 }),
+    user("more work"),
+    assistant({ input: 1950, cacheRead: 145600 }),
+    user(RETURN),
+    assistant({ input: 87, cacheRead: 193600 }),
+  ]);
+  const r = run(["warm-return", file, "--min-cached", "9184"]);
+  assert.equal(r.status, 0, `expected warm, got: ${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /input=87 cached=193600 verdict=warm/);
+});
+
+test("the LAST return line is the one gated — the leg that just ran, not round 1", () => {
+  const file = fixture("two-legs.jsonl", [
+    user(RETURN),
+    assistant({ input: 1000, cacheRead: 0 }),        // round 1, cold
+    user(RETURN),
+    assistant({ input: 1000, cacheRead: 200000 }),   // round 2, warm
+  ]);
+  assert.match(run(["warm-return", file, "--min-cached", "9184"]).stdout, /verdict=warm/);
+  // And the same session read with a threshold above what it reused says cold.
+  assert.equal(run(["warm-return", file, "--min-cached", "300000"]).status, 1);
+});
+
+test("a leg that left no RESULT is still a return line: the session came back either way", () => {
+  const file = fixture("no-result.jsonl", [user(NO_RESULT), assistant({ input: 64, cacheRead: 210240 })]);
+  const r = run(["warm-return", file, "--min-cached", "9184"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /verdict=warm/);
+});
+
+test("an aborted turn after the return line is no evidence — and no later warm turn stands in for it", () => {
+  // The false pass this guard exists to refuse: the resumed session's first turn was aborted
+  // (input 0), and the turn AFTER it is warm. Shopping forward would print `verdict=warm` and
+  // the row would close on a request that never happened.
+  const file = fixture("aborted.jsonl", [
+    user(RETURN),
+    assistant({ input: 0, cacheRead: 0 }, "aborted"),
+    assistant({ input: 500, cacheRead: 200000 }),
+  ]);
+  const r = run(["warm-return", file, "--min-cached", "9184"]);
+  assert.equal(r.status, 2, `a verdict where there is no evidence: ${r.stdout}`);
+  assert.match(r.stderr, /no input/);
+  assert.equal(r.stdout, "", "it printed a verdict anyway");
+});
+
+test("no return line, no answered turn, a bad threshold: exit 2, and never the row's cold verdict", () => {
+  const home = dir();
+  const cases = [
+    ["no return line", fixture("plain.jsonl", [user("hi"), assistant({ input: 10, cacheRead: 99999 })])],
+    ["no assistant turn yet", fixture("unanswered.jsonl", [user(RETURN)])],
+  ];
+  for (const [what, path] of cases) {
+    const r = run(["warm-return", path, "--min-cached", "9184"]);
+    assert.equal(r.status, 2, `${what}: exit ${r.status} — a bad call is not the verdict`);
+    assert.equal(r.stdout, "", `${what}: printed a verdict`);
+  }
+  const missing = run(["warm-return", join(home, "absent.jsonl")]);
+  assert.equal(missing.status, 2, "an unreadable file is a bad call");
+  assert.equal(run(["warm-return", cases[0][1], "--min-cached", "lots"]).status, 2);
+  assert.equal(run(["warm-return", cases[0][1], "--min-cached"]).status, 2);
+});
+
+test("the numbers come from what the provider reported, not from a reading of the engine log", () => {
+  // `usage` is per assistant message in the transcript, so the gate needs no clock
+  // correlation with serve-<port>.log and no parsing of a `reuse ended:` clause. Pinned by
+  // answering a fixture whose engine-log counterpart would be a different session's line.
+  const file = fixture("usage.jsonl", [user(RETURN), assistant({ input: 63706, cacheRead: 61568 })]);
+  const r = run(["warm-return", file]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^input=63706 cached=61568 verdict=warm\n$/);
+});
