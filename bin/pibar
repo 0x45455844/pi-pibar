@@ -206,6 +206,10 @@ DEADLINE_S="${PIBAR_DEADLINE_S:-3600}"
 LEASE_S="${PIBAR_LEASE_S:-90}"
 POLL_S="${PIBAR_POLL_S:-2}"
 SETTLE_MAX="${PIBAR_SETTLE_MAX:-90}"
+# The settle answers a VALUE, never a verdict: free RAM that stops climbing at 6 GB is a
+# settled answer and a box that cannot hold a second engine. This is the verdict. `0` disables.
+# Measured healthy settles on this box (128 GB): 104.8 and 105.5 GB (docs/results.tsv).
+RAM_FLOOR_GB="${PIBAR_RAM_FLOOR_GB:-48}"
 READY_S="${PIBAR_READY_S:-120}"
 # `restored` is a claim about the port a few seconds LATER, not about the verb that just
 # returned. The second live swap wrote `restored` and `done` in the same second the engine
@@ -277,6 +281,7 @@ WRITER=""
 
 now() { date +%s; }
 dur() { "$PY" -c 'import time,sys;print(f"{time.time()-float(sys.argv[1]):.1f}")' "$1"; }
+fge() { "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])>=float(sys.argv[2]) else 1)' "$1" "$2"; }
 
 log() {
   local line
@@ -1722,6 +1727,14 @@ run_restart_leg() {
   gb=$(wait_settle)
   st_set "timing.ram_settle_s=$(dur "$t0")"
   log "RAM settled at ${gb} GB reclaimable"
+  # The floor is the only RAM verdict on this path, and it is a coarse one: it refuses a
+  # settle that answers far below it, and it cannot name WHO is squatting on the box — that
+  # is the port checks' job (`leg_gates`, `settles`). Below the floor the swap does not load.
+  if [ "$RAM_FLOOR_GB" != "0" ] && ! fge "$gb" "$RAM_FLOOR_GB"; then
+    log "RAM floor: ${gb} GB settled, needs ${RAM_FLOOR_GB} GB — a second engine would be resident"
+    exit_rule "RAM floor ${gb} GB < ${RAM_FLOOR_GB} GB" failed
+    return 1
+  fi
 
   # --- ED up ---------------------------------------------------------------
   st_phase ed_loading

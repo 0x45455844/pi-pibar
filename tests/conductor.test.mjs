@@ -578,6 +578,23 @@ test("ED comes up on the main leg weights: the swap aborts instead of reviewing 
   assert.equal(served(), EM);
 });
 
+test("a settle below the RAM floor refuses the swap — no ED load, EM restored", async () => {
+  // The settle answers a value, not a verdict (RG1): whatever stops climbing is taken. The
+  // floor is the verdict, and a floor above any box is how a case plants a low settle without
+  // a second fake `vm_stat` — the same comparison, the same code path, the honest direction.
+  const id = requestId((await pibar(["ask"])).stdout);
+  const ran = await pibar(["run", id], { env: { PIBAR_RAM_FLOOR_GB: "4096" } });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+
+  assert.match(log, /RAM settled at .* GB reclaimable/);
+  assert.match(log, /RAM floor: .* needs 4096 GB — a second engine would be resident/);
+  assert.doesNotMatch(log, /start ED/, "the floor refused before the ED launcher ran");
+  assert.match(log, /ACCEPT  leg=EM .*restored/);
+  assert.equal(readState(id).phase, "failed");
+  assert.equal(served(), EM, "the box ends on the main leg, not half-swapped");
+});
+
 test("the leg's argv is the profile's surface on the leg's model — never the profile's", async () => {
   const id = requestId((await pibar(["ask", "--task", taskFile])).stdout);
   paneSeq("pi", "zsh");

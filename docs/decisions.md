@@ -20,8 +20,9 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
 
 1. **Build D** (full switch), as a trial, deliberately un-over-engineered. One
    role (reviewer), one repo, one direction.
-2. **No second engine, ever, resident.** Enforced by ordering: stop → RAM
-   actually free → load. The AGENTS.md rule stays true by construction.
+2. **No second engine, ever, resident.** Ordering: stop → RAM actually free → load.
+   The settle answers a value, not a verdict, so its answer is checked: below
+   `PIBAR_RAM_FLOOR_GB` (default 48 GB; `0` disables) the swap aborts and EM is restored.
 3. **The mode is chosen per call, not by a dial.** Return resumes the parent,
    forward opens a fresh session from the handoff; dykzei pre-chooses, and
    **only the reviewer may go forward — every other role returns.** Detail and
@@ -125,7 +126,6 @@ the live `run_phase` path is exercised by no test, only by the legs themselves.
 | strata decode, now | 35.1 tok/s mean | `curl -H "Authorization: Bearer $(strata-ctl key --show 8080)" 127.0.0.1:8080/metrics` |
 | strata start → serving | 21.7 s | same log: `engine started` vs `/metrics` `totals.since` |
 | current build, both schemas: swap tax, prefill, reuse | A 40–49 s, B 48–65 s; 27B 985 tok/s @8k, 700 @32k | `results.tsv` (4 runs) |
-| prefill cold, M2 Max / Splash2 :8100 | ~176 tok/s | `~/.pi/agent/delegates/NOTES.md` §Engine facts |
 | decode, both boxes | ~35–42 tok/s | same |
 | prefix-cache reuse | a race across the swap, not a property of the box: SM came back `cached 0` at 184,087 tok (TTFT **108.6 s**) but 99.1% cached at 69,872 (0.6 s) and at 163,763 (1.1 s); the 24.5k probe hit disk at 0.1 s every time | `results.tsv` M4 rows; `--sc1-report` |
 | full review, 8 files +51/−39, remote | ~1800 s | `NOTES.md`, webuicat row |
