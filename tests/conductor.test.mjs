@@ -425,13 +425,18 @@ test("the window handle is the id; the name the close leaves behind is refused",
 // the same record: the name is exactly the handle auto-rename can hand to a DIFFERENT
 // window, so typing at it would C-d someone else's pi and run the leg in a window this
 // request does not own — the failure the id was ruled to eliminate. Only a record that
-// carries no id at all (one written before the id existed) is addressed by name.
-test("a window id that is gone is no window; a record with no id still takes the name", async () => {
+// carries no id at all (one written before the id existed) is addressed by name. And an id
+// that resolves into a DIFFERENT session than the record named is no window either: a server
+// that restarted hands `@N` out again, so the session is the witness that the number is not
+// the same window.
+test("a window id that is gone, or sits in another session, is no window; a record with no id takes the name", async () => {
   // (a) the id is recorded and the window is not there.
   const id = requestId((await pibar(["ask"])).stdout);
   assert.equal(readState(id).parent.tmux_id, "pi:@1");
   paneSeq("gone"); // `list-panes` answers no for every target: the window is closed
-  const ran = await pibar(["run", id], { env: { PIBAR_SM_CLOSE_S: "2" } });
+  // Names are ANSWERED in this half (the fake refuses them only under FAKE_NAME_GONE), so
+  // the refusal below is about the id not resolving, with the name left there to be taken.
+  const ran = await pibar(["run", id], { env: { PIBAR_SM_CLOSE_S: "2", FAKE_NAME_GONE: "0" } });
   assert.equal(ran.status, 1, "a leg whose window is gone is a refused leg");
   const log = readLog(id);
   assert.match(log, /the window this request owns .* is gone/);
@@ -451,10 +456,29 @@ test("a window id that is gone is no window; a record with no id still takes the
   delete rec.parent.tmux_id;
   writeFileSync(base, JSON.stringify(rec));
   paneSeq("node", "zsh");
-  assert.equal((await pibar(["run", old], { env: sdEnv() })).status, 0);
+  // The legacy handle IS the name, so this half runs where names are answered — typed here
+  // rather than left ambient, because under FAKE_NAME_GONE the same record fails by design
+  // and that failure would say nothing about the handle this half is about.
+  assert.equal((await pibar(["run", old], { env: sdEnv({ FAKE_NAME_GONE: "0" }) })).status, 0);
   assert.match(readLog(old), /SM window handle pi:1 /);
   assert.match(callsText(), /select-window -t pi:1/);
   assert.equal(readState(old).sd.end, "finished", "an id-less record still runs its leg, by name");
+
+  // (c) the id still resolves, but into ANOTHER session — which is what a tmux server that
+  // restarted between the ask and this step does to window numbers: `@N` is handed out from
+  // the start again, so a stale id can sit on a live window of some other session. The
+  // session the record named is the witness, and one `list-panes` answers both questions.
+  resetHome();
+  rmSync(join(stateDir, "pane-seq"), { force: true });
+  serve(EM);
+  const moved = requestId((await pibar(["ask"])).stdout);
+  const movedRan = await pibar(["run", moved],
+    { env: { PIBAR_SM_CLOSE_S: "2", FAKE_NAME_GONE: "0", FAKE_TMUX_SESSION: "elsewhere" } });
+  assert.equal(movedRan.status, 1, "an id that now sits in another session is no window");
+  assert.match(readLog(moved), /the window this request owns .* is gone or is not this request's/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "no engine verb ran for a window in someone else's session");
+  assert.doesNotMatch(callsText(), /-t pi:1/);
 });
 
 // ---------------------------------------------------------------- the kill -9

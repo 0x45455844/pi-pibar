@@ -8,6 +8,10 @@
 #   FAKE_TMUX_HAS     exit code for `has-session`
 #   FAKE_TMUX_TARGET  the answer to `#{session_name}` / `#{window_name}` (default pi:1)
 #   FAKE_TMUX_WIN_ID  the answer to `#{session_name}:#{window_id}` (default pi:@1)
+#   FAKE_TMUX_SESSION the session `list-panes -F '#{session_name}'` reports for the
+#                     recorded window (default pi). Set it to another name to model a
+#                     RESTARTED SERVER: the recorded `@N` still exists, but it now sits in
+#                     a different session, so it is not the window the request owns.
 #   FAKE_NAME_GONE    when 1, every NAME-shaped `-t` target answers the way tmux 3.8
 #                     answers a window whose auto-name has moved on: `can't find window:
 #                     <name>`, exit 1 — for `select-window`, `send-keys` and `kill-pane`.
@@ -101,10 +105,14 @@ typed() { [ -n "${FAKE_PANE_LINE:-}" ] && cat "$FAKE_PANE_LINE" 2>/dev/null; }
 case "$cmd" in
   has-session)     exit "${FAKE_TMUX_HAS:-0}" ;;
   list-panes)
-    # `list-panes -t <target>`: does the window exist? Any target on a `gone` line answers no,
-    # and under FAKE_NAME_GONE so does every name-shaped target.
+    # `list-panes -t <target>`: does the window exist, and (when asked with -F) which
+    # session is it in? Any target on a `gone` line answers no, and under FAKE_NAME_GONE
+    # so does every name-shaped target.
     if sd_gone; then exit 1; fi
     name_gone && exit 1
+    case "$*" in
+      *'#{session_name}'*) printf '%s\n' "${FAKE_TMUX_SESSION:-pi}" ;;
+    esac
     exit 0 ;;
   select-window)
     # Measured: a window that is not there is refused, id or name — so a `gone` walk line

@@ -909,7 +909,7 @@ sm_close() { # the window this request owns — the SM window
     # no longer exists has lost the surface the leg runs in, and that is a refusal — the
     # same shape as an SM that would not close: no engine verb, EM never touched.
     if [ -n "$(st parent.tmux_id)$(st parent.tmux)" ]; then
-      log "  the window this request owns ($(st parent.tmux_id) / $(st parent.tmux)) is gone — nowhere to run the leg; refusing"
+      log "  the window this request owns ($(st parent.tmux_id) / $(st parent.tmux)) is gone or is not this request's — nowhere to run the leg; refusing"
       return 1
     fi
     log "no tmux target in the record — no window to close"
@@ -2853,10 +2853,19 @@ tmux_target_id() {
 # Silent by design: callers capture this through `$( )`, and `log` prints to stdout.
 # The step that takes the handle says it in its own line.
 sm_target() { # -> the window handle to address; non-zero when there is none
-  local id name
+  local id name sess want
   id=$(st parent.tmux_id)
   if [ -n "$id" ]; then
-    tmux list-panes -t "$id" >/dev/null 2>&1 || return 1
+    # The id names the same window or nothing — with ONE exception the id alone cannot
+    # see: a tmux SERVER that restarted between the ask and this step numbers its windows
+    # from the start again, so a stale `@N` can sit on a live window of some other
+    # session. The session the record named is the witness, and `list-panes` answers both
+    # questions — is it there, and which session is it in — in one call.
+    want=""
+    case "$id" in *:*) want="${id%%:*}" ;; esac
+    sess=$(tmux list-panes -t "$id" -F '#{session_name}' 2>/dev/null | head -1)
+    [ -n "$sess" ] || return 1
+    [ -z "$want" ] || [ "$sess" = "$want" ] || return 1
     printf '%s' "$id"
     return 0
   fi
