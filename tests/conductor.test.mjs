@@ -378,6 +378,10 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   assert.equal(readState(id2).phase, "failed");
   const again = await pibar(["restore"], { env: { FAKE_PANE_CMD: "zsh" } });
   assert.equal(again.status, 0);
+  // The line typed on a leg that never ran names NO RESULT — there is no file to read, and
+  // a pointer at a missing artifact sends the returning session hunting for one.
+  assert.match(callsText(), /left no RESULT/);
+  assert.doesNotMatch(callsText(), /Read the delegate RESULT/);
 });
 
 // THE WINDOW IS ADDRESSED BY ID, not by name. A window NAME is a label the window
@@ -415,6 +419,42 @@ test("the window handle is the id; the name the close leaves behind is refused",
   // The reopen is the other keystroke that lands after the close, and it takes the
   // same handle — the comeback is the step a name can least afford to miss.
   assert.match(log, /typed into pi:@1 — Enter sent; SM is coming back from the RESULT/);
+});
+
+// A recorded id that does not resolve is NO WINDOW. It must not degrade into the name in
+// the same record: the name is exactly the handle auto-rename can hand to a DIFFERENT
+// window, so typing at it would C-d someone else's pi and run the leg in a window this
+// request does not own — the failure the id was ruled to eliminate. Only a record that
+// carries no id at all (one written before the id existed) is addressed by name.
+test("a window id that is gone is no window; a record with no id still takes the name", async () => {
+  // (a) the id is recorded and the window is not there.
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal(readState(id).parent.tmux_id, "pi:@1");
+  paneSeq("gone"); // `list-panes` answers no for every target: the window is closed
+  const ran = await pibar(["run", id], { env: { PIBAR_SM_CLOSE_S: "2" } });
+  assert.equal(ran.status, 1, "a leg whose window is gone is a refused leg");
+  const log = readLog(id);
+  assert.match(log, /the window this request owns .* is gone/);
+  assert.doesNotMatch(log, /SM window handle/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "no engine verb ran for a window that is not there");
+  // The name was never typed at, and never even selected: the refusal comes first.
+  assert.doesNotMatch(callsText(), /-t pi:1/);
+
+  // (b) the legacy shape: a name and no id — the old handle, unchanged.
+  resetHome();
+  rmSync(join(stateDir, "pane-seq"), { force: true });
+  serve(EM);
+  const old = requestId((await pibar(["ask"])).stdout);
+  const base = join(home, "state", `${old}.json`);
+  const rec = JSON.parse(readFileSync(base, "utf8"));
+  delete rec.parent.tmux_id;
+  writeFileSync(base, JSON.stringify(rec));
+  paneSeq("node", "zsh");
+  assert.equal((await pibar(["run", old], { env: sdEnv() })).status, 0);
+  assert.match(readLog(old), /SM window handle pi:1 /);
+  assert.match(callsText(), /select-window -t pi:1/);
+  assert.equal(readState(old).sd.end, "finished", "an id-less record still runs its leg, by name");
 });
 
 // ---------------------------------------------------------------- the kill -9

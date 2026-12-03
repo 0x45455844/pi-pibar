@@ -25,16 +25,18 @@
 #                     as a running one. `zsh pi zsh` is the SD lifecycle:
 #                     a shell, then the delegate, then a shell again.
 #   FAKE_SD_PANE_CMD  what the SD pane answers with no sequence written (zsh)
-#   FAKE_SD_TARGET_GLOB which `-t` targets are the SD window (*pibar-*)
 #   A sequence line `gone` models a CLOSED WINDOW: `list-panes` then fails, and
 #   `pane_current_command` answers with SM's pane instead — the fallback tmux 3.8 really
 #   does, measured, so the conductor cannot be allowed to decide on an empty string.
 #   FAKE_TMUX_EXEC    when 1, `send-keys <target> Enter` RUNS the line the previous
 #                     `send-keys -l` typed, through /bin/sh. That is what a pane
 #                     does, and it is the only way the fake `pi` gets the SD argv
-#                     the cases pin. Only for Enter: the resume line is typed
-#                     WITHOUT Enter on purpose (the human presses it), so the fake
-#                     must not run it either. It also runs a `pipe-pane -O` command
+#                     the cases pin. It runs BOTH lines the conductor types and
+#                     Enters: the SD launch, and the reopen line — the comeback is
+#                     typed AND Entered now, so the fake runs the reopen too, which
+#                     is how the cases tell the leg's exec from the reopen's
+#                     (conductor.test.mjs: the leg's exec is the one carrying --tools).
+#                     It also runs a `pipe-pane -O` command
 #                     once, with one line on stdin, which is how tmux runs it — the
 #                     only way to test that the pane-log path survives two shells.
 #   FAKE_PANE_LINE    where the typed line waits between the two send-keys calls
@@ -105,6 +107,10 @@ case "$cmd" in
     name_gone && exit 1
     exit 0 ;;
   select-window)
+    # Measured: a window that is not there is refused, id or name — so a `gone` walk line
+    # answers here the way the server does, not with the success the fake used to hand out
+    # for every verb (that permissiveness is what hid the stale-name bug).
+    if sd_gone; then exit 1; fi
     name_gone && exit 1
     exit 0 ;;
   send-keys)

@@ -10,11 +10,11 @@ this is where its rulings live now, and `docs/results.tsv` is where its numbers 
 there carries the command that produced it, so a number here is a claim you can re-take rather
 than one you have to trust. Re-run before quoting.
 
-**The shape in one paragraph.** SM runs on EM. A review needs a second model, so pibar stops EM,
-starts the same server on the delegate weights (ED), opens the delegate leg (SD) in its own tmux
-window, stops it, brings EM back, and prints the line that brings SM back — a fresh session on the
-RESULT (forward) or the old one resumed (return). One engine is resident, so there is no warm path
-and no overlap; the mode is chosen per call.
+**The shape in one paragraph.** SM runs on EM in one tmux window. A review needs a second model,
+so pibar closes SM, stops EM, starts the same server on the delegate weights (ED), runs the leg
+(SD) in that same window, stops it, brings EM back, and reopens SM in it — typed and Entered:
+`pibar main` on the RESULT (forward) or the parent session resumed (return). One engine is
+resident, so there is no warm path and no overlap; the mode is chosen per call (ruling 18).
 
 ## Rulings
 

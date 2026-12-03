@@ -903,7 +903,18 @@ log_windows() { # $1 the header line; then one line per window of the recorded s
 sm_close() { # the window this request owns — the SM window
   local target pane t0
   target=$(sm_target)
-  [ -n "$target" ] || { log "no tmux target in the record — no window to close"; return 0; }
+  if [ -z "$target" ]; then
+    # Two different nothings. A record with no tmux at all (a leg asked from outside a
+    # terminal) has no SM window to close and says so; a record that NAMES a window which
+    # no longer exists has lost the surface the leg runs in, and that is a refusal — the
+    # same shape as an SM that would not close: no engine verb, EM never touched.
+    if [ -n "$(st parent.tmux_id)$(st parent.tmux)" ]; then
+      log "  the window this request owns ($(st parent.tmux_id) / $(st parent.tmux)) is gone — nowhere to run the leg; refusing"
+      return 1
+    fi
+    log "no tmux target in the record — no window to close"
+    return 0
+  fi
   log "  SM window handle $target  (name at ask: $(st parent.tmux))"
   tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
   pane=$(pane_cmd "$target")
@@ -943,14 +954,24 @@ sm_close() { # the window this request owns — the SM window
 # SU2 rule applied to the one command a person actually types.
 reopen_cmd() {
   local sid msg mode
-  msg="Read the delegate RESULT at $(st result.path) and continue from it — it answers the task that was sent."
+  # The message names the RESULT only when there IS one. On a leg that never ran there is
+  # no file to read, and a line pointing at a missing artifact sends the returning session
+  # looking for a document that was never written; the log it can read is named instead.
+  if [ -s "$(st result.path)" ]; then
+    msg="Read the delegate RESULT at $(st result.path) and continue from it — it answers the task that was sent."
+  else
+    msg="The delegate leg left no RESULT (end=$(st sd.end) state=$(st result.state)) — read the leg log at $(st log) and decide what to do next."
+  fi
   mode=$(st result.mode)
   if [ "$mode" = forward ]; then
     printf 'pibar main %s' "$(q "$msg")"
     return 0
   fi
   sid=$(st parent.session_id)
-  if [ -n "$sid" ]; then printf 'pi --session %s %s' "$sid" "$(q "$msg")"; else printf 'pi --continue'; fi
+  # `pi [options] [--] [@files...] [messages...]` — a positional message rides on
+  # `--continue` exactly as it rides on `--session`, so the opening message is owed by
+  # every branch of this function, not by the two that happen to name a session.
+  if [ -n "$sid" ]; then printf 'pi --session %s %s' "$sid" "$(q "$msg")"; else printf 'pi --continue %s' "$(q "$msg")"; fi
 }
 
 # Typed at most ONCE per request. The reopen line is typed so the dead
@@ -966,7 +987,10 @@ sm_reopen() { # reopen SM after EM is restored
     return 0
   fi
   target=$(sm_target)
-  [ -n "$target" ] || { log "  no tmux target in the record — the line above is the whole answer"; return 1; }
+  if [ -z "$target" ]; then
+    log "  no window to type into (record: id '$(st parent.tmux_id)' name '$(st parent.tmux)') — the RESUME line above is the whole answer"
+    return 1
+  fi
   tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
   pane=$(pane_cmd "$target")
   case "$pane" in
@@ -2818,16 +2842,21 @@ tmux_target_id() {
 
 # The handle for the SM window, for every step that addresses it. The record holds BOTH
 # the name (for a human reading a log or a plan) and the id (for the keystroke), and
-# every step after the ask takes the id. A record written before the id existed has no
-# `parent.tmux_id` and falls back to the name — the old behaviour, and the only case
-# where the name is still the best answer there is.
+# every step after the ask takes the id.
+#
+# A recorded id that does not resolve is NO WINDOW, and it never degrades into the name:
+# the name is precisely the handle that can mean a DIFFERENT window (auto-rename moves it),
+# so falling back to it would send C-d to some other pi and run the leg in a window this
+# request does not own. Only a record written before ids existed — one that carries no
+# `parent.tmux_id` at all — is addressed by name, and that is the old behaviour unchanged.
 #
 # Silent by design: callers capture this through `$( )`, and `log` prints to stdout.
 # The step that takes the handle says it in its own line.
-sm_target() { # -> the window handle to address; non-zero when the record names none
+sm_target() { # -> the window handle to address; non-zero when there is none
   local id name
   id=$(st parent.tmux_id)
-  if [ -n "$id" ] && tmux list-panes -t "$id" >/dev/null 2>&1; then
+  if [ -n "$id" ]; then
+    tmux list-panes -t "$id" >/dev/null 2>&1 || return 1
     printf '%s' "$id"
     return 0
   fi
