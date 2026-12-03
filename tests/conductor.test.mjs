@@ -589,7 +589,13 @@ test("a settle below the RAM floor refuses the swap — no ED load, EM restored"
 
   assert.match(log, /RAM settled at .* GB reclaimable/);
   assert.match(log, /RAM floor: .* needs 4096 GB — a second engine would be resident/);
-  assert.doesNotMatch(log, /start ED/, "the floor refused before the ED launcher ran");
+  // The marker a successful ED load writes. Two shapes carry the words `ACCEPT leg=ED`: the
+  // `ask` preview (`pid=? planned`) and the real acceptance from the run (`pid=<digits>`), and
+  // only the second means the ED came up — an assertion on the run_cmd description could never
+  // have failed (R1-F1), and an assertion on the bare phrase fails on the preview line instead
+  // (measured: the refusal log carries the planned-acceptance line and nothing else).
+  assert.doesNotMatch(log, /ACCEPT  leg=ED .*pid=\d+/,
+    "the floor refused before the ED load was accepted by the engine");
   assert.match(log, /ACCEPT  leg=EM .*restored/);
   assert.equal(readState(id).phase, "failed");
   assert.equal(served(), EM, "the box ends on the main leg, not half-swapped");
