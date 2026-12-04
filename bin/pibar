@@ -1360,6 +1360,18 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
     log "NO WINDOW — the SM window could not be used; the box comes back and the parent gets the reason"
   fi
   st_set "sd.end=${SD_END:-no_window}" "sd.ended_at=$(now)"
+  # CAPTURE OFF, or the transcript outlives the leg. `pipe-pane` hands its command to the
+  # tmux SERVER and nothing here ever closed it: the next leg replaces the writer, so the
+  # LAST leg of the day leaves a `cat` appending forever. Measured on this box — a finished
+  # leg's `cat`, a child of the server, still writing a transcript `pibar prune` had already
+  # deleted: 20 MB held on an unlinked inode `du` cannot see, and the bytes it was writing
+  # were the parent session's own output. Measured on tmux 3.8: `pipe-pane -t <target>` with
+  # NO command turns capture off (what is typed after the detach does not reach the log).
+  # Closed here, before the exit rule reopens SM, or the comeback itself gets captured.
+  if [ -n "$SD_TARGET" ]; then
+    run_cmd "stop capturing the pane" "tmux pipe-pane -t $(q "$SD_TARGET")" \
+      || log "  capture already off — the window is gone"
+  fi
   sd_fork
   return "$rc"
 }

@@ -162,10 +162,16 @@ case "$cmd" in
     # the conductor built survives BOTH shells — the `eval` of the conductor's command string
     # and tmux's own — which is exactly where a `$PIBAR_HOME` with a space in it used to write
     # the log to a truncated name while `status` printed the real one.
-    if [ "${FAKE_TMUX_EXEC:-0}" = 1 ]; then
-      for a in "$@"; do pipe="$a"; done
-      printf 'pane output\n' | /bin/sh -c "$pipe" >/dev/null 2>&1
-    fi
+    # `-O` WITH a command attaches the pipe; the same verb with NO command detaches it
+    # (measured on tmux 3.8), and a detach carries nothing to run — treating its target as
+    # a command would have the fake "execute" `pi:@1`.
+    case "$*" in
+      *-O\ *)
+        if [ "${FAKE_TMUX_EXEC:-0}" = 1 ]; then
+          for a in "$@"; do pipe="$a"; done
+          printf 'pane output\n' | /bin/sh -c "$pipe" >/dev/null 2>&1
+        fi ;;
+    esac
     exit 0 ;;
   list-windows)
     # one window — the SM window the close step owns; the fake emits it with the

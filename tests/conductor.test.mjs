@@ -2919,6 +2919,27 @@ test("pibar doctor names the pane transcripts and points at the prune", async ()
   assert.match(r.stdout, /pibar prune --dry-run/);
 });
 
+// Pruning the file does not stop the WRITER. `pipe-pane` hands its command to the tmux
+// SERVER and nothing closed it, so the next leg replaced the writer and the LAST leg of the
+// day left one running forever: measured on this box, a finished leg's `cat` still appending
+// to a transcript `pibar prune` had already deleted — 20 MB held on an unlinked inode `du`
+// cannot see, and the bytes were the parent session's own output. So the leg closes capture,
+// and closes it BEFORE the comeback is typed, or SM's own session lands in the transcript.
+test("a finished leg turns pane capture off, and turns it off before the comeback is typed", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("node", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  const c = callsText();
+  const attach = c.search(/tmux pipe-pane -t pi:@1 -O cat/);
+  const detach = c.search(/^tmux pipe-pane -t pi:@1$/m);
+  const reopen = c.search(/send-keys -t pi:@1 -l pi --session/);
+  assert.ok(attach >= 0, "the leg attaches its transcript pipe");
+  assert.ok(detach >= 0, `the leg has to CLOSE the capture; calls:\n${c}`);
+  assert.ok(detach > attach, "capture is closed after it was opened, not instead of it");
+  assert.ok(reopen >= 0 && detach < reopen,
+    "capture goes off before the reopen is typed, or the returning session is captured too");
+});
+
 // ------------------------------------------------------------- the session start
 //
 // `pibar main` is the escape hatch: the command you would type yourself once the box is
