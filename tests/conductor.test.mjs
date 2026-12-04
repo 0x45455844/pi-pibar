@@ -2837,6 +2837,88 @@ test("a PATH with XML metacharacters still yields a plist launchd can parse", as
   assert.match(readFileSync(plist, "utf8"), /\/opt\/&amp;&lt;x&gt;:\/bin/);
 });
 
+// PL1: the disk a finished leg leaves behind. `run` pipes the pane into
+// `result/<id>.sd.log`, RP1 leaves `<id>.resume-claim` beside the record, and nothing has
+// ever removed either — `doctor --clean` swept labels and never named `result/`. The rule is
+// the label prune's own: TERMINALITY plus LIVENESS, never an age, because an age deletes the
+// leg you are arguing with and keeps the one still writing. The RESULT `.md` is never a
+// target: a prune that can eat it is a prune that can lose a review.
+test("pibar prune takes a finished leg's transcript and claim and leaves a swap in flight alone", async () => {
+  const done = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", done], { env: sdEnv() })).status, 0);
+  const files = {
+    log: join(home, "result", `${done}.sd.log`),
+    claim: join(home, "state", `${done}.resume-claim`),
+    result: join(home, "result", `${done}.md`),
+  };
+  writeFileSync(files.log, "the leg's whole pane\n");
+  writeFileSync(files.claim, "");
+  assert.ok(existsSync(files.result), "the leg wrote its RESULT — the thing a prune must survive");
+
+  // A second request, asked and never run: not terminal, so not disk yet.
+  const flight = requestId((await pibar(["ask"])).stdout);
+  const held = {
+    log: join(home, "result", `${flight}.sd.log`),
+    claim: join(home, "state", `${flight}.resume-claim`),
+  };
+  writeFileSync(held.log, "still writing\n");
+  writeFileSync(held.claim, "");
+
+  const r = await pibar(["prune"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, new RegExp(`removed .*${done}\\.sd\\.log`));
+  assert.match(r.stdout, new RegExp(`removed .*${done}\\.resume-claim`));
+  assert.ok(!existsSync(files.log) && !existsSync(files.claim),
+    "a finished leg's transcript and claim are disk no more");
+  assert.ok(existsSync(files.result), "the RESULT survives its own prune");
+  assert.match(r.stdout, new RegExp(`keeping ${flight}: not terminal`));
+  assert.ok(existsSync(held.log) && existsSync(held.claim), "a swap in flight is never touched");
+});
+
+// The phase is not the whole truth: the lease is released BEFORE the process exits, and the
+// `cat` behind pipe-pane can still be appending when the terminal phase lands.
+test("pibar prune keeps the files of a finished request whose process is still alive", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  writeState(id, { ...readState(id), pids: [process.pid] }); // this process: alive by definition
+  const log = join(home, "result", `${id}.sd.log`);
+  const claim = join(home, "state", `${id}.resume-claim`);
+  writeFileSync(log, "pane\n");
+  writeFileSync(claim, "");
+  const r = await pibar(["prune"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, new RegExp(`keeping ${id}: pid ${process.pid} is alive`));
+  assert.ok(existsSync(log) && existsSync(claim), "a live process still owns its files");
+});
+
+// The verb deletes data, so it has a look before the cut — and the look cuts nothing.
+test("pibar prune --dry-run names the files and deletes nothing", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  const log = join(home, "result", `${id}.sd.log`);
+  const claim = join(home, "state", `${id}.resume-claim`);
+  writeFileSync(log, "pane\n");
+  writeFileSync(claim, "");
+  const r = await pibar(["prune", "--dry-run"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, new RegExp(`would remove .*${id}\\.sd\\.log`));
+  assert.match(r.stdout, /nothing was deleted/);
+  assert.ok(existsSync(log) && existsSync(claim), "a dry run that deletes is not a dry run");
+});
+
+// Half of what PL1 closed is that no output ever POINTED at `result/`. `doctor` names the
+// disk and hands over the verb; it does not delete, because `doctor` is what you read while
+// something is wrong, and the transcript of the leg you just ran is what you read then.
+test("pibar doctor names the pane transcripts and points at the prune", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  writeFileSync(join(home, "result", `${id}.sd.log`), "pane\n");
+  const r = await pibar(["doctor"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /disk: \d+ pane transcript\(s\), \d+ KB under .*\/result/);
+  assert.match(r.stdout, /pibar prune --dry-run/);
+});
+
 // ------------------------------------------------------------- the session start
 //
 // `pibar main` is the escape hatch: the command you would type yourself once the box is

@@ -29,6 +29,10 @@
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
 #   pibar doctor [--fix] [--clean]   reconcile stalled state; prune dead jobs
+#   pibar prune [--dry-run]  a FINISHED leg's pane transcript and resume-claim, off disk;
+#                 never the RESULT `.md`, never a request that is not terminal, never one
+#                 with a live process — and never automatic: `ask` sweeps labels, this
+#                 sweeps evidence, so a person asks for it
 #   pibar restore        the exit rule, by hand, now
 #   pibar main [--print] [PI FLAGS]  start a session on the engine pibar restored
 #   pibar handoff [--repo DIR] FILE|-|example   lint a handoff: shape only, no engine
@@ -2203,6 +2207,85 @@ job_prune() {
   done
 }
 
+# ------------------------------------------------------------- the file prune
+#
+# A finished leg leaves two files behind and nothing has ever removed them: the pane
+# transcript `run` pipes into `result/<id>.sd.log`, and the reopen's `<id>.resume-claim`
+# mutex beside the record. The transcript is worth keeping while the leg runs and while its
+# RESULT is disputed, and is disk after that — so the test is the one `job_prune` already
+# uses, TERMINALITY plus LIVENESS, never an age: an age deletes the leg you are arguing with
+# and keeps the one still writing.
+#
+# The RESULT `.md` is never a target: it is the answer, it is small, and a prune that could
+# eat it is a prune that can lose a review.
+#
+# And nothing here runs on its own. `ask` sweeps LABELS because an inert registration costs
+# nothing to forget, while deleting a transcript deletes evidence — the leg you just ran is
+# the one a prune would take, at the moment you are most likely to still want it. So this is
+# the operator's verb, `--dry-run` is the look, and `doctor` only points at the disk.
+prune_targets() { # id, record path -> the two paths a finished request may give back
+  local id="$1" file="$2" rf
+  # The log sits beside the RESULT because that is where `run` pointed pipe-pane: the
+  # record names the RESULT, the transcript is its sibling. Not a second derivation.
+  rf=$("$PY" "$LIB/state.py" get "$file" result.path 2>/dev/null)
+  [ -n "$rf" ] || rf="$HOME_DIR/result/$id.md"
+  printf '%s\n' "${rf%/*}/$id.sd.log" "${file%.json}.resume-claim"
+}
+
+cmd_prune() { # the disk a finished leg left, off disk
+  local dry=0 arg file id pid alive target sz bytes=0 n=0 kept=0
+  for arg in "$@"; do
+    case "$arg" in
+      --dry-run) dry=1 ;;
+      *) echo "pibar prune: unknown argument $arg" >&2; return 2 ;;
+    esac
+  done
+  mkdir -p "$STATE_DIR"
+  for file in "$STATE_DIR"/*.json; do
+    [ -e "$file" ] || continue
+    id=$(basename "$file" .json)
+    # The same witness the label prune uses. Non-terminal => a swap in flight or stalled:
+    # never touched by a prune, and the reason is said out loud so `--dry-run` is readable.
+    if "$PY" "$LIB/state.py" stale "$file" 2>/dev/null; then
+      echo "keeping $id: not terminal (phase $("$PY" "$LIB/state.py" get "$file" phase 2>/dev/null))"
+      kept=$((kept + 1))
+      continue
+    fi
+    # A terminal phase is not an idle one: the lease is released BEFORE the process exits,
+    # and the `cat` behind pipe-pane can still be appending when the phase lands.
+    alive=""
+    while IFS= read -r pid; do
+      case "$pid" in '' | *[!0-9]*) continue ;; esac
+      kill -0 "$pid" 2>/dev/null && { alive="$pid"; break; }
+    done < <("$PY" "$LIB/state.py" pids "$file" 2>/dev/null)
+    if [ -n "$alive" ]; then
+      echo "keeping $id: pid $alive is alive on a request that reads $("$PY" "$LIB/state.py" get "$file" phase 2>/dev/null)"
+      kept=$((kept + 1))
+      continue
+    fi
+    while IFS= read -r target; do
+      [ -f "$target" ] || continue
+      sz=$(wc -c <"$target" 2>/dev/null | tr -d ' ')
+      if [ "$dry" = 1 ]; then
+        echo "would remove $target (${sz:-0} bytes)"
+      elif rm -f "$target" 2>/dev/null; then
+        echo "removed $target (${sz:-0} bytes)"
+      else
+        echo "  ! could not remove $target — left in place"
+        continue
+      fi
+      bytes=$((bytes + ${sz:-0}))
+      n=$((n + 1))
+    done < <(prune_targets "$id" "$file")
+  done
+  if [ "$dry" = 1 ]; then
+    echo "dry run: $n file(s), $((bytes / 1024)) KB would go, $kept request(s) kept; nothing was deleted."
+  else
+    echo "$n file(s) removed, $((bytes / 1024)) KB, $kept request(s) kept; no RESULT .md and no engine was touched."
+  fi
+  return 0
+}
+
 cmd_stop_jobs() { # the escape hatch: every pibar job, off, now
   local n=0 label
   while IFS= read -r label; do
@@ -3064,6 +3147,17 @@ cmd_doctor() {
     printf '  %s\n' $jobs
     echo "  off, now, without touching the engine:  pibar stop-jobs"
   fi
+  # The disk a finished leg leaves behind is invisible until someone counts it, and half of
+  # what PL1 closed is that nothing ever NAMED `result/`. Point at it; do not delete it here —
+  # `doctor` is what you read when something is wrong, and the transcript of the leg you just
+  # ran is the thing you read in that moment.
+  local logs kb
+  logs=$(ls -1 "$HOME_DIR"/result/*.sd.log 2>/dev/null | wc -l | tr -d ' ')
+  if [ -n "$logs" ] && [ "$logs" != 0 ]; then
+    kb=$(du -sk "$HOME_DIR/result" 2>/dev/null | awk '{print $1}')
+    echo "disk: $logs pane transcript(s), ${kb:-0} KB under $HOME_DIR/result"
+    echo "  finished legs only, never a RESULT:  pibar prune --dry-run"
+  fi
   WHO="doctor"
   local fix=0 clean=0 file
   for arg in "$@"; do
@@ -3636,6 +3730,7 @@ main() {
     guard) cmd_guard "$@" ;;
     status) cmd_status "$@" ;;
     doctor) cmd_doctor "$@" ;;
+    prune) cmd_prune "$@" ;;
     hold) cmd_hold "$@" ;;
     unhold) cmd_unhold ;;
     stop-jobs) cmd_stop_jobs ;;
