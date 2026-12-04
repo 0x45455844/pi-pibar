@@ -203,3 +203,11 @@
 2026-12-04 00:12	B	SF1.B	box_lockout_s	628	s	em_stopped 00:02:21Z -> EM restored 00:12:49Z: the same-box arm costs the BOX for the whole leg
 2026-12-04 00:12	B	SF1.B	mode	return	-	parent reopened by session id 01a23e42-8e43-73e3-9430-5035c401028d on the restored EM — the first `return` delivered after RP1
 2026-12-04 00:12	B	SF1.B	RESULT_findings	2	count	minor 2 + 5 noted — stale "fallback" naming at tests:273-275 and the fake-curl comment :86,90-91; the teeth claim re-measured, not read; verdict: safe to reintegrate
+2026-12-04 00:40	B	RP1.R1	leg_s	890	s	same-box 27B reviewer on pibar `44f8794`, transition restart
+2026-12-04 00:40	B	RP1.R1	box_lockout_s	932	s	em_stopped 00:24:35Z -> EM restored 00:40:07Z: the same-box arm costs the BOX for the whole leg
+2026-12-04 00:40	B	RP1.R1	mode	return	-	parent reopened by session id on the restored EM — the first `return` delivered by the code under review
+2026-12-04 00:40	B	RP1.R1	RESULT_findings	1	count	major 1 + 4 noted — the wait widened the resume-latch race: `run` and a manual `pibar restore` can both sit in the wait and both type the line; verdict NOT safe until the check-and-set is atomic
+2026-12-04 01:04	B	RP1.R2	leg_s	562	s	delta review `44f8794..6aef4f5`, same box, same reviewer family
+2026-12-04 01:04	B	RP1.R2	box_lockout_s	603	s	em_stopped 00:54:51Z -> EM restored 01:04:54Z
+2026-12-04 01:04	B	RP1.R2	mode	return	-	parent reopened by session id on the restored EM
+2026-12-04 01:04	B	RP1.R2	RESULT_findings	0	count	0 findings at any tier + 7 noted — the O_CREAT|O_EXCL claim closes the race, the release-on-failed-keystroke keeps the comeback live; verdict safe to reintegrate
