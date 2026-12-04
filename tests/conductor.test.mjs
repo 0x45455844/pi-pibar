@@ -390,7 +390,7 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   serve(EM);
   const id2 = requestId((await pibar(["ask"])).stdout);
   // SM refuses to close: no engine verb may run.
-  const ran = await pibar(["run", id2], { env: { FAKE_PANE_CMD: "node", PIBAR_SM_CLOSE_S: "2" } });
+  const ran = await pibar(["run", id2], { env: { FAKE_PANE_CMD: "node", PIBAR_SM_CLOSE_S: "2", PIBAR_SM_REOPEN_S: "1" } });
   assert.equal(ran.status, 1);
   const log2 = readLog(id2);
   assert.match(log2, /SM would not close/);
@@ -411,6 +411,50 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   // a pointer at a missing artifact sends the returning session hunting for one.
   assert.match(callsText(), /left no RESULT/);
   assert.doesNotMatch(callsText(), /Read the delegate RESULT/);
+});
+
+// THE REOPEN WAITS FOR THE PANE. `finish` writes the RESULT and the delegate's process
+// exits some seconds later, and the exit rule runs the moment the FILE lands — so at the
+// reopen the window is routinely still running the delegate. Measured on
+// r-2026-12-04-102149: the single check read `node`, took the refusal branch, logged
+// `shown in pi:@0 (SM is still running there; nothing typed)`, wrote the terminal phase and
+// released the lease — no second attempt ever, and the SM never came back while its RESULT
+// sat valid on disk. The line is typed at a shell and never at a live session, so the fix
+// is to wait for the walk, not to guess at one instant.
+test("a RESULT that lands while the delegate is still in the window waits for the pane to walk back to a shell", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  // One cursor for the whole window: the close eats lines 1-2 (SM, then the shell it
+  // drops to); the RESULT lands while the launch runs, so the watch never reads the pane;
+  // the reopen then finds the window STILL running the delegate (lines 3-4) and only gets
+  // its shell on line 5. Without the wait, the reopen reads line 3 and refuses: the exact
+  // fact r-2026-12-04-102149 logged.
+  paneSeq("node", "zsh", "node", "node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv({ PIBAR_POLL_S: "1", PIBAR_SM_REOPEN_S: "15" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.equal(readState(id).result.state, "valid", "the leg finished — the RESULT is what opened the race");
+  assert.doesNotMatch(log, /shown in pi:@1/, "the delegate still being there is not a refusal");
+  assert.match(log, /typed into pi:@1 — Enter sent; SM is coming back from the RESULT/);
+  assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --session sess-parent-1/);
+  assert.ok(readState(id).parent.resume_typed,
+    "the wait ends in the typed stamp — the comeback is latched as delivered");
+});
+
+// The other half: a window that is STILL somebody's session when the bound runs out is not
+// typed into. Typing the resume line at a live pi types INTO that session, so the bound
+// ends in the shown line, the latch stays down, and a later exit rule on a shell pane can
+// still deliver it.
+test("a window that never walks back to a shell gets the line shown, not typed, and the latch stays down", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  // Close eats 1-2; the reopen then reads a delegate that never leaves (line 3 sticks).
+  paneSeq("node", "zsh", "node");
+  const ran = await pibar(["run", id], { env: sdEnv({ PIBAR_POLL_S: "1", PIBAR_SM_REOPEN_S: "2" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /shown in pi:@1 \(pane still 'node' after 2s — not a shell, nothing typed\)/);
+  assert.doesNotMatch(log, /typed into/);
+  assert.ok(!callsText().includes("send-keys -t pi:@1 -l pi --session"), "nothing was typed at a live session");
+  assert.equal(readState(id).parent.resume_typed, undefined, "not typed means not latched");
 });
 
 // THE WINDOW IS ADDRESSED BY ID, not by name. A window NAME is a label the window
