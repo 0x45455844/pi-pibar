@@ -41,7 +41,8 @@ a 401/403, or no credential to ask with), `unanswered` (no connection, no model 
 readable). **Only `unanswered` may resolve a START; `refused` resolves no switch verb at
 all** — `stop` and `restart` drop the resident weights and every session on them, and a
 refusal is the hand-started engine the operator took the harm of starting by hand. A busy
-port refuses exactly those two verbs and nowhere else: on a leg, `waiting`/`queued` mean the
+port refuses exactly the verbs that drop the weights (`plan`, `restart`, `stop`) and nowhere
+else: on a leg, `waiting`/`queued` mean the
 request waits, which is slower, not worse. The table, the credential, the matcher and the
 liveness read are `lib/port.py`; `bin/pibar` asks it a verb and reads back a decision, and no
 call site re-decides what an empty string means. `splash-ctl served_model` is the reference

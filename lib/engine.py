@@ -126,7 +126,6 @@ def read_id(host, port, key, timeout=10):
     answer `unanswered`.
     """
     refused = ""
-    last = UNANSWERED, "no door answered"
     for path, pick in (("/api/status", "loaded_models"), ("/status", "instance")):
         try:
             data = request(host, port, key, path, timeout=timeout)
@@ -134,22 +133,18 @@ def read_id(host, port, key, timeout=10):
             verdict, reason = _failure(exc)
             if verdict == REFUSED and not refused:
                 refused = f"{reason} ({path})"
-            last = (verdict, f"{reason} ({path})")
             continue
         if not isinstance(data, dict):
-            last = (UNANSWERED, f"{path} answered a body that is not an object")
             continue
         if pick == "loaded_models":
             ids = data.get("loaded_models")
             if isinstance(ids, list) and ids and isinstance(ids[0], str) and ids[0]:
                 return ID, ids[0], ""
-            last = (UNANSWERED, f"{path} answered no loaded model row")
         else:
             inst = data.get("instance")
             model = inst.get("model") if isinstance(inst, dict) else None
             if isinstance(model, str) and model:
                 return ID, model, ""
-            last = (UNANSWERED, f"{path} answered no instance model")
     try:
         data = request(host, port, key, "/v1/models", timeout=timeout)
     except Exception as exc:  # noqa: BLE001 - the floor's verdict is the exception's identity

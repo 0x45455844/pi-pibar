@@ -197,18 +197,19 @@ const serve = (p, id) => writeFileSync(join(stateDir, String(p)), id);
 // ---------------------------------------------------------------- single-model
 
 test("a single-model provider confirms on the served row, not on a family matcher", async () => {
-  // The served id sigs to nothing the family matcher knows — and must not, because the
-  // provider declares exactly one model: the served row IS the model, and the matcher
-  // has nothing to judge. The refusal-by-matcher this replaces is the leg refused for
-  // its own existence. The matcher lives in `lib/port.py` now, so the pin is the field
-  // it prints, not a sentence the shell wrote about it.
-  serve(edLocalPort, "totally-other-id");
+  // The served id is a DIFFERENT signature by the matcher's own lights (27b/q4 against a
+  // asked 27b/q6), so nothing here is a blind matcher waving the pair through: what carries
+  // the leg is the one-row declaration — a provider that declares one model has exactly one
+  // answer, so the served row IS the model. The refusal-by-matcher this replaces is the leg
+  // refused for its own existence. The blind-pair half of the matcher is `quant-blind`, and
+  // `tests/port.test.mjs` pins that where the fields are parsed.
+  serve(edLocalPort, MULTI_SERVED);
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, asked.stderr);
   const log = readLog(requestId(asked.stdout));
-  assert.match(log, /leg-gate 127\.0\.0\.1:\d+.*match=single/,
-               `the authority did not name the single-model answer:\n${log}`);
-  assert.match(log, /decision=proceed/);
+  assert.match(log, /leg-gate 127\.0\.0\.1:\d+.*match=no/, `the pair was not judged:\n${log}`);
+  assert.match(log, /decision=proceed/, `the one-row declaration did not carry the leg:\n${log}`);
+  assert.match(log, /single-model provider/, `the answer did not say WHY it proceeded:\n${log}`);
 });
 
 test("a multi-model provider still refuses a mismatched id, family-match for family-match", async () => {

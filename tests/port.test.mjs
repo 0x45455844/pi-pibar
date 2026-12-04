@@ -37,6 +37,9 @@ const PY = process.env.PY || "python3";
 const PORT_PY = join(REPO, "lib", "port.py");
 const ID = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
 const OTHER = "Qwen3.8-27B-oQ6e-fp16-mtp";
+// A sibling finetune of ID by declaration: same family, same quant, so the signature says
+// "same model" and the declaration says "two". The matcher's EM1.e rule is what ranks them.
+const SIBLING = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL-sibling";
 
 let root, stateDir, modelsFile, server, port;
 
@@ -58,6 +61,9 @@ before(async () => {
       Test: row("!echo fakekey", ID),
       // A provider whose credential this box cannot obtain at all.
       NoKey: row("!false", ID),
+      // A provider with a matcher-relevant declaration: two rows, so `single=yes` is off
+      // and these rows pin the MATCHER rather than the provider's shape.
+      Two: { ...row("!echo fakekey", ID), models: [{ id: ID }, { id: SIBLING }] },
     },
   }));
 });
@@ -251,6 +257,75 @@ test("a port with no status door is not a busy port", async () => {
   assert.equal(r.code, 0, JSON.stringify(r));
   assert.equal(r.idle, "unanswered");
   assert.equal(r.decision, "proceed");
+});
+
+// ------------------------------------------------- what the matcher cannot see (R1-F4)
+
+test("a family-`other` pair whose quants differ is BLIND, not a mismatch: the leg proceeds", async () => {
+  // The pair the moved matcher nearly broke. Neither id names a family the signature
+  // knows, so a differing quant is not a judgement, and the gate this file replaced
+  // proceeded with a "cannot tell" log. A move is not a re-decision, and this row is the
+  // proof of the difference: the same pair on `restart` below is a stand-down.
+  serve("Some-Other-Q6-thing");
+  const r = await check("leg", { provider: "Two", asked: "Some-Other-Q4-thing" });
+  assert.equal(r.code, 0, `the leg gate refused a pair the matcher cannot judge: ${JSON.stringify(r)}`);
+  assert.equal(r.match, "quant-blind", JSON.stringify(r));
+  assert.match(r.reason, /cannot tell/);
+});
+
+test("the strict side still refuses a blind pair: blind is not proven", async () => {
+  serve("Some-Other-Q6-thing");
+  const r = await check("restart", { provider: "Two", asked: "Some-Other-Q4-thing" });
+  assert.equal(r.decision, "stand-down", `a switch was proven on a blind read: ${JSON.stringify(r)}`);
+  assert.equal(r.match_strict, "no", JSON.stringify(r));
+});
+
+test("a family-`other` pair whose signatures agree is `cannot-tell`, and both sides take it", async () => {
+  // The case the matcher has always waved through on both sides: it is blind, it says so,
+  // and neither an EM swap nor a leg is refused for the matcher's own eyesight.
+  serve("Some-Other-Q4-beta");
+  const leg = await check("leg", { provider: "Two", asked: "Some-Other-Q4-alpha" });
+  assert.equal(leg.match, "cannot-tell", JSON.stringify(leg));
+  const swap = await check("restart", { provider: "Two", asked: "Some-Other-Q4-alpha" });
+  assert.equal(swap.code, 0, JSON.stringify(swap));
+  assert.equal(swap.decision, "proceed");
+});
+
+test("two rows the declaration names are two models, even on the lenient side", async () => {
+  // The ONE place the move tightened the leg gate, on purpose and on the record: the old
+  // gate let a family-`other` pair through even when the declaration named BOTH rows, and
+  // the declaration can judge what the signature cannot (EM1.e). A sibling finetune is not
+  // the model a leg asked for, however alike their signatures are.
+  serve(SIBLING);
+  const r = await check("leg", { provider: "Two", asked: ID });
+  assert.equal(r.decision, "stand-down", `a declared sibling carried a leg: ${JSON.stringify(r)}`);
+  assert.equal(r.match, "declared", JSON.stringify(r));
+});
+
+// ------------------------------------------- the provider's shape is not the pair's (R1-N2)
+
+test("a single-model provider does not silence the signature on the strict side", async () => {
+  // The regression the round-1 reviewer called "arguably more correct" and was not: `single`
+  // used to short-circuit BEFORE the signature, so a one-row EM declaration swallowed the
+  // very fallback that exists for engines spelling their own weights. Here the pair IS a
+  // signature match, and the swap must see that whatever the provider declares.
+  serve("Qwen-27B-Q4-beta");
+  const r = await check("restart", { asked: "Qwen-27B-Q4-alpha" });   // Test: ONE model
+  assert.equal(r.code, 0, `a one-row declaration swallowed the signature: ${JSON.stringify(r)}`);
+  assert.equal(r.match, "sig", JSON.stringify(r));
+  assert.equal(r.single, "yes", "the provider's shape is not on the answer");
+});
+
+test("and that same provider's leniency still carries a judged mismatch on a leg", async () => {
+  // The leniency is the LEG's, and it is a fact about the provider, not a verdict about
+  // the pair: the matcher says `no`, and the answer says why it proceeds anyway.
+  serve("Qwen-27B-Q6-beta");
+  const leg = await check("leg", { asked: "Qwen-27B-Q4-alpha" });
+  assert.equal(leg.decision, "proceed", JSON.stringify(leg));
+  assert.equal(leg.match, "no", "the pair WAS judged — the provider's shape is what accepted it");
+  assert.match(leg.reason, /single-model provider/);
+  const swap = await check("restart", { asked: "Qwen-27B-Q4-alpha" });
+  assert.equal(swap.decision, "stand-down", `the leniency reached the strict side: ${JSON.stringify(swap)}`);
 });
 
 // ---------------------------------------------------------------- the credential

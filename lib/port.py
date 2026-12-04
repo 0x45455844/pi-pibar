@@ -47,13 +47,13 @@ the Decided 9 question — is the box's port serving the main leg — with no ve
 and no liveness read behind it. `report` decides nothing and is what a log line
 or a warning asks.
 
-`busy` refuses only the two verbs that DROP THE RESIDENT WEIGHTS and every
-session on them (`plan`, `restart`, `stop`). On `leg` it is normal concurrency:
-`admission.waiting` and `scheduler.queued` count requests that are WAITING, so a
-busy ED means the leg queues and answers later, and that is a warning, not a
-refusal. A `refused` liveness read is a fact for the log and never a second
-refusal — the read that resolves the switch is the ID read, and a refused id
-already stood the switch down.
+`busy` refuses only the verbs that DROP THE RESIDENT WEIGHTS and every session on
+them — `plan`, `restart`, `stop`, and nowhere else. On `leg` it is normal
+concurrency: `admission.waiting` and `scheduler.queued` count requests that are
+WAITING, so a busy ED means the leg queues and answers later, and that is a
+warning, not a refusal. A `refused` liveness read is a fact for the log and never
+a second refusal — the read that resolves the switch is the ID read, and a refused
+id already stood the switch down.
 
 Usage:
   port.py check --for plan|restart|stop|start|leg|main-leg|report --provider P
@@ -63,15 +63,22 @@ Output, one `k=v` line each (the shell logs these; it judges none of them):
 
   verdict=id|refused|unanswered   id=<served|->   asked=<asked|->
   sig=<family/quant of the served id|->   asked_sig=<...|->   match=<see below>
-  match_strict=yes|no   idle=yes|no|refused|unanswered|skipped  decision=<the word>   reason=<one line>
+  match_strict=yes|no   single=yes|no   idle=yes|no|refused|unanswered|skipped
+  decision=<the word>   reason=<one line>
 
-`match` is `exact` (one string), `sig` (family and quant agree), `cannot-tell`
-(a side sigs to `other/…`, so the matcher is blind and says so), `single` (the
-provider declares one model, so the served row IS the model), `declared` (two
-rows the declaration names — never one model), `no`, or `none` (nothing asked).
-`match_strict` is that answer folded to the strict accept set, so a caller that
-only wants "is this the same model" reads ONE word and never restates the set —
-the set restated in the shell is the second matcher this file exists to remove.
+`match` is what the matcher says about the PAIR: `exact` (one string), `sig`
+(family and quant agree), `cannot-tell` (a side sigs to `other/…` and the
+signatures agree, so the matcher is blind and says so), `quant-blind` (a side sigs
+to `other/…` and only the quant differs — still blind, still not a judgement),
+`declared` (two rows the declaration names — never one model), `no`, or `none`
+(nothing asked). `single` is NOT one of these: a provider that declares one model
+is a fact about the PROVIDER, and it answers `single=yes` — the lenient side may
+accept on it, the strict side may not, and folding it into the pair's answer is
+what made a one-row declaration silence the signature fallback on the EM side.
+`match_strict` is the pair's answer folded to the strict accept set, so a caller
+that only wants "is this the same model" reads ONE word and never restates the
+set — the set restated in the shell is the second matcher this file exists to
+remove.
 
 Exit codes: the axis is GO / NO-GO, and a distinction that lives in a field does not
 also get its own code — `proceed-start` is `decision=`, and its code is the code for GO.
@@ -111,7 +118,7 @@ DROP_WEIGHTS = ("plan", "restart", "stop")
 LENIENT = ("leg",)
 
 ACCEPTS_STRICT = ("exact", "sig", "cannot-tell")
-ACCEPTS_LENIENT = ("exact", "sig", "cannot-tell", "single")
+ACCEPTS_LENIENT = ("exact", "sig", "cannot-tell", "quant-blind")
 
 VERBS = ("plan", "restart", "stop", "start", "leg", "main-leg", "report")
 
@@ -134,15 +141,21 @@ def sig(ident):
     return f"{family(ident)}/{quant}"
 
 
-def identity(asked, served, declared, single_model):
-    """Is the served id the asked id? The order is the history of this matcher.
+def identity(asked, served, declared):
+    """What the matcher says about this PAIR — and nothing about the provider.
 
-    VERBATIM first: one socket answers one id, and the ids a leg and a port
-    exchange are the same string on every engine measured here. Then the rule
-    EM1.e added: two rows the DECLARATION names are two models, and no signature
-    may merge them — the harm is the exit rule printing "EM is already up on the
-    main leg" over a port serving a sibling finetune. Then the per-provider
-    leniency PM1.d added, and only then the signature.
+    The order is the history of this matcher. VERBATIM first: one socket answers
+    one id, and the ids a leg and a port exchange are the same string on every
+    engine measured here. Then the rule EM1.e added: two rows the DECLARATION
+    names are two models, and no signature may merge them — the harm is the exit
+    rule printing "EM is already up on the main leg" over a port serving a
+    sibling finetune. Only then the signature, which is a FALLBACK: two families
+    by keyword times a quant, so it is blind by construction, and where a side
+    sigs to family `other` the answer says so instead of pretending to a judgement
+    (PM1.d's hole, said out loud rather than widened into a gate).
+
+    `declared` outranks the blind case on purpose: the declaration CAN judge two
+    rows it names, whatever the signature says about them.
     """
     if not asked or not served:
         return "none"
@@ -150,9 +163,12 @@ def identity(asked, served, declared, single_model):
         return "exact"
     if asked in declared and served in declared:
         return "declared"
-    if single_model:
-        return "single"
     if sig(asked) != sig(served):
+        # Differing signatures are only a REFUSAL when the signature could see the
+        # families at all. A side that sigs `other/…` is a pair the matcher cannot
+        # judge, and the leg gate that predates this file proceeded on it.
+        if family(asked) == "other" or family(served) == "other":
+            return "quant-blind"
         return "no"
     if family(asked) == "other" or family(served) == "other":
         return "cannot-tell"
@@ -176,7 +192,7 @@ def credential(providers, provider, timeout):
         raise
 
 
-def decide(verb, verdict, match, idle, replacing_served):
+def decide(verb, verdict, match, idle, replacing_served, single_model):
     """The table, including its liveness column. One lookup; no call site re-decides it."""
     if verb == "report":
         return REPORT, ""
@@ -198,11 +214,16 @@ def decide(verb, verdict, match, idle, replacing_served):
     if match in accepts:
         if verb == "start":
             return ALREADY_UP, "the port already serves the asked weights"
-        if match == "cannot-tell":
+        if match in ("cannot-tell", "quant-blind"):
             return PROCEED, "the identity matcher cannot tell and says so (a side sigs other/?)"
-        if match == "single":
-            return PROCEED, "single-model provider: the served row IS the model"
         return PROCEED, ""
+    # PM1.d's leniency is a property of the PROVIDER, not of the pair: a provider that
+    # declares exactly one model has exactly one answer, so the served row IS the model.
+    # The leg side's only, and it outranks `declared` because the gate it came from asked
+    # it first. The strict side never takes it — a one-row EM declaration would otherwise
+    # silence the signature fallback that exists for engines spelling their own weights.
+    if verb in LENIENT and single_model:
+        return PROCEED, "single-model provider: the served row IS the model"
     if verb == "start" and replacing_served:
         return PROCEED_START, "the port serves the delegate weights this exit rule replaces"
     return STAND_DOWN, "the port serves other weights than the ones this verb was asked for"
@@ -212,9 +233,11 @@ def check(args):
     """One question, one answer. Returns (fields, exit code)."""
     fields = {"verdict": engine.UNANSWERED, "id": "-", "asked": args.asked or "-",
               "sig": "-", "asked_sig": "-", "match": "none", "match_strict": "no",
-              "idle": "skipped", "decision": STAND_DOWN, "reason": ""}
+              "single": "no", "idle": "skipped", "decision": STAND_DOWN, "reason": ""}
     providers = leg.load_providers(args.file)
     row = leg.provider_row(providers, args.provider)
+    single_model = len(leg.provider_models(row)) == 1
+    fields["single"] = "yes" if single_model else "no"
     host, port = args.host, args.port
     if not host or not port:
         d_host, d_port = leg.split_base(row.get("baseUrl"), args.provider)
@@ -229,9 +252,7 @@ def check(args):
                       asked_sig=sig(args.asked) if args.asked else "-",
                       reason=reason)
         if verdict == engine.ID:
-            fields["match"] = identity(args.asked or "", served,
-                                       leg.all_declared_ids(providers),
-                                       len(leg.provider_models(row)) == 1)
+            fields["match"] = identity(args.asked or "", served, leg.all_declared_ids(providers))
             fields["match_strict"] = "yes" if fields["match"] in ACCEPTS_STRICT else "no"
     if args.forr in DROP_WEIGHTS or args.forr == "leg":
         idle, detail = engine.read_idle(host, port, key, timeout=args.timeout) if key else \
@@ -243,7 +264,7 @@ def check(args):
             fields["reason"] = (fields["reason"] + "; " if fields["reason"] else "") + \
                 f"/status: {detail}"
     decision, why = decide(args.forr, fields["verdict"], fields["match"], fields["idle"],
-                           bool(args.replacing and fields["id"] == args.replacing))
+                           bool(args.replacing and fields["id"] == args.replacing), single_model)
     fields["decision"] = decision
     if why:
         fields["reason"] = (fields["reason"] + "; " if fields["reason"] else "") + why
@@ -277,7 +298,7 @@ def main(argv=None):
         sys.stderr.write(f"no-answer: {exc}\n")
         return EXIT_BAD_CALL
     for name in ("verdict", "id", "asked", "sig", "asked_sig", "match", "match_strict",
-                 "idle", "decision", "reason"):
+                 "single", "idle", "decision", "reason"):
         print(f"{name}={fields[name]}")
     return code
 

@@ -72,8 +72,9 @@
 #   `unanswered`, and only `unanswered` may resolve a START. A `refused` port (it answers, and
 #   our key is not its key) resolves NO switch verb: `stop` and `restart` drop the resident
 #   weights and every session on them, and a refusal is the hand-started engine this conductor
-#   must leave standing. A busy port refuses exactly those two verbs; on a leg it is a logged
-#   wait, because `waiting`/`queued` mean the request waits. The table is in that file; a call
+#   must leave standing. A busy port refuses exactly those three verbs; on a leg it is a
+#   logged wait, because `waiting`/`queued` mean the request waits. The table is in that
+#   file; a call
 #   site states which verb it resolves and what to do with the answer, never what an empty
 #   string means. `docs/engines.md` tier 0 states the contract once.
 #   --mode return|forward: the resume after the leg. `return` resumes the parent session
@@ -433,7 +434,8 @@ port_check() { # for provider [asked] [host] [port] [replacing] -> the decision;
   mkdir -p "$HOME_DIR" 2>/dev/null || true
   : >"$err" 2>/dev/null || err=/dev/null
   PORT_VERDICT=""; PORT_ID=""; PORT_ASKED=""; PORT_SIG=""; PORT_ASKED_SIG=""
-  PORT_MATCH=""; PORT_MATCH_STRICT=""; PORT_IDLE=""; PORT_DECISION=""; PORT_REASON=""
+  PORT_MATCH=""; PORT_MATCH_STRICT=""; PORT_SINGLE=""; PORT_IDLE=""; PORT_DECISION=""
+  PORT_REASON=""
   out=$("$PY" "$LIB/port.py" check --for "$forr" --provider "$prov" \
           --asked "$asked" --host "$host" --port "$port" --replacing "$repl" \
           --file "$MODELS_JSON" 2>"$err") || rc=$?
@@ -455,6 +457,7 @@ port_check() { # for provider [asked] [host] [port] [replacing] -> the decision;
       asked_sig)    PORT_ASKED_SIG="$v" ;;
       match)        PORT_MATCH="$v" ;;
       match_strict) PORT_MATCH_STRICT="$v" ;;
+      single)       PORT_SINGLE="$v" ;;
       idle)         PORT_IDLE="$v" ;;
       decision)     PORT_DECISION="$v" ;;
       reason)       PORT_REASON="$v" ;;
@@ -492,8 +495,9 @@ leg_transition() { # em_provider, ed_provider -> k=v lines
 
 # The DECLARED triple for a provider, as the `k=v` lines `lib/leg.py` prints (PM1.a put the
 # resolver here; PM1.b is where `ask` starts RECORDING what it answers). stdout is the value
-# and nothing else, for the same reason `key_of` keeps its verdict out of stdout: a caller
-# that captured the verdict would read it as data. The verdict word is `leg.py`'s — no-file,
+# and nothing else, for the same reason the port authority keeps its verdict out of a
+# captured stdout: a caller that captured the verdict would read it as data. The verdict word
+# is `leg.py`'s — no-file,
 # no-provider, no-baseUrl — and it is re-logged, because "that provider is not declared" and
 # "there is no models.json here" are different answers a caller must not collapse (SU3).
 # `lib/leg.py`'s `no-model` exit code, from the table at the top of that file. Named here
@@ -714,6 +718,13 @@ wait_ready() { # timeout [provider] [host] [port] -> served id
     # without ever bumping the lease, so a run that swapped quickly still left
     # its lease ageing out behind it.
     lease_renew
+    # THE COST OF THE AUTHORITY, stated so it is not re-litigated here: every poll re-runs
+    # the provider's key command, where the old code resolved the key once outside the loop.
+    # Handing a key in from the shell is the exact seam SU3 removes — a caller passing a key
+    # it resolved wrong is the bug this file exists to make impossible — and a stateless CLI
+    # cannot cache a secret across polls without a cache file to leak it into. The poll
+    # already spawned one python process; the delta is the key command, on the slow path
+    # only, since a port that is up answers on the first poll.
     port_check report "$p" "" "$host" "$port"
     if [ "$PORT_VERDICT" = id ]; then printf '%s' "$PORT_ID"; return 0; fi
     # A REFUSAL does not become an answer by waiting: the credential is wrong, not the
@@ -2677,7 +2688,7 @@ cmd_ask() {
   ed_host=$(triple_field "$ed_trip" host); ed_port=$(triple_field "$ed_trip" port)
   # THE SOCKET TRAVELS WITH THE EM, NOT WITH THE BOX. `$HOST`/`$PORT` are what every
   # EM-side verb and probe reads — `cmd_stop`, `cmd_up`, `cmd_restart`, `serve_pid`,
-  # and the pre-flight's `served_id` — and their default is this box's first engine.
+  # and the pre-flight's `port_check plan` — and their default is this box's first engine.
   # A session declared on another socket therefore had its pre-flight, its stop and
   # its restore aimed at an engine it never named, while its own record wrote the
   # declared triple: the record and the verbs disagreed about which machine a leg is
@@ -2802,7 +2813,7 @@ cmd_ask() {
   # anything runs. What it must not do is print a BLANK where a verdict belongs — a port
   # that refuses our key used to be logged as an empty id, which reads as "nothing there".
   port_check report "$EM_PROVIDER" "$EM_MODEL"
-  id="${PORT_ID:-${PORT_VERDICT:-unanswered}}"
+  id="${PORT_ID:-${PORT_VERDICT:-could-not-ask}}"
   # On `restart` the delegate's id is a PROMISE until `up` has run; on the two non-swap legs ED is
   # already up and `leg_gates` has accepted its real id, and an acceptance line that said
   # "planned" over a resolved one would be the log contradicting the gate above it.
