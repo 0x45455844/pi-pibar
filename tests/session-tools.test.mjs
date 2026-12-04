@@ -1,25 +1,28 @@
 /**
- * LM1b2 — the two facts about a pi session a leg owes its own return: the loadout to pin,
- * and the number that says whether the return came back warm.
+ * LM1b2 — the two facts about a pi session a leg owes its own return: the loadout it
+ * declared, and the number that says whether the return came back warm.
  *
- * WHY THE PIN EXISTS. pi rebuilds the system prompt for every request and the `<tools>` /
- * `<rules>` sections follow the ACTIVE TOOL ORDER, so the head of the prompt is a function of
- * that order. A fresh `pi` and a resumed one enumerate different orders: the resume path
- * restores the loadout from the transcript's tool DELTAS, and a tool already present when the
- * session was created carries no delta, so it returns in registry order. Measured on the box,
- * every resumed session's head then differs from every cached prefix at one place — the engine
- * reused 4,160 tokens of a 63,706-token return and re-prefilled the rest (TTFT 35.5 s against
- * 0.7 s warm) — and only the FIRST return paid, because the transcript adopts the flipped
- * order at that resume and every later one agrees with itself.
+ * WHY THE RESUME LINE CARRIES NO LOADOUT FLAG. pi rebuilds the system prompt for every
+ * request and the `<tools>` / `<rules>` sections follow the ACTIVE TOOL ORDER, so the head is a
+ * function of that order — and the order a session records is a race across launches: this
+ * box's two interactive sessions recorded `delegate>codemode` and `codemode>delegate`. A head
+ * that misses the cache costs the FIRST return and only the first (measured: 4,160 tokens
+ * reused of a 63,706-token return, TTFT 35.5 s against 0.7 s warm), because the transcript
+ * adopts whatever order it resumed with. A `--tools` allowlist on the resume line was built to
+ * pin that order and was MEASURED DEAD — a `-p` resume inherits the recorded order with or
+ * without the flag, and the wire order follows the process's own registry/activation order,
+ * not the order of a list — so it was reverted: the head is fixed in the PAYLOAD by the
+ * pi-home extension `stable-prompt-head.ts`, and pibar types no flag. `tools` is a read-only
+ * inspector with no launcher caller, and these cases are what keeps it honest about that.
  *
  * What that makes impossible, and is pinned here:
  *
  *   * `tools` reading the FIRST `<tools>` section: the head the cache was built under is the
  *     one the session runs with NOW, which is the last one — the section a resume appends;
  *   * a guessed loadout: no file, no system message, no tools section, no torn tail — an
- *     empty answer and exit 0, so the resume line stays the line pibar types today. A pin
- *     invented from a default would remove a tool the session had, which is a behaviour
- *     change dressed as a cache fix;
+ *     empty answer and exit 0. An answer invented from a default would name tools the session
+ *     never had, and an inspector that lies about a session's loadout is worse than the empty
+ *     answer it replaced;
  *   * `warm-return` shopping forward for a turn that did report tokens: the turn after the
  *     return line is the gate's request, and an aborted one is no evidence at all. Reading a
  *     later, warm turn as the return's own is the one false pass this gate could make;
@@ -69,9 +72,9 @@ const fixture = (name, lines) => {
 
 test("tools answers with the order the session runs with NOW — the LAST <tools> section", () => {
   // A session that has come back from a leg carries two system messages, and the second one
-  // is the head its cached prefix was built under. Reading the first would pin the order the
-  // FIRST resume already moved away from — the pin would then be the bug, in the other
-  // direction, and it would look like a warm return that never happened.
+  // is the head its cached prefix was built under. Reading the first would report an order the
+  // session had already moved away from, and a caller told that order would be hunting for a
+  // warm return that never happened.
   const file = fixture("flipped.jsonl", [
     systemTools(["read", "bash", "agent_browser", "delegate", "codemode"]),
     user("hi"),

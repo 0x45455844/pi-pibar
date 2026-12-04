@@ -5,22 +5,29 @@
   warm-return  FILE [--min-cached N] whether the FIRST request after the LAST return
                                       line came back warm (the leg that just ran)
 
-WHY `tools` EXISTS (LM1b2). pi rebuilds the system prompt for every request, and the
-`<tools>` and `<rules>` sections follow the ACTIVE TOOL ORDER — so the head of the prompt is
-a function of that order. A fresh `pi` process and a resumed one do not enumerate the same
-order: the resume path restores the loadout from the transcript's tool DELTAS
-(`toolsAdded`/`toolsRemoved`), and a tool that was already there when the session was created
-carries no delta, so it comes back in registry order instead of the order the session started
-in. Measured on this box, every resumed session's head then differs from every cached prefix
-at the same place — the engine reuses 4,160 tokens and re-prefills the rest (TTFT 35.5 s on a
-63,706-token return against 0.7 s warm), and the SECOND return is warm because the transcript
-has by then adopted the flipped order.
+WHY `tools` IS AN INSPECTOR AND NOT A FLAG (LM1b2). pi rebuilds the system prompt for every
+request and the `<tools>` and `<rules>` sections follow the ACTIVE TOOL ORDER, so the head of
+the prompt is a function of that order — and the order a session RECORDS is a race across
+launches: this box's two interactive sessions recorded `delegate,codemode` and
+`codemode,delegate`. A head that misses the cache is expensive (measured: 4,160 tokens reused
+of a 63,706-token return, TTFT 35.5 s against 0.7 s warm) and only the FIRST return pays,
+because the transcript adopts whatever order it resumed with.
 
-The pin is an explicit `--tools` allowlist on the resume line: pi treats a plain list as a
-SET (it matches names, it does not order by them) and, more to the point, an explicit list
-skips the transcript-restore path entirely, so the resumed process enumerates the order a
-fresh one does. The set is read from the session's OWN last `<tools>` section — the loadout
-it actually ran with — and never guessed: no file, no section, no flag on the resume line.
+An explicit `--tools` allowlist on the resume line was built to pin that order and was
+MEASURED DEAD: a `-p` resume inherits the order its transcript recorded WITH OR WITHOUT the
+flag and writes no tools/rules patch either way, and the wire order follows the process's own
+registry/activation order rather than the order of any list — reordering the active tools
+before the request moves no payload byte. So the resume line carries no loadout flag and this
+subcommand has no launcher caller. The head is fixed in the PAYLOAD instead: the pi-home
+extension `stable-prompt-head.ts` rewrites `<tools>`, the per-tool `<rules>` bullets and the
+request's tool array into one canonical order at `before_provider_request` (measured: four
+launch modes render one head hash, and a `--tools` fresh run's first request hits the bare-run
+cache 8,064/8,064; without the extension the same request reuses 5,120 of ~8k — the partial
+reuse that was the bug). pibar's job is only not to pretend otherwise.
+
+What `tools` is for, then: reading a transcript for what a session DECLARED, answered from the
+session's OWN last `<tools>` section — the head its cached prefix was built under — and never
+guessed: no file, no section, no flag.
 
 `warm-return` is the gate as a number, not a story. pi records what the provider reported on
 every assistant message (`usage.input`, `usage.cacheRead`), so "did the return come back
