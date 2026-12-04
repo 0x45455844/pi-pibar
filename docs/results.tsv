@@ -195,3 +195,11 @@
 2026-12-03 14:42	B	RG1.R2	box_lockout_s	454	s	em_stopped 14:35:03Z -> EM restored 14:42:37Z: the same-box arm costs the BOX for the whole leg
 2026-12-03 14:42	B	RG1.R2	mode	return	-	parent reopened by session id on the restored EM
 2026-12-03 14:42	B	RG1.R2	RESULT_findings	0	count	0 defects + 2 noted — R1-F1 resolved: the assertion fails with the floor check neutered and passes only via the refusal (both directions checked by the round). verdict: safe to reintegrate
+2026-12-03 23:28	B	SF1.A	leg_s	379	s	remote ED Inkling-2-Mini-GGUF:UD-Q4_K_XL @ 100.90.65.49:8100 — the first pibar leg on transition `none`
+2026-12-03 23:28	B	SF1.A	box_lockout_s	0	s	EM never moved: the remote arm costs the BOX nothing and buys wall instead
+2026-12-03 23:28	B	SF1.A	mode	return	-	NOT delivered — `shown in pi:@0 (SM is still running there; nothing typed)`, phase done, no retry (filed RP1)
+2026-12-03 23:28	B	SF1.A	RESULT_findings	3	count	minor 3 + 3 noted — stale "fallback" group name (tests:273), stale README:189 lock row, bounded +~10 s launch latency; verdict: safe to reintegrate
+2026-12-04 00:12	B	SF1.B	leg_s	589	s	same-box ED Qwen3.8-27B-GGUF:UD-Q6_K_XL @ localhost:8100, transition restart
+2026-12-04 00:12	B	SF1.B	box_lockout_s	628	s	em_stopped 00:02:21Z -> EM restored 00:12:49Z: the same-box arm costs the BOX for the whole leg
+2026-12-04 00:12	B	SF1.B	mode	return	-	parent reopened by session id 01a23e42-8e43-73e3-9430-5035c401028d on the restored EM — the first `return` delivered after RP1
+2026-12-04 00:12	B	SF1.B	RESULT_findings	2	count	minor 2 + 5 noted — stale "fallback" naming at tests:273-275 and the fake-curl comment :86,90-91; the teeth claim re-measured, not read; verdict: safe to reintegrate
