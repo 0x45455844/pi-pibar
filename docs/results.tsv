@@ -48,7 +48,6 @@
 2026-11-23 15:35	B	M2	EM_ready_s	18.8	s	id=unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
 2026-11-23 15:35	B	M2	EM_prefill_8000_tok_s	1672	tok/s	15458 tok in 9.2s, one token out
 2026-11-23 15:36	B	M2	EM_prefill_32000_tok_s	1398	tok/s	66262 tok in 47.4s, one token out
-# 2026-11-29 20:04  schema=B  L1 LIVE delegate leg (first one ever run)  box=Apple M5 Max 128 GB  run=r-2026-11-29-200442  deadline=300s  gate=L1 PASS 16/16  log=~/Tmp/logs/pibar-l1l2-2026-11-29-200425.log
 2026-11-29 20:05	B	L1	stop_EM_s	1.6	s	r-2026-11-29-200442 TIMING row
 2026-11-29 20:05	B	L1	ram_settle_s	5.0	s	same
 2026-11-29 20:05	B	L1	ED_ready_s	11.1	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL off /v1/models
@@ -57,7 +56,6 @@
 2026-11-29 20:05	B	L1	leg_s	24	s	phase running -> RESULT: end=finished state=valid findings=0
 2026-11-29 20:05	B	L1	deadline_s	300	s	not reached — the leg finished first
 2026-11-29 20:05	B	M4	prefix_reuse_pct	0	%	same bytes new process: cached 0 of 24652, state_source null, TTFT 11.8s = cold prefill
-# 2026-11-29 20:07  schema=B  L1 LIVE delegate leg, run 2  run=r-2026-11-29-200725  deadline=60s  gate=L1 PASS 16/16  log=~/Tmp/logs/pibar-l1l2-2026-11-29-200622.log
 2026-11-29 20:08	B	L1	stop_EM_s	2.1	s	r-2026-11-29-200725 TIMING row
 2026-11-29 20:08	B	L1	ram_settle_s	4.4	s	same
 2026-11-29 20:08	B	L1	ED_ready_s	11.2	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL off /v1/models
@@ -70,7 +68,6 @@
 2026-11-29 20:11	B	M4	sm_resume_input_tok	184087	tok	serve-8100.log request 2, 69s after the probe above hit disk
 2026-11-29 20:11	B	M4	sm_resume_cached_tok	0	tok	SM's states did NOT survive the swap
 2026-11-29 20:11	B	M4	sm_resume_TTFT_s	108.6	s	cold prefill of 184k; the 24541-token probe hit disk at 0.1s the same minute
-# 2026-11-29 20:32  schema=B  L1 LIVE delegate leg, DEADLINE arm (the arm run 2 left owed)  run=r-2026-11-29-203114  deadline=8s  gate=L1 PASS 16/16  log=~/Tmp/logs/pibar-l1l2-2026-11-29-203047.log
 2026-11-29 20:32	B	L1	stop_EM_s	1.6	s	r-2026-11-29-203114 TIMING row
 2026-11-29 20:32	B	L1	ram_settle_s	5.1	s	same
 2026-11-29 20:32	B	L1	ED_ready_s	15.2	s	id=unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL off /v1/models
@@ -219,3 +216,39 @@
 2026-12-04 02:50	B	PL1.R2	box_lockout_s	888	s	em_stopped 02:35:23Z -> EM restored 02:50:11Z
 2026-12-04 02:50	B	PL1.R2	mode	return	-	parent reopened by session id on the restored EM; the RESUME line was typed 24 s after the RESULT landed
 2026-12-04 02:50	B	PL1.R2	RESULT_findings	0	count	0 findings at any tier + 4 noted — the detach's location and the result.state gate both hold; the takeover paths (restore, doctor --fix, guard) close a running leg's capture by design, since each has already declared the leg over; verdict safe to reintegrate
+2026-12-05 02:44	splash	SU6a	first_up_s	14.5	s	cold start of Splash; served=unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL; weights=unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
+2026-12-05 02:44	splash	SU6a	warm_s	1.9	s	resume prefix 5053 tok in 1.9s; cache prefix 4761 tok in 1.8s; one token out each
+2026-12-05 02:44	splash	SU6a	stop_s	1.5	s	stop of Splash on :8100
+2026-12-05 02:44	splash	SU6a	ram_settle_s	4.5	s	free 101.3 -> 101.3 GB (floor 48 GB)
+2026-12-05 02:44	splash	SU6a	up_s	14.9	s	ready again; served=unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
+2026-12-05 02:44	splash	SU6a	switch_s	20.9	s	stop 1.5 + settle 4.5 + up 14.9 on :8100
+2026-12-05 02:44	splash	SU6a	served_id	same	verdict	before=unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL after=unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
+2026-12-05 02:44	splash	SU6a	resume_survives	survives	verdict	same history + one turn: 0.1s, cached=5024 of 5073
+2026-12-05 02:44	splash	SU6a	cache_survives	survives	verdict	identical 4761-token prefix re-asked: 0.1s vs 1.8s warm, cached=4736
+2026-12-05 02:44	splash	SU6a	inproc_s	n-a	verdict	the server lists 1 id; no in-process switch to time
+2026-12-05 02:44	splash	SU6a	dynamic_rung	n-a	verdict	no in-process switch on :8100
+2026-12-05 02:44	splash	SU6a	final_stop_s	1.4	s	left no engine resident for the next family
+2026-12-05 02:45	strata	SU6a	first_up_s	6.3	s	cold start of Strata; served=qwen3.8-flash-next-unsloth-ud-q4_k_xl; weights=qwen3.8-flash-next-unsloth-ud-q4_k_xl
+2026-12-05 02:45	strata	SU6a	warm_s	3.1	s	resume prefix 5053 tok in 3.1s; cache prefix 4761 tok in 2.7s; one token out each
+2026-12-05 02:45	strata	SU6a	stop_s	11.3	s	stop of Strata on :8080
+2026-12-05 02:45	strata	SU6a	ram_settle_s	8.4	s	free 24.1 -> 24.5 GB (floor 48 GB)
+2026-12-05 02:45	strata	SU6a	up_s	8.6	s	ready again; served=qwen3.8-flash-next-unsloth-ud-q4_k_xl
+2026-12-05 02:45	strata	SU6a	switch_s	28.3	s	stop 11.3 + settle 8.4 + up 8.6 on :8080
+2026-12-05 02:45	strata	SU6a	served_id	same	verdict	before=qwen3.8-flash-next-unsloth-ud-q4_k_xl after=qwen3.8-flash-next-unsloth-ud-q4_k_xl
+2026-12-05 02:45	strata	SU6a	resume_survives	lost	verdict	same history + one turn: 3.0s, cached=0 of 5073
+2026-12-05 02:45	strata	SU6a	cache_survives	lost	verdict	identical 4761-token prefix re-asked: 2.7s vs 2.7s warm, cached=0
+2026-12-05 02:45	strata	SU6a	inproc_s	n-a	verdict	the server lists 1 id; no in-process switch to time
+2026-12-05 02:45	strata	SU6a	dynamic_rung	n-a	verdict	no in-process switch on :8080
+2026-12-05 02:46	strata	SU6a	final_stop_s	11.5	s	left no engine resident for the next family
+2026-12-05 02:46	omlx	SU6a	first_up_s	2.5	s	cold start of OMLX; served=NVIDIA-Nemotron-3.5-Bolt-E4B-MLX-oQ6e; weights=NVIDIA-Nemotron-3.5-Bolt-E4B-MLX-oQ6e
+2026-12-05 02:46	omlx	SU6a	warm_s	6.0	s	resume prefix 6942 tok in 6.0s; cache prefix 6509 tok in 0.9s; one token out each
+2026-12-05 02:46	omlx	SU6a	stop_s	1.6	s	stop of OMLX on :8000
+2026-12-05 02:46	omlx	SU6a	ram_settle_s	4.6	s	free 16.1 -> 16.1 GB (floor 48 GB)
+2026-12-05 02:46	omlx	SU6a	up_s	3.4	s	ready again; served=NVIDIA-Nemotron-3.5-Bolt-E4B-MLX-oQ6e
+2026-12-05 02:46	omlx	SU6a	switch_s	9.6	s	stop 1.6 + settle 4.6 + up 3.4 on :8000
+2026-12-05 02:46	omlx	SU6a	served_id	same	verdict	before=NVIDIA-Nemotron-3.5-Bolt-E4B-MLX-oQ6e after=NVIDIA-Nemotron-3.5-Bolt-E4B-MLX-oQ6e
+2026-12-05 02:46	omlx	SU6a	resume_survives	survives	verdict	same history + one turn: 3.9s, cached=6939 of 6958
+2026-12-05 02:46	omlx	SU6a	cache_survives	survives	verdict	identical 6509-token prefix re-asked: 0.1s vs 0.9s warm, cached=6506
+2026-12-05 02:46	omlx	SU6a	inproc_s	16.3	s	switch between the two ids the server lists (NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 <- -> NVIDIA-Nemotron-3.5-Bolt-E4B-MLX-oQ6e; 0.1 s back)
+2026-12-05 02:46	omlx	SU6a	dynamic_rung	loses	verdict	in-process 16.3 s vs restart 9.6 s
+2026-12-05 02:46	omlx	SU6a	final_stop_s	2.8	s	left no engine resident for the next family

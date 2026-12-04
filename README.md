@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.4 KB → ok, at the line cap: a new fact here is an eviction, not a wrap; the
-     verb-doc ruling came in as a clause in § Commands, so a new verb costs a `bin/pibar`
-     header line and no line here. Check: ~/.pi/scripts/doc-budget -->
+     At 115 / 6.9 KB → ok, five lines of headroom: a new fact here is still an eviction,
+     not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
+     costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
 # pibar — the same-box conductor
 
@@ -13,11 +13,9 @@ session (forward) or the parent resumed (return), the opening message typed and
 Entered. Two engines do not fit on 128 GB: no warm path, no overlap. Rulings and
 measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
 
-**Both legs are provider `Splash` on `:8100`** — one server, weights swapped. A model id
-cannot say which box served a round, so every round logs the resolved `provider / model
-id / port / pid`: that is the control that says a run was local. The profile's own `model`
-field is read for NOTHING — naming the remote box there would put the leg on it silently,
-and a leg on the remote box measures nothing.
+**A leg is a provider/port pair, not the word `Splash`** (ruling 16; the family comes from
+`engines.json`). A model id cannot say which box served a round, so every round logs
+`provider / model id / port / pid`, and the profile's `model` field is read for NOTHING.
 
 ## The exit rule is the product
 
@@ -34,8 +32,8 @@ Two processes make that true, because no trap catches `SIGKILL`:
 
 The lease arbitrates in both directions and the guard decides from **one snapshot per
 poll**: a dead pid is taken over at once, a live one only after the grace in
-`lease.unattended_max_s` (`PIBAR_WEDGE_S`, 180 s ~ 7x the slowest measured Ready), and only
-if the launcher says the port is not `loading` — a load is not a wedge. The invariant is
+`lease.unattended_max_s` (`PIBAR_WEDGE_S`), and only if the launcher says the port is not
+`loading` — **a load is not a wedge**. The invariant is
 **no lease => terminal**: the exit rule commits its phase before releasing, and a lost
 lease stops a conductor mid-swap rather than letting it fight the guard.
 
@@ -87,11 +85,10 @@ costs a header line there, not a line here.** What it cannot say: `run` and `gua
 refuse a request that already reads `done`/`failed`/`abandoned`, and `main [--print]`
 names provider and resolved model itself rather than going through an engine launcher.
 
-Pre-flight refuses **before** stopping anything: a swap in flight or left stalled (exit 7,
-`doctor` reconciles), no engine binary on the job's PATH, no engine on the port, EM not on
-the main leg, the engine busy, not exactly one live `pi` session; at exit 8 a role with no
-profile, a prompt file that is gone, a missing `finish` extension; `--mode forward` on a
-role that may not go forward is exit 2.
+Pre-flight refuses **before** stopping anything: a stalled swap (exit 7, `doctor`
+reconciles), a missing binary / profile / prompt / `finish` extension (exit 8), a busy or
+foreign port, `--mode forward` on a role that may not go forward (exit 2). The full list
+is `bin/pibar`'s header, which is where a new refusal gets written.
 
 ## Seams
 
@@ -108,13 +105,11 @@ swap would erase the only record that the box is standing with no engine.
 
 `npm test` — fake engines only, and **the case names are the list** of what it pins. Three
 carry a ruling: the happy path walks every phase with both acceptance lines; **`kill -9`
-mid-swap** — the moment the box has no engine — ends with EM on the main leg and SM reopened; and the fork is pinned from both sides, a finished SD landing a new SM and a killed
-one landing the parent. The incident pins are case names too: `ask` refuses on a missing
-engine binary **before** anything stops; a duplicate `run` issues no verb; `hold` refuses
-everything; past the bound `GIVE UP`; a third model on the port is `NOT MINE TO STOP`.
+mid-swap** — the moment the box has no engine — ends with EM on the main leg and SM
+reopened; and the fork is pinned from both sides, a finished SD landing a new SM and a
+killed one landing the parent.
 
-The two live gates stop the engine a session is sitting on, so **dykzei runs them between
-SM runs**, from a new window of SM's tmux session (`$TMUX` names the SD target), log path in the commit message:
-`tests/live/pibar-l1l2.sh` — `--check` read-only, `--dry` the plan, `--only L1|L2`, L2
-fires its own `kill -9`, `--leg-deadline S` bounds the leg (L1 is the machinery gate, not
-a review), `--selftest` rehearses the trigger with no engine.
+The live gate stops the engine a session is sitting on, so **dykzei runs it between SM
+runs**, log path in the commit message, `--help` the flag list: `tests/live/census.sh --go`,
+the switch census — it refuses while any engine port answers, and prints the
+`docs/engines.md` lines it measured.

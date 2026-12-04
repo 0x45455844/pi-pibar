@@ -4,7 +4,7 @@
  * Two shapes shipped in this repo and neither was caught by `bash -n`, because both
  * are VALID syntax:
  *
- *   ylw "conductor does not earn `done`."   (tests/live/pibar-l1l2.sh, c1426f9)
+ *   ylw "conductor does not earn `done`."   (a live-gate note, before the fix)
  *       -> the note printed `syntax error near unexpected token `done'` into the LIVE
  *          GATE LOG and ate the rest of its own sentence.
  *   cat <<TXT ... PIBAR_PI=$PI  the client `pibar main` execs ...  (bin/pibar, usage)
@@ -208,7 +208,7 @@ function shellFiles() {
   const git = spawnSync("git", ["-C", REPO, "ls-files", "-z"], { encoding: "utf8" });
   const listed = git.status === 0
     ? git.stdout.split("\0").filter(Boolean)
-    : ["bin/pibar", "tests/live/pibar-l1l2.sh"]; // the suite must still bite outside git
+    : ["bin/pibar", "tests/live/census.sh", "tests/live/measure.sh"]; // the suite must still bite outside git
   return listed
     .filter((f) => {
       try {
@@ -322,8 +322,12 @@ test("the scanner catches the two shapes that shipped, and stays quiet about the
 
 test("the repo's shell files contain no expandable backtick", () => {
   const files = shellFiles();
-  assert.ok(files.includes("bin/pibar") && files.includes("tests/live/pibar-l1l2.sh"),
-    `the scan must cover the two files that shipped bugs, saw: ${files.join(", ")}`);
+  // The scan must cover the conductor AND the live scripts: the two shapes this file
+  // pins came out of one of each, and a scan that only walks bin/ is a scan that can
+  // pass while the next one ships in a harness.
+  assert.ok(files.includes("bin/pibar"), `the scan must cover the conductor, saw: ${files.join(", ")}`);
+  assert.ok(files.some((f) => f.startsWith("tests/live/")),
+    `the scan must cover the live scripts, saw: ${files.join(", ")}`);
   const found = files.flatMap((f) => expandableBackticks(readFileSync(join(REPO, f), "utf8"), f));
   assert.deepEqual(found, [], `expandable backtick(s) — the shell RUNS these:\n${found.join("\n")}`);
 });
