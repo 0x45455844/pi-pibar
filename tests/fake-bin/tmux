@@ -49,6 +49,11 @@
 #   FAKE_PANE_LINE    where the typed line waits between the two send-keys calls
 #   FAKE_KILL_PANE_FAIL  when set, `kill-pane` fails: the deadline path must still
 #                     reach the exit rule with a pane that would not die
+#   FAKE_SEND_KEYS_FAIL  a STRING: a `send-keys -l` whose payload CONTAINS it fails and
+#                     writes nothing. Named rather than blanket because the conductor types
+#                     TWO lines into this pane — the SD launch and the resume line — and a
+#                     knob that fails every keystroke fails the leg before the reopen ever
+#                     runs. `pi --session` is the resume line; the launch is `sh launch/<id>.sh`.
 [ -n "${FAKE_CALLS:-}" ] && echo "tmux $*" >> "$FAKE_CALLS"
 cmd=""
 for arg in "$@"; do case "$arg" in -*) ;; *) cmd="$arg"; break ;; esac; done
@@ -126,6 +131,13 @@ case "$cmd" in
     exit 0 ;;
   send-keys)
     name_gone && exit 1
+    # A named payload only: see FAKE_SEND_KEYS_FAIL in the header.
+    case "$*" in
+      *-l\ *)
+        if [ -n "${FAKE_SEND_KEYS_FAIL:-}" ]; then
+          for a in "$@"; do case "$a" in *"$FAKE_SEND_KEYS_FAIL"*) exit 1 ;; esac; done
+        fi ;;
+    esac
     case "$*" in
       *-l\ *)
         # the literal payload is the LAST argument of the -l call

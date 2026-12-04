@@ -457,6 +457,51 @@ test("a window that never walks back to a shell gets the line shown, not typed, 
   assert.equal(readState(id).parent.resume_typed, undefined, "not typed means not latched");
 });
 
+// THE WAIT WIDENED AN OLD RACE, SO THE KEYSTROKE IS CLAIMED BEFORE IT IS PRESSED. The
+// `parent.resume_typed` check sits at the top of the reopen and the stamp at the bottom, so
+// the wait put the whole bound between reading the latch and writing it — and `pibar restore`
+// force-takes the lease and runs the exit rule in its OWN process (`EXIT_DONE` is
+// per-process), so two conductors can wait on the same shell and both type. A second copy of
+// the line concatenates into one broken input line, which is the fact the latch exists for.
+// The mutex is the filesystem: `set -C` makes `: > file` an O_CREAT|O_EXCL.
+test("a reopen already claimed by another exit rule is shown, never typed a second time", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  // Another conductor is inside its own wait on this request: the mutex exists before
+  // this one arrives at the shell.
+  writeFileSync(join(home, "state", `${id}.resume-claim`), "");
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv() });
+  // The box outranks the comeback: EM is restored and the run succeeds whatever the pane did.
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /the reopen is claimed by another exit rule — showing it, not typing it twice/);
+  assert.doesNotMatch(log, /typed into/);
+  assert.ok(!callsText().includes("send-keys -t pi:@1 -l pi --session"),
+    `two conductors, one keystroke, typed line seen in:\n${callsText()}`);
+  assert.equal(readState(id).parent.resume_typed, undefined,
+    "the record stamps only a line that actually went out");
+});
+
+// The claim is a mutex, not a receipt. A keystroke that FAILED must hand it back, or one
+// lost line would lock out every later attempt to bring SM back — including the manual
+// `pibar restore` the operator reaches for when the pane did not take the line.
+test("a reopen whose keystroke failed gives the claim back so a later exit rule can deliver it", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SEND_KEYS_FAIL: "pi --session" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /could not type into pi:@1/);
+  assert.match(log, /the claim is given back — a later exit rule can still deliver the comeback/);
+  assert.equal(readState(id).parent.resume_typed, undefined, "a failed keystroke stamps nothing");
+  assert.ok(!existsSync(join(home, "state", `${id}.resume-claim`)),
+    "the mutex goes back with the failed keystroke");
+  // And the comeback is still live: the next exit rule, on a shell pane, types it once.
+  assert.equal((await pibar(["restore"])).status, 0);
+  assert.match(callsText(), /send-keys -t pi:@1 -l pi --session/);
+  assert.ok(readState(id).parent.resume_typed, "the retry stamped the latch");
+});
+
 // THE WINDOW IS ADDRESSED BY ID, not by name. A window NAME is a label the window
 // outgrows: automatic-rename names it after the command the pane runs, so the window is
 // `node` while pi is up and the shell's name the moment SM exits — and the name recorded
