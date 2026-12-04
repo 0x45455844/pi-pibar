@@ -1,8 +1,8 @@
 /**
  * EM1.e — the identity matcher may not merge two models the declaration names.
  *
- * `same_weights()` answers "is this the model I asked for?" and it answered it on
- * `sig()`: two families by keyword, times a quant. That was sound while a provider
+ * `same_weights()` answered "is this the model I asked for?" on `sig()`: two
+ * families by keyword, times a quant. That was sound while a provider
  * named one model, and it is a false proof the moment a provider names two whose
  * family and quant agree — which is what a box gets when its second model is a
  * sibling finetune of the first (`…-flash-next-aaa-ud-q4_k_xl` beside
@@ -11,7 +11,8 @@
  * serving the sibling, and the record pinning an EM restore that never happened.
  * The one line the gate reads is the one line that must not be guessed.
  *
- * The matcher survives, narrowed: VERBATIM first, then `sig()` for a side the
+ * The matcher survives, narrowed, in `lib/port.py identity()`: VERBATIM first, then
+ * `sig()` for a side the
  * declaration does not name — an engine that spells its own weights differently from
  * every declared row (the third case below). What it lost is only the power to call
  * two declared rows one model, which is a fact the declaration states and the
@@ -141,7 +142,7 @@ test("the declared row itself passes the pre-flight", async () => {
 });
 
 test("a malformed model row does not shrink the id list the matcher sees", async () => {
-  // `declared_ids` must see every row it can read: a provider whose models array
+  // `all_declared_ids` must see every row it can read: a provider whose models array
   // carries one good row, one unreadable one and one more good row must still hand
   // the matcher both good ids. The alternative — print only the rows that came
   // before the error — is a partial list, and the sibling guard would then merge

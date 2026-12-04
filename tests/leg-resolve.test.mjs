@@ -227,7 +227,7 @@ test("REGRESSION: the default leg is the SM session's own declaration, not a box
 });
 
 test("the shell's default file and the resolver's default file are one resolution", () => {
-  // Two defaults, two ways to rot: `key_of` passes `--file "$MODELS_JSON"`, so the
+  // Two defaults, two ways to rot: `port_check` passes `--file "$MODELS_JSON"`, so the
   // shell's value wins in production and leg.py's own is the fallback for a direct
   // call. Both resolve `$PI_CODING_AGENT_DIR/models.json`, and `pibar help` prints the
   // one it actually passes.
@@ -564,7 +564,7 @@ test("the verdicts are five distinct answers, not one word with five spellings",
 // ------------------------------------------------------ the conductor's own key
 
 /**
- * The shell side, end to end. `key_of` is one line deep in `bin/pibar` and every
+ * The shell side, end to end. `port_check` is one line deep in `bin/pibar` and every
  * case above calls the resolver directly, so the claim that actually matters in
  * production — the CONDUCTOR asks the provider's own command — gets its own rig:
  * a ctl dir whose `splash-ctl key` answers with a key nothing should send, and a
@@ -625,7 +625,7 @@ test("the conductor's key comes from the declaration, not from the ctl it hardco
   assert.equal(res.status, 3, `pre-flight should still refuse an unanswered port:\n${res.stdout}${res.stderr}`);
   const declared = existsSync(r.markerCalls) ? readFileSync(r.markerCalls, "utf8") : "";
   assert.match(declared, /key --show 8100/,
-    "the provider's own apiKey command never ran — key_of is still asking a ctl");
+    "the provider's own apiKey command never ran — the credential read skipped the declaration");
   const hardcoded = existsSync(r.ctlCalls) ? readFileSync(r.ctlCalls, "utf8") : "";
   assert.doesNotMatch(hardcoded, /key/,
     `splash-ctl was asked for a key again — the seam did not move: ${hardcoded}`);
@@ -633,7 +633,7 @@ test("the conductor's key comes from the declaration, not from the ctl it hardco
 
 test("a leg declared on a SECOND provider keys with THAT provider's ctl, not splash-ctl's", () => {
   // The fixture's Strata row and `tests/fake-bin/strata-ctl` exist to be ASKED here.
-  // `key_of` could once ask exactly one ctl for exactly one port; the whole claim of
+  // The shell once had one key reader, for one ctl and one port; the whole claim of
   // PM1.a is that a leg's credential comes from the row ITS provider declares, so the
   // proof is a conductor run whose provider is not Splash, read off which ctl was
   // called and with what. Port 1 again: pre-flight resolves the key, then refuses an

@@ -83,7 +83,7 @@ conductor. A new provider is a declaration; a quirk lands at one of these:
 |---|---|---|
 | key | `splash-ctl key --show $PORT` — one ctl, one port | `lib/leg.py key --provider P` runs the provider's own `apiKey` command; `lib/port.py` calls it, so no caller can pass a key it resolved wrong |
 | host/port | `$HOST`/`$PORT` globals, default `127.0.0.1` | the provider's `baseUrl`, literal preserved (`localhost` ≠ `127.0.0.1`) |
-| identity | `sig()`/`same_weights()` in the shell — `flash-next\|27b\|other` × `q4\|q6\|q8\|?`, called from every gate | `lib/port.py identity()`: verbatim id first; the signature only for a side the declaration names no row for — two declared ids are two models, and a provider declaring one model confirms on the row the engine reports. It answers `match=`/`match_strict=`, so no call site restates the accept set |
+| identity | `sig()`/`same_weights()` in the shell — `flash-next\|27b\|other` × `q4\|q6\|q8\|?`, called from every gate | `lib/port.py identity()`: verbatim id first; the signature only for a side the declaration names no row for — two declared ids are two models, and on the leg side only (`single=yes`) a one-model provider confirms on the row the engine reports — the strict side takes the signature, never the provider's shape. It answers `match=`/`match_strict=`, so no call site restates the accept set |
 | liveness | `engine.py busy` reads `/status` → `active_requests`/`admission`/`scheduler` | `idle \| busy \| refused \| unanswered`; only `busy` refuses, and only the verbs that drop the weights (`plan`/`restart`/`stop`) — a busy ED is a logged wait, since `waiting`/`queued` mean the request waits |
 
 The declaration file is the door to every leg: `models.json` for the provider's triple,
