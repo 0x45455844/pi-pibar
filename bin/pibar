@@ -238,7 +238,8 @@ DELEGATOR="${PIBAR_DELEGATOR:-$HERE/../profiles/sd.json}"
 FINISH_EXT="${PIBAR_FINISH_EXT:-$HERE/../extensions/pibar-finish.js}"
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged.
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged,
-# when the engine gives no loading evidence. 180 s is ~7x the slowest measured load.
+# when the engine gives no loading evidence. 180 s is ~5x the slowest load this box has
+# measured (33.8 s, `docs/results.tsv`).
 WEDGE_S="${PIBAR_WEDGE_S:-180}"
 # The longest step that cannot renew from inside itself (`splash-ctl up`).
 UNATTENDED_S="${PIBAR_UNATTENDED_S:-$WEDGE_S}"
@@ -2065,10 +2066,11 @@ cmd_guard() {
     # request has eaten its whole budget, so whether the conductor lives is no longer
     # the question — the swap is over and EM has to come back. But the stopwatch runs
     # from the LEG, because `req_dl` is the budget the LEG was given and the swap in
-    # front of it (EM stop, RAM settle, ED load) is ~13 min of measured wall the leg
-    # never spent: off the guard's own start the backstop lands ~2 min BEFORE the
-    # deadline the leg is still working to, and the guard cuts a healthy review off the
-    # front. Before the leg has a start, the guard's t0 is the base, and a dead `run` is
+    # front of it (EM stop, RAM settle, ED load) is ~35 s of measured wall the leg
+    # never spent — `docs/results.tsv` `swap_total_s`: 32.6-38.6 s over every swap this
+    # box has logged, and it is `leg_s` that runs to minutes. Off the guard's own start
+    # the backstop lands a swap's length BEFORE the deadline the leg is still working
+    # to, and the guard cuts a healthy review off the front. Before the leg has a start, the guard's t0 is the base, and a dead `run` is
     # caught by the pid rule anyway — this stopwatch is a backstop, not the takeover.
     [ -n "$leg_start" ] || leg_start=$(st sd.started_at)
     case "$leg_start" in

@@ -903,7 +903,8 @@ test("a deadline that lands on a window the human already closed says the window
 
 test("the guard's backstop runs from the LEG's start, not from the guard's", async () => {
   // `request.deadline_s` is the budget the LEG was given, and the swap in front of it —
-  // EM stop, RAM settle, ED load — is ~13 min of measured wall the leg never spent. Off
+  // EM stop, RAM settle, ED load — is ~35 s of measured wall the leg never spent
+  // (`docs/results.tsv` `swap_total_s`: 32.6-38.6 s). Off
   // the guard's own t0 the backstop lands BEFORE the deadline the leg is still working to
   // and cuts a healthy review off the front, which is the promise the record's deadline
   // field exists to keep.
