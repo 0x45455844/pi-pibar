@@ -67,6 +67,15 @@
 #   conductor cannot bring back up is not a leg, it is a box left without an engine.
 #   --ed-model is what the ED verbs target, and `run` still replaces `engine.ed.model` with
 #   the id the engine actually served, beside `engine.ed.resolved_from=/v1/models`.
+#   THE PORT IS ASKED BEFORE IT IS TOUCHED, in ONE place (SU3): `lib/port.py` resolves the
+#   credential, reads the port, judges the identity, and answers the verb — `id` / `refused` /
+#   `unanswered`, and only `unanswered` may resolve a START. A `refused` port (it answers, and
+#   our key is not its key) resolves NO switch verb: `stop` and `restart` drop the resident
+#   weights and every session on them, and a refusal is the hand-started engine this conductor
+#   must leave standing. A busy port refuses exactly those two verbs; on a leg it is a logged
+#   wait, because `waiting`/`queued` mean the request waits. The table is in that file; a call
+#   site states which verb it resolves and what to do with the answer, never what an empty
+#   string means. `docs/engines.md` tier 0 states the contract once.
 #   --mode return|forward: the resume after the leg. `return` resumes the parent session
 #   on its cache, so `ask` offers it only to an EM that declares a cache that survives the
 #   swap (tier 3, engines.json) — a cacheless EM answers `--mode forward` (a fresh SM at
@@ -386,8 +395,8 @@ lease_renew() {
 }
 
 # A refusal logged on stdout by a function whose stdout IS data would be captured
-# AS data — `id=$(served_id "$(key_of)" 5)` would read the log line as a key — so a
-# verdict goes to the log FILE and to stderr, and stdout stays the value.
+# AS data — a captured verdict line would be read as a key — so a verdict goes to
+# the log FILE and to stderr, and stdout stays the value.
 log_err() {
   local line
   line="$(date -u '+%H:%M:%S')  [$WHO]  $*"
@@ -395,36 +404,72 @@ log_err() {
   printf '%s\n' "$line" >&2
 }
 
-# The leg's API key, resolved the way pi resolves it: the provider's OWN `apiKey`
-# command, read out of models.json by `lib/leg.py` (PM1.a — before this pibar read
-# no declaration at all, and `$CTL/splash-ctl key --show $PORT` was the only
-# provider it could authenticate to). A refusal prints its verdict — no-file,
-# no-provider, resolver-missing, key-refused, key-timeout — and NO key, and the
-# verdict is logged, because "no models.json" and "nobody home" are different
-# answers even though the caller gets an empty key for both (SU3's shape).
-key_of() { # [provider] -> the key; empty and non-zero on a refusal
-  local p="${1:-$PROVIDER}" err out rc=0
-  err="$HOME_DIR/key.err"
+# ---------------------------------------------------------------------------------
+# THE PORT AUTHORITY — `lib/port.py`, and the shell's side of it.
+#
+# One question, asked in one place: "may THIS verb run against this port?" The
+# credential, the read, the identity matcher, the liveness read and the decision
+# all live in that file; what is left here is the answer's FIELDS and the choice of
+# what to do with them. This replaced nine copies of "ask the port, get a string,
+# decide what the empty string means", each copy answering it differently — one
+# called it "not mine", one "mine to replace", one "nobody home, so `stop` is
+# safe" — which is the SU3 failure: the rule "a refused read never resolves a
+# switch" was written nowhere because the diagnosis was written nine times.
+#
+# `port_check` is NOT run in a command substitution: it answers through these
+# globals and its exit code is the authority's GO / NO-GO — 0 go, 1 stand down,
+# 2 bad call, 3 wait. Subshell it and the fields are gone. Branch on the CODE for
+# go/no-go and on `PORT_DECISION`/`PORT_VERDICT` for which thing to say: the
+# distinction between "proceed" and "proceed, and the verb is a START" lives in
+# the field, deliberately, because a second code for it is a trap for any caller
+# that reads non-zero as "stand down".
+PORT_VERDICT=""; PORT_ID=""; PORT_ASKED=""; PORT_SIG=""; PORT_ASKED_SIG=""
+PORT_MATCH=""; PORT_MATCH_STRICT=""; PORT_IDLE=""; PORT_DECISION=""; PORT_REASON=""
+
+port_check() { # for provider [asked] [host] [port] [replacing] -> the decision; sets PORT_*
+  local forr="$1" prov="$2" asked="${3:-}" host="${4:-$HOST}" port="${5:-$PORT}" repl="${6:-}"
+  local out rc=0 err line k v
+  err="$HOME_DIR/port.err"
   mkdir -p "$HOME_DIR" 2>/dev/null || true
   : >"$err" 2>/dev/null || err=/dev/null
-  out=$("$PY" "$LIB/leg.py" key --provider "$p" --file "$MODELS_JSON" 2>"$err") || rc=$?
-  if [ "$rc" != 0 ]; then
-    log_err "  ! no key for provider $p: $(head -1 "$err" 2>/dev/null | cut -c1-140)"
-    return "$rc"
+  PORT_VERDICT=""; PORT_ID=""; PORT_ASKED=""; PORT_SIG=""; PORT_ASKED_SIG=""
+  PORT_MATCH=""; PORT_MATCH_STRICT=""; PORT_IDLE=""; PORT_DECISION=""; PORT_REASON=""
+  out=$("$PY" "$LIB/port.py" check --for "$forr" --provider "$prov" \
+          --asked "$asked" --host "$host" --port "$port" --replacing "$repl" \
+          --file "$MODELS_JSON" 2>"$err") || rc=$?
+  if [ "$rc" = 2 ]; then
+    # A bad call is not a verdict about an engine: no read happened, so no field is
+    # set and nothing may be concluded about who stands on the port.
+    log_err "  ! port check refused: $(head -1 "$err" 2>/dev/null | cut -c1-200)"
+    return 2
   fi
-  # One line, by `leg.py key`'s contract: the first non-blank line the provider's
-  # command printed, and nothing else on stdout.
-  printf '%s\n' "$out"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    k="${line%%=*}"; v="${line#*=}"
+    [ "$v" = "-" ] && v=""
+    case "$k" in
+      verdict)      PORT_VERDICT="$v" ;;
+      id)           PORT_ID="$v" ;;
+      asked)        PORT_ASKED="$v" ;;
+      sig)          PORT_SIG="$v" ;;
+      asked_sig)    PORT_ASKED_SIG="$v" ;;
+      match)        PORT_MATCH="$v" ;;
+      match_strict) PORT_MATCH_STRICT="$v" ;;
+      idle)         PORT_IDLE="$v" ;;
+      decision)     PORT_DECISION="$v" ;;
+      reason)       PORT_REASON="$v" ;;
+    esac
+  done <<PORS
+$out
+PORS
+  return "$rc"
 }
 
-# The id the engine really serves, asked of ANY triple: `$HOST`/`$PORT` are the BOX's socket,
-# and an ED declared on another port is probed on its own (PM1.c). A leg keyed from provider X
-# and probed on `$HOST:$PORT` is the split-brain docs/transition.md names, so the host and port
-# are arguments with the box's socket as the default — every EM-side caller keeps today's call,
-# every ED-side caller passes the recorded triple.
-served_id() { # key [timeout] [host] [port] -> prints the id the engine really serves
-  "$PY" "$LIB/engine.py" served-id --host "${3:-$HOST}" --port "${4:-$PORT}" --key "${1:-}" \
-    --timeout "${2:-5}" 2>/dev/null
+# The one line every port answer deserves, so a log says WHICH verdict it acted on
+# rather than leaving the reader to re-derive it from a verb that ran. The sites add
+# their own diagnosis beside it; they do not re-decide it.
+port_log() { # label -> logs the answer
+  log "port  $1 verdict=${PORT_VERDICT:-?} id=${PORT_ID:-?} match=${PORT_MATCH:-?} idle=${PORT_IDLE:-?} decision=${PORT_DECISION:-?}${PORT_REASON:+ — $PORT_REASON}"
 }
 
 # The transition the PAIR implies, as the `k=v` lines `lib/leg.py` prints. Read-only, like
@@ -486,8 +531,8 @@ triple_field() { # k=v-lines, field -> the value (empty when the line is absent)
 # PM1.b (it was empty in the base), EM by the same rule (the record was always
 # written with `engine.em.model`, but the restore used to fall back to the box default
 # in a launchd one-shot that inherits none of `ask`'s environment). The ED verbs
-# (`cmd_up`, `same_weights` at the exit rule) read `$ED_MODEL`, and the EM-side verbs
-# (`cmd_up`, `cmd_restart`, the restore's `same_weights`) read `$EM_MODEL`, so one
+# (`cmd_up`, the exit rule's identity check) read `$ED_MODEL`, and the EM-side verbs
+# (`cmd_up`, `cmd_restart`, the restore's `port_check start`) read `$EM_MODEL`, so one
 # override at the top of every verb-carrying process moves the whole leg together.
 # A record with the field empty keeps the env value, and after ED is ready the ED
 # field holds the id the engine SERVED, which is the same weights under the engine's
@@ -575,64 +620,13 @@ em_ctl() { # the family's ctl -> the absolute path; non-zero when the family is 
   printf '%s/%s-ctl' "$CTL" "$fam"
 }
 
-# The engines spell the same weights differently, so "is this the model I asked
-# for?" has a fallback that reads family and quant, not the whole string. It is a
-# FALLBACK: `sig` is two families by keyword times a quant, so it is blind by
-# construction to two rows that share a family and a quant.
-sig() {
-  local s
-  s=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
-  case "$s" in *flash-next*) printf flash ;; *27b*) printf 27b ;; *) printf other ;; esac
-  printf /
-  case "$s" in *q4*) printf q4 ;; *q6*) printf q6 ;; *q8*) printf q8 ;; *) printf '?' ;; esac
-  printf '\n'
-}
-
-# Every model id the declaration names. Two of them are two models BY DECLARATION,
-# which is a fact the matcher cannot outweigh and does not need a provider name to
-# know. Cached per process: the matcher is asked on every port check and the file
-# does not move inside one request; an unreadable declaration yields no ids, which
-# leaves the matcher exactly as it was.
-DECLARED_IDS=""
-DECLARED_IDS_READ=""
-declared_ids() {
-  if [ -z "$DECLARED_IDS_READ" ]; then
-    DECLARED_IDS=$("$PY" -c '
-import json, sys
-try:
-    doc = json.load(open(sys.argv[1]))
-    providers = doc.get("providers") or {}
-    for prov in providers.values():
-        if not isinstance(prov, dict):
-            continue
-        for row in prov.get("models") or []:
-            if isinstance(row, dict) and row.get("id"):
-                print(row["id"])
-except Exception:
-    pass' "$MODELS_JSON" 2>/dev/null)
-    DECLARED_IDS_READ=1
-  fi
-  printf '%s\n' "$DECLARED_IDS"
-}
-declared_id() { declared_ids | grep -qxF -- "$1"; }
-
-# asked served -> 0 when the port answers the model the leg asked for.
-#
-# VERBATIM first: one socket answers one id, and the ids a leg and a port exchange
-# are the same string on every engine measured here. Then the family/quant matcher,
-# for the case it exists — an engine that spells its own weights differently from
-# anything declared. What the matcher may NOT do is merge two declared rows: a box
-# whose second model is a sibling finetune of the first (same family, same quant)
-# sigs identically, and the exit rule would have printed "EM is already up on the
-# main leg" over a port serving the sibling. A false proof at the one line the gate
-# reads is worse than a refusal, and the refusal names both ids.
-same_weights() { # asked served
-  [ -n "$1" ] && [ -n "$2" ] || return 1
-  [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" \
-    = "$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" ] && return 0
-  declared_id "$1" && declared_id "$2" && return 1
-  [ "$(sig "$1")" = "$(sig "$2")" ]
-}
+# The identity matcher — "is the id this port answers the id this leg asked for?" — lives
+# in `lib/port.py`, with the verdicts and the decision table that read it. It used to live
+# here as `sig`/`declared_id`/`same_weights`, called from nine places, and every copy could
+# re-decide what a mismatch meant; `port_check` answers `match=` and `match_strict=` instead,
+# so the shell reads a verdict rather than re-deriving one. The history of the matcher —
+# VERBATIM first, then the declared-row rule (EM1.e), then the per-provider leniency
+# (PM1.d), then the family/quant signature last and only as a fallback — is in that file.
 
 # Decided 13: one provider name for both legs, so the ONLY control that says
 # which box served a round is this line. The pid is the local serve process:
@@ -671,10 +665,12 @@ ed_pid() { # port -> the pid of the listener on it, or empty
 # Decided 9 asked about the BOX, so ask the port: is the main leg standing there right
 # now. Weights from the other leg are a no — a delegate engine is not an EM.
 em_standing() {
-  local id
-  id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || id=""
-  [ -n "$id" ] || return 1
-  same_weights "$id" "$EM_MODEL" || { log ":$PORT serves $id, not the main leg"; return 1; }
+  port_check main-leg "$EM_PROVIDER" "$EM_MODEL" || {
+    [ "$PORT_VERDICT" = refused ] && log ":$PORT refuses our key — what serves there is not ours to read"
+    [ -n "$PORT_ID" ] && log ":$PORT serves $PORT_ID, not the main leg"
+    [ -n "$PORT_VERDICT" ] || log ":$PORT could not be asked what it holds (${PORT_REASON:-no answer})"
+    return 1
+  }
   return 0
 }
 
@@ -711,16 +707,19 @@ run_cmd() { # description, command string
 }
 
 wait_ready() { # timeout [provider] [host] [port] -> served id
-  local lim="$1" p="${2:-$EM_PROVIDER}" host="${3:-$HOST}" port="${4:-$PORT}" key t0 id
-  key=$(key_of "$p")
+  local lim="$1" p="${2:-$EM_PROVIDER}" host="${3:-$HOST}" port="${4:-$PORT}" t0
   t0=$(now)
   while :; do
     # Renew FIRST: the fast path — engine already answering — used to return
     # without ever bumping the lease, so a run that swapped quickly still left
     # its lease ageing out behind it.
     lease_renew
-    id=$(served_id "$key" 5 "$host" "$port") || id=""
-    if [ -n "$id" ]; then printf '%s' "$id"; return 0; fi
+    port_check report "$p" "" "$host" "$port"
+    if [ "$PORT_VERDICT" = id ]; then printf '%s' "$PORT_ID"; return 0; fi
+    # A REFUSAL does not become an answer by waiting: the credential is wrong, not the
+    # engine slow. Spending the whole READY_S on it and then printing "EM IS DOWN" is the
+    # wrong diagnosis for a port that answered loudly and said no.
+    [ "$PORT_VERDICT" = refused ] && { printf ''; return 1; }
     [ "$(( $(now) - t0 ))" -ge "$lim" ] && { printf ''; return 1; }
     sleep "$POLL_S"
   done
@@ -767,7 +766,7 @@ live_sessions() { ps -axo pid=,args= | awk '$2=="pi"{print $1}'; }
 # leg does not own is never a refusal, because the box is fit for the swap whenever EM is
 # live and serving the main leg.
 box_preflight() { # read-only; refuses before anything is stopped
-  local key id state sessions eng
+  local sessions eng
   eng=$(em_engine) || eng=""
   if [ -z "$eng" ] && [ "$EM_FAMILY" = splash ]; then
     log "PRECHECK FAIL  no engine binary on the PATH the job gets: $JOB_PATH"
@@ -777,29 +776,53 @@ box_preflight() { # read-only; refuses before anything is stopped
     return 2
   fi
   [ -n "$eng" ] && log "PRECHECK  engine binary: $eng"
-  key=$(key_of "$EM_PROVIDER")
-  id=$(served_id "$key" 5) || id=""
-  if [ -z "$id" ]; then
-    log "PRECHECK FAIL  no engine answers on $HOST:$PORT — nothing to swap away from"
-    log "  start it first: $(cmd_up "$EM_MODEL")"
-    return 3
-  fi
-  if ! same_weights "$id" "$EM_MODEL"; then
-    log "PRECHECK FAIL  :$PORT serves $id, not the main leg $(sig "$EM_MODEL") ($EM_MODEL)"
-    return 3
-  fi
-  accept_line EM "$id" "$(serve_pid)" "resolved now (pre-flight)"
-
-  state=$("$PY" "$LIB/engine.py" busy --host "$HOST" --port "$PORT" --key "$key")
-  case "${state%% *}" in
-    busy)
-      log "PRECHECK FAIL  the engine is not idle ($state) — someone is mid-turn"
+  # ONE ASK answers the three questions this gate used to ask in three places: is the
+  # port ours to read, does it serve the main leg, is anyone mid-turn. `plan` is the verb
+  # because nothing here is resolved — a pre-flight refuses a swap that cannot be
+  # planned, and an empty port is such a refusal ("nothing to swap away from") even
+  # though the same empty port is a START at run time.
+  port_check plan "$EM_PROVIDER" "$EM_MODEL"
+  port_log "pre-flight"
+  case "$PORT_DECISION" in
+    proceed) ;;
+    wait)
+      log "PRECHECK FAIL  the engine is not idle — someone is mid-turn ($PORT_REASON)"
       return 4 ;;
-    idle) ;;
+    stand-down)
+      if [ "$PORT_VERDICT" = refused ]; then
+        # The SU3 case, at the gate that runs BEFORE any verb: a live engine holds this
+        # port and our credential is not its credential. It is not "no engine answers",
+        # and the fix is not `up` — `up` is the verb that would drop it.
+        log "PRECHECK FAIL  :$PORT refuses our API key — something IS there and it is not"
+        log "  ours to switch. Fix provider $EM_PROVIDER's key command, or stop what holds"
+        log "  the port by hand: $(em_ctl) status $PORT names the pid."
+        return 3
+      fi
+      if [ -n "$PORT_ID" ]; then
+        log "PRECHECK FAIL  :$PORT serves $PORT_ID, not the main leg $PORT_ASKED_SIG ($EM_MODEL)"
+        return 3
+      fi
+      log "PRECHECK FAIL  no engine answers on $HOST:$PORT — nothing to swap away from"
+      log "  start it first: $(cmd_up "$EM_MODEL")"
+      return 3 ;;
     *)
-      # A status this engine does not answer is not an engine that is busy: a `busy` is the
-      # only word that refuses, anything less is asked and logged, not believed.
-      log "PRECHECK  the engine cannot say whether it is idle ($state) — asked, not assumed" ;;
+      # No decision, no plan: the port was never read (a bad provider, no declaration), and a
+      # swap planned against a port nobody asked is the swap that stops the wrong engine.
+      log "PRECHECK FAIL  pibar could not ask :$PORT what it holds (${PORT_REASON:-no answer})"
+      log "  and it will not plan a swap it cannot read the port for."
+      return 3 ;;
+  esac
+  accept_line EM "$PORT_ID" "$(serve_pid)" "resolved now (pre-flight)"
+
+  case "$PORT_IDLE" in
+    yes) ;;
+    *)
+      # `no` cannot reach here: a busy port answers `wait` above, and `busy` is the only
+      # word that refuses. A status this engine does not answer is not an engine that is
+      # busy, so anything less is asked and logged, not believed — and a `refused` liveness
+      # read lands here too, which is NOT a second refusal: the id read is the read that
+      # resolves the switch, and it answered `id` or this gate has already stood down.
+      log "PRECHECK  the engine cannot say whether it is idle ($PORT_IDLE) — asked, not assumed" ;;
   esac
 
   sessions=$(live_sessions | tr '\n' ' ')
@@ -809,7 +832,7 @@ box_preflight() { # read-only; refuses before anything is stopped
     return 5
   fi
 
-  log "PRECHECK  ok — EM $PROVIDER/$id on :$PORT, idle, one session"
+  log "PRECHECK  ok — EM $PROVIDER/$PORT_ID on :$PORT, idle, one session"
   return 0
 }
 
@@ -820,56 +843,48 @@ box_preflight() { # read-only; refuses before anything is stopped
 # the box's own port mid-swap, so its gates are the ones `run` already asks after `up`.
 #
 # Three questions, and the third is asked rather than assumed: `idle if it can say so` — an
-# engine with no /status is not an engine that is busy, and an engine that says busy is a leg
-# that must not be launched on top of someone's turn.
+# engine with no /status is not an engine that is busy. And a busy ED is NOT a refused leg:
+# `admission.waiting` and `scheduler.queued` count requests that are WAITING, so a leg aimed
+# at a busy ED queues behind the turn and answers later. That is slower, which is normal
+# concurrency on a shared engine, and it is logged, not refused — unlike the swap, where
+# `stop` DROPS the mid-turn session instead of making it wait.
 LEG_ID=""
 leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with the reason logged
-  local host="$1" port="$2" provider="$3" asked="$4" key id state
+  local host="$1" port="$2" provider="$3" asked="$4" ed_pid_now=""
   LEG_ID=""
-  key=$(key_of "$provider")
-  if [ -z "$key" ]; then
-    log "LEG-GATE FAIL  no key for provider $provider — its own key command refused (the verdict is above)"
-    return 1
-  fi
-  id=$(served_id "$key" 5 "$host" "$port") || id=""
-  local ed_pid_now=""
-  ed_pid_now=$(ed_pid "$port")
-  if [ -z "$id" ]; then
-    log "LEG-GATE FAIL  no door answers with an id on $host:$port — /api/status, /status, /v1/models (provider $provider)"
-    log "  pibar does not START ED. On a \`stop\` or \`none\` leg ED's owner starts it, and a leg"
-    log "  typed against a port nobody answers is a leg that fails in the pane instead of here."
-    return 1
-  fi
-  if [ "$id" != "$asked" ]; then
-    # A provider that declares exactly one model has exactly one answer — the served row IS the
-    # model, and the family matcher has nothing to judge. "single-model" sigs to `other/?`:
-    # that was a refusal-by-matcher, not a verdict about the engine. Nothing else is judged on
-    # the declaration alone; the rest of the matcher is unchanged.
-    if [ "$("$PY" "$LIB/leg.py" models --provider "$provider" --file "$MODELS_JSON" 2>/dev/null | wc -l | tr -d ' ')" = 1 ]; then
-      log "LEG-GATE  $host:$port answers $id — single-model provider $provider confirms on the served row"
-    else
-      # VERBATIM first — one socket, one id, no matcher in between — and only then the family/quant
-      # signature, which is Splash's (`sig()` knows two families). A side that sigs to `other/…`
-      # is a pair the matcher CANNOT judge, and refusing there is the leg refused for its own
-      # existence; the hole is said out loud instead of widened into a gate.
-      if [ "$(sig "$id" | cut -d/ -f1)" = other ] || [ "$(sig "$asked" | cut -d/ -f1)" = other ]; then
-        log "LEG-GATE  $host:$port answers $id, asked $asked — the identity matcher cannot tell"
-      elif ! same_weights "$id" "$asked"; then
-        log "LEG-GATE FAIL  $host:$port answers $id, not the delegate leg $asked"
-        return 1
+  port_check leg "$provider" "$asked" "$host" "$port"
+  port_log "leg-gate $host:$port"
+  if [ "$PORT_DECISION" != proceed ]; then
+    if [ "$PORT_VERDICT" = refused ]; then
+      if [ -z "$PORT_ID" ]; then
+        log "LEG-GATE FAIL  no key for provider $provider — its own key command refused (the verdict is above)"
+      else
+        # SU3: the port is live and it is not ours. A leg aimed at it would run against
+        # weights this box cannot even name, and the fix is a key, not a verb.
+        log "LEG-GATE FAIL  $host:$port refuses our API key — something IS there and it is not"
+        log "  ours to aim a leg at. Fix provider $provider's key command; pibar starts no engine here."
       fi
+    elif [ "$PORT_VERDICT" = id ]; then
+      log "LEG-GATE FAIL  $host:$port answers $PORT_ID, not the delegate leg $asked"
+    elif [ "$PORT_VERDICT" = unanswered ]; then
+      log "LEG-GATE FAIL  no door answers with an id on $host:$port — /api/status, /status, /v1/models (provider $provider)"
+      log "  pibar does not START ED. On a \`stop\` or \`none\` leg ED's owner starts it, and a leg"
+      log "  typed against a port nobody answers is a leg that fails in the pane instead of here."
+    else
+      # The port was never asked: a bad provider name, no declaration. That is not "nobody
+      # home", and saying so is the whole of SU3 at this gate.
+      log "LEG-GATE FAIL  pibar could not ask $host:$port what it holds (${PORT_REASON:-no answer})"
     fi
+    return 1
   fi
-  state=$("$PY" "$LIB/engine.py" busy --host "$host" --port "$port" --key "$key")
-  case "${state%% *}" in
-    busy)
-      log "LEG-GATE FAIL  $host:$port is not idle ($state) — someone is mid-turn on ED"
-      return 1 ;;
-    idle) ;;
-    *) log "LEG-GATE  $host:$port cannot say whether it is idle ($state) — asked, not assumed" ;;
+  ed_pid_now=$(ed_pid "$port")
+  case "$PORT_IDLE" in
+    no)  log "LEG-GATE  $host:$port is mid-turn ($PORT_REASON) — the leg queues behind it: slower, not refused" ;;
+    yes) ;;
+    *)   log "LEG-GATE  $host:$port cannot say whether it is idle ($PORT_IDLE) — asked, not assumed" ;;
   esac
-  LEG_ID="$id"
-  accept_line ED "$id" "${ed_pid_now:-?}" "resolved on ED's own triple $host:$port" "$host" "$port"
+  LEG_ID="$PORT_ID"
+  accept_line ED "$PORT_ID" "${ed_pid_now:-?}" "resolved on ED's own triple $host:$port" "$host" "$port"
   return 0
 }
 
@@ -1502,17 +1517,27 @@ restore_em() {
 # box's port is probed and its id compared with the one `ask` recorded, and the only verb is the
 # one that proves the question — a read.
 restore_em_none() {
-  local key id asked
-  key=$(key_of "$EM_PROVIDER")
-  id=$(served_id "$key" 5) || id=""
+  local asked id
+  # A `none` leg drives NO verb, so this is a report, not a decision: what the authority
+  # answers here is a fact for the operator, and the one thing it must not do is call a
+  # refusal "down" — a port that answers and says `no` is not an empty port.
   asked=$(st engine.em.model)
-  if [ -z "$id" ]; then
+  port_check report "$EM_PROVIDER" "$asked"
+  port_log "restore none"
+  if [ "$PORT_VERDICT" = refused ]; then
+    log ":$PORT refuses our API key — and this was a \`none\` leg: pibar stopped nothing and"
+    log "  started nothing. What serves there is not ours to read; \`$(em_ctl) status $PORT\`"
+    log "  names the pid, and the fix is provider $EM_PROVIDER's key command, not a verb."
+    return 1
+  fi
+  if [ "$PORT_VERDICT" != id ]; then
     # The one outcome Decided 9 calls unacceptable, in those words — and said as the box's
     # problem rather than pibar's, because on this transition pibar touched nothing.
     log "EM IS DOWN on :$PORT — and this was a \`none\` leg: pibar stopped nothing and started nothing"
     log "  start it by hand: $(cmd_up "$EM_MODEL")"
     return 1
   fi
+  id="$PORT_ID"
   if [ -n "$asked" ] && [ "$id" != "$asked" ]; then
     log ":$PORT answers $id where \`ask\` recorded $asked — something swapped the box's engine"
     log "  while this leg ran elsewhere. Not mine to fix on a \`none\` leg: pibar drives no verb here."
@@ -1523,34 +1548,58 @@ restore_em_none() {
 }
 
 restore_em_restart() {
-  local key id t0
+  local id t0
   t0=$(now)
-  key=$(key_of "$EM_PROVIDER")
-  id=$(served_id "$key" 5) || id=""
-  if same_weights "$id" "$EM_MODEL"; then
-    log "EM is already up on the main leg: $EM_PROVIDER:$PORT serving $id"
-    accept_line EM "$id" "$(serve_pid)" "restored"
-    st_set "engine.em.model=$id"
-    return 0
-  fi
-  if [ -n "$id" ] && ! same_weights "$id" "$ED_MODEL"; then
-    # Neither leg pibar knows about. The first live test killed the operator's hand-started
-    # server here, on the theory that "not EM" means "mine to replace". It does not.
-    log ":$PORT serves $id — neither the main leg nor the delegate leg pibar loaded."
-    log "  NOT MINE TO STOP. If you want the main leg: $(cmd_restart "$EM_MODEL")"
-    return 1
-  fi
-  [ -n "$id" ] && log ":$PORT answers $(sig "$id") ($id), not the main leg — restarting"
-  if [ -n "$id" ]; then
+  # `start` is the verb being resolved, and `--replacing` names the weights this exit rule
+  # is PAID to replace: the delegate's. Anything else standing there is a stranger, and a
+  # REFUSAL is a stranger that will not even say its name — the case that used to read as
+  # "nothing home" and answer it with `up`.
+  port_check start "$EM_PROVIDER" "$EM_MODEL" "" "" "$ED_MODEL"
+  port_log "restore"
+  case "$PORT_DECISION" in
+    already-up)
+      log "EM is already up on the main leg: $EM_PROVIDER:$PORT serving $PORT_ID"
+      accept_line EM "$PORT_ID" "$(serve_pid)" "restored"
+      st_set "engine.em.model=$PORT_ID"
+      return 0 ;;
+    stand-down)
+      if [ "$PORT_VERDICT" = refused ]; then
+        log ":$PORT refuses our API key — something IS there and it is not ours to replace."
+        log "  NOT MINE TO STOP. Fix provider $EM_PROVIDER's key command, or stop what holds"
+        log "  the port by hand: $(em_ctl) status $PORT names the pid."
+      else
+        # Neither leg pibar knows about. The first live test killed the operator's hand-started
+        # server here, on the theory that "not EM" means "mine to replace". It does not.
+        log ":$PORT serves $PORT_ID — neither the main leg nor the delegate leg pibar loaded."
+        log "  NOT MINE TO STOP. If you want the main leg: $(cmd_restart "$EM_MODEL")"
+      fi
+      return 1 ;;
+    proceed-start) ;;
+    *)
+      # No decision, no verb. A bad call (an undeclared provider, no models.json) means the
+      # port was never ASKED, and `up`-ing a port nobody read is how an engine gets replaced
+      # by a guess.
+      log "EM IS NOT RESTORED: pibar could not ask :$PORT what it holds (${PORT_REASON:-no answer})"
+      log "  and it will not start a server on a port it has not read. The box is yours:"
+      log "  $(cmd_up "$EM_MODEL")"
+      return 1 ;;
+  esac
+  # proceed-start: the port is empty, or holds the delegate weights this rule replaces.
+  id="$PORT_ID"
+  if [ "$PORT_VERDICT" = id ]; then
+    log ":$PORT answers $PORT_SIG ($id), not the main leg — restarting"
     run_cmd "restart EM" "$(cmd_restart "$EM_MODEL")" || true
   else
     run_cmd "start EM" "$(cmd_up "$EM_MODEL")" || true
   fi
   id=$(wait_ready "$READY_S") || id=""
-  if [ -n "$id" ] && ! same_weights "$id" "$EM_MODEL"; then
-    log "still $(sig "$id") after up — forcing the restart"
-    run_cmd "restart EM" "$(cmd_restart "$EM_MODEL")" || true
-    id=$(wait_ready "$READY_S") || id=""
+  if [ -n "$id" ]; then
+    port_check report "$EM_PROVIDER" "$EM_MODEL"
+    if [ "$PORT_MATCH_STRICT" != yes ]; then
+      log "still $PORT_SIG after up — forcing the restart"
+      run_cmd "restart EM" "$(cmd_restart "$EM_MODEL")" || true
+      id=$(wait_ready "$READY_S") || id=""
+    fi
   fi
   st_set "engine.em.model=${id:-}" "timing.em_ready_s=$(dur "$t0")"
   if [ -n "$id" ]; then
@@ -1771,27 +1820,56 @@ cmd_run() {
   esac
 }
 
+# THE RULE BOTH SWITCH PATHS APPLY BEFORE THEIR FIRST VERB, in one function instead of two
+# byte-identical copies. `restart` and `stop` both drop the resident weights and every
+# session on them, so both ask the same question of the same authority — and the answer that
+# used to be missing is the one SU3 names: a REFUSAL is not an empty port. An empty port
+# means there is nothing here to stop and the `up` that follows is a START; a refusal means
+# something IS here, will not show us its name, and is the hand-started engine this whole
+# pre-flight exists to keep standing.
+swap_preflight() { # the verb being resolved, for the log
+  local rc=0
+  port_check "$1" "$EM_PROVIDER" "$EM_MODEL" || rc=$?
+  port_log "pre-flight ($1)"
+  [ "$rc" = 0 ] && return 0
+  case "$PORT_DECISION" in
+    wait)
+      log ":$PORT has a turn in flight — stopping it would drop that session, not delay it."
+      log "  Standing down before any verb of mine; the exit rule decides what the port gets next." ;;
+    stand-down)
+      if [ "$PORT_VERDICT" = refused ]; then
+        log ":$PORT refuses our API key — something IS there and it is NOT MINE TO STOP."
+        log "  Standing down before any verb of mine; the exit rule decides what the port gets next."
+      else
+        # Round 2: this line must not claim `NOT MINE TO STOP` for the delegate weights, which
+        # the exit rule DOES replace. The exit rule says which of the two it is doing.
+        log ":$PORT now serves ${PORT_ID:-nothing} — not the main leg pre-flight checked. Standing down"
+        log "  before any verb of mine; the exit rule decides what the port gets next."
+      fi ;;
+    *)
+      # No decision, no verb: the port was never read, and a swap that cannot ask what it is
+      # about to stop is exactly the swap that stops the wrong thing.
+      log "cannot ask :$PORT what it holds (${PORT_REASON:-no answer}) — standing down before"
+      log "  any verb of mine; the exit rule decides what the port gets next." ;;
+  esac
+  exit_rule "port not the main leg" failed
+  return 1
+}
+
 # The `restart` transition: today's swap, VERB FOR VERB — stop EM, wait for the RAM, load ED on
 # the same port, run the leg, stop ED, restore EM. It is a function now so that both non-swap
 # transitions can share the lease and the handoff boundary above it, and because a pinned verb
 # sequence (tests/transition.test.mjs) is the one thing standing between a future edit and a
-# live swap whose shape changed on nobody's purpose. Not one line of this body was edited.
+# live swap whose shape changed on nobody's purpose. SU3 changed one thing in this body: the
+# pre-flight below its first verb now stands down on a refusal, which is the one verdict it
+# used to read as "nothing home". Every other verb of the swap is untouched.
 run_restart_leg() {
   local id t0
 
   # The pre-flight ran in `ask`; the port may have changed hands since. `stop` is the
   # first verb, and stopping a hand-started engine is the harm the operator took — so the
   # same rule `restore_em` applies is applied here, before the verb rather than after.
-  local swap_id
-  swap_id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || swap_id=""
-  if [ -n "$swap_id" ] && ! same_weights "$swap_id" "$EM_MODEL"; then
-    # Round 2: this line must not claim `NOT MINE TO STOP` for the delegate weights, which
-    # the exit rule DOES replace. The exit rule says which of the two it is doing.
-    log ":$PORT now serves $swap_id — not the main leg pre-flight checked. Standing down"
-    log "  before any verb of mine; the exit rule decides what the port gets next."
-    exit_rule "port not the main leg" failed
-    return 1
-  fi
+  swap_preflight restart || return 1
 
   # --- EM down -------------------------------------------------------------
   t0=$(now)
@@ -1823,7 +1901,6 @@ run_restart_leg() {
     log "  ! could not declare the unattended window — the guard keeps its default grace"
   lease_renew
   run_cmd "start ED" "$(cmd_up "$ED_MODEL")" || { exit_rule "ED start failed"; return 1; }
-  key=$(key_of "$ED_PROVIDER")
   id=$(wait_ready "$READY_S" "$ED_PROVIDER") || id=""
   if [ -z "$id" ]; then
     log "ED never answered on :$PORT within ${READY_S} s"
@@ -1834,7 +1911,8 @@ run_restart_leg() {
     "engine.ed.resolved_from=/v1/models"
   st_phase ed_ready
   accept_line ED "$id" "$(serve_pid)" "resolved after ready"
-  if same_weights "$id" "$EM_MODEL"; then
+  port_check report "$ED_PROVIDER" "$EM_MODEL"
+  if [ "$PORT_MATCH_STRICT" = yes ]; then
     log "ED came up on the MAIN leg weights — MODEL did not reach the server"
     exit_rule "ED served the wrong weights"
     return 1
@@ -1884,7 +1962,7 @@ run_restart_leg() {
 # `stop` moves the EM side of the box (the same stop verb the restart path drives), `none`
 # touches nothing at all.
 run_quiet_leg() { # stop | none
-  local how="$1" ed_host ed_port ed_provider ed_asked id rc=0 leg_rc=0 leg_t0 t0 swap_id
+  local how="$1" ed_host ed_port ed_provider ed_asked id rc=0 leg_rc=0 leg_t0 t0
   ed_host=$(st engine.ed.host);         [ -n "$ed_host" ]     || ed_host="$HOST"
   ed_port=$(st engine.ed.port);         [ -n "$ed_port" ]     || ed_port="$PORT"
   ed_provider=$(st engine.ed.provider); [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
@@ -1892,16 +1970,10 @@ run_quiet_leg() { # stop | none
   log "leg  $how — ED $ed_provider/$ed_asked @ $ed_host:$ed_port; EM $EM_PROVIDER on $HOST:$PORT"
 
   # `stop` only: the port may have changed hands since `ask` — the same rule `run_restart_leg`
-  # applies before its first verb. `none` issues no verb and stands on no port, so it never
-  # refuses for a drift it does not care about.
+  # applies before its first verb, from the same function. `none` issues no verb and stands on
+  # no port, so it never refuses for a drift it does not care about.
   if [ "$how" = stop ]; then
-    swap_id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || swap_id=""
-    if [ -n "$swap_id" ] && ! same_weights "$swap_id" "$EM_MODEL"; then
-      log ":$PORT now serves $swap_id — not the main leg pre-flight checked. Standing down"
-      log "  before any verb of mine; the exit rule decides what the port gets next."
-      exit_rule "port not the main leg" failed
-      return 1
-    fi
+    swap_preflight stop || return 1
   fi
 
   # ED's own triple, asked AGAIN — and asked BEFORE any verb: `ask` gated it minutes ago and a
@@ -2725,9 +2797,12 @@ cmd_ask() {
   esac
   leg_preflight "$role" "$task" "$handoff" || return $?
 
-  local key id
-  key=$(key_of "$EM_PROVIDER")
-  id=$(served_id "$key" 5) || id=""
+  local id
+  # A report, not a decision: this line tells a human which box the legs are on before
+  # anything runs. What it must not do is print a BLANK where a verdict belongs — a port
+  # that refuses our key used to be logged as an empty id, which reads as "nothing there".
+  port_check report "$EM_PROVIDER" "$EM_MODEL"
+  id="${PORT_ID:-${PORT_VERDICT:-unanswered}}"
   # On `restart` the delegate's id is a PROMISE until `up` has run; on the two non-swap legs ED is
   # already up and `leg_gates` has accepted its real id, and an acceptance line that said
   # "planned" over a resolved one would be the log contradicting the gate above it.
@@ -3294,10 +3369,12 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
   #    SU2 rule pointed at this file. A disagreement is SAID, never silently followed: this
   #    command starts the main session, and starting it on the delegate weights is the
   #    silent wrong leg this schema exists to make impossible.
+  now_id=""
   if [ -n "$EM_PROVIDER" ]; then
-    now_id=$(served_id "$(key_of "$EM_PROVIDER")" 5) || now_id=""
+    port_check report "$EM_PROVIDER" "$MAIN_MODEL"
+    now_id="$PORT_ID"
   else
-    now_id=""
+    PORT_VERDICT=""
   fi
   if [ -z "$MAIN_MODEL" ]; then
     if [ -n "$now_id" ]; then
@@ -3308,10 +3385,15 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
       MAIN_FROM="the SM session's own declaration (\$PI_MODEL)"
     fi
   fi
-  if [ -z "$now_id" ]; then
+  if [ "$PORT_VERDICT" = refused ]; then
+    # SU3, at the line that advises the operator: a refused port is NOT an empty one, and
+    # the advice must never be the verb that drops whatever is standing there.
+    MAIN_WARN=":$PORT refuses our API key — something IS there and it is not the engine this "
+    MAIN_WARN="$MAIN_WARN line names. Not a bring-up: $(em_ctl) status $PORT names the pid."
+  elif [ -z "$now_id" ]; then
     MAIN_WARN=":$PORT answers nothing — the session will not connect."
     [ -n "$EM_MODEL" ] && MAIN_WARN="$MAIN_WARN Bring EM back: $(cmd_up "$EM_MODEL")"
-  elif ! same_weights "$now_id" "$MAIN_MODEL"; then
+  elif [ "$PORT_MATCH_STRICT" != yes ]; then
     MAIN_WARN=":$PORT answers $now_id, not the $MAIN_MODEL this line names — the engine changed since the record was written"
   fi
 }

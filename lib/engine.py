@@ -9,14 +9,44 @@ the first model in whatever list was configured. The release door is retired
 (ST1.b): nothing here releases weights, and no `weights`/`release` verb
 remains. `served-id` and `busy` are the two questions that survive.
 
+THREE VERDICTS, AND THE THIRD IS THE ONE THAT KILLS. (SU3.) A read answers:
+
+  id          the engine spoke and named a model
+  refused     something IS there and our credential is not its credential —
+              a 401/403, or no credential to ask with
+  unanswered  no connection, no model row, a body this file cannot read
+
+`refused` and `unanswered` are DIFFERENT EVENTS and were folded into one empty
+string, which is the SU3 failure: a refusal read as "nobody home" and the
+conductor stopped the hand-started engine standing there. `splash-ctl`'s
+`served_model` is the reference implementation and this file mirrors its codes
+and its words, so one box speaks one verdict vocabulary:
+
+  served-id   0 id (stdout)  |  1 REFUSED      |  2 UNANSWERED
+  busy        0 idle         |  1 busy <detail> |  2 refused | 3 unanswered <reason>
+
+Everything the RESPONSE does is inside the try, including pulling the id out of
+the row: a body that parses but is shaped unexpectedly lands on UNANSWERED, not
+on REFUSED. The mislabel matters — a refusal tells the caller a live engine
+holds this port with the wrong key, when the truth is it said nothing readable.
+
 The API key is passed in, resolved by the caller through `*-ctl key --show`:
 pi resolves a `!command` apiKey at request time and nothing else does, so a
 tool that sends the declaration verbatim authenticates with the command string
-and reports a live engine as unreachable.
+and reports a live engine as unreachable. (`lib/port.py` is the caller that
+resolves it; these verbs take it as an argument and judge nothing.)
+
+WHY THE CLI VERBS STAY: production reads the FUNCTIONS (`read_id`, `read_idle`),
+through the port authority, and nothing in `bin/pibar` shells out here any more.
+The two verbs are kept on purpose — they are where the exit codes ARE the
+contract (a test can pin `1` for a refusal and `2` for an empty port without a
+conductor), and they are the diagnostic a human points at a port to ask which of
+the three verdicts it gives. Delete them and the codes become an implementation
+detail of one caller.
 
 Usage:
   engine.py served-id --host H --port P --key K [--timeout S]
-  engine.py busy      --host H --port P --key K      -> idle | busy <detail> | unknown <reason>
+  engine.py busy      --host H --port P --key K [--timeout S]
 
 There is no `turn` any more: the dummy turn that used to sit in the `running` phase is
 gone, and the leg that replaced it generates through its own session, not through a
@@ -26,7 +56,19 @@ request the conductor makes on its behalf (docs/decisions.md).
 import argparse
 import json
 import sys
+import urllib.error
 import urllib.request
+
+# The three verdicts, spelled the way `splash-ctl` spells them.
+ID, REFUSED, UNANSWERED = "id", "refused", "unanswered"
+
+# `served-id`'s exit codes, mirroring `splash-ctl served_model`.
+EXIT_ID, EXIT_REFUSED, EXIT_UNANSWERED = 0, 1, 2
+# `busy`'s exit codes: its own words, its own numbers, unchanged for `idle`/`busy`.
+EXIT_IDLE, EXIT_BUSY, EXIT_BUSY_REFUSED, EXIT_BUSY_UNANSWERED = 0, 1, 2, 3
+
+# A 403 says the same thing a 401 says about the credential.
+REFUSED_STATUSES = (401, 403)
 
 
 def send(host, port, key, path, timeout=10):
@@ -44,8 +86,22 @@ def request(host, port, key, path, timeout=10):
     return send(host, port, key, path, timeout)[1]
 
 
-def served_id(args):
-    """What the port currently serves, by whatever door the engine speaks.
+def _failure(exc):
+    """(verdict, reason) for one door that did not answer with a body.
+
+    A 401/403 is `refused`: the door is there, it is listening, and it is not
+    ours. Anything else — no listener, a timeout, a body that is not JSON, a 503
+    from a server with nothing loaded — is `unanswered`.
+    """
+    if isinstance(exc, urllib.error.HTTPError) and exc.code in REFUSED_STATUSES:
+        return REFUSED, f"{exc.code} {exc.reason} on the read"
+    if isinstance(exc, urllib.error.HTTPError):
+        return UNANSWERED, f"{exc.code} {exc.reason} on the read"
+    return UNANSWERED, f"no answer ({type(exc).__name__})"
+
+
+def read_id(host, port, key, timeout=10):
+    """What the port serves: (verdict, id, reason).
 
     The doors are probed in order, because pibar has no family table — an
     engine has no declared "this is my shape". The first that answers with an
@@ -62,39 +118,89 @@ def served_id(args):
     multi-model engine it lists every registered model, so its first row is the
     first registration, not the loaded one, and the leg in the record would carry
     an id nobody serves.
+
+    A door that 404s is NO DOOR and the next one is asked; a door that answers
+    with an id ENDS the probe, even if another door refused — an id is a read,
+    and SU3 is about what a read may resolve. Only when no door produced an id
+    does a refusal decide the verdict, and only when nothing refused is the
+    answer `unanswered`.
     """
+    refused = ""
+    last = UNANSWERED, "no door answered"
     for path, pick in (("/api/status", "loaded_models"), ("/status", "instance")):
         try:
-            data = request(args.host, args.port, args.key, path, timeout=args.timeout)
-        except Exception:  # noqa: BLE001 - no door and no engine are one answer
+            data = request(host, port, key, path, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - the verdict IS the exception's identity
+            verdict, reason = _failure(exc)
+            if verdict == REFUSED and not refused:
+                refused = f"{reason} ({path})"
+            last = (verdict, f"{reason} ({path})")
             continue
         if not isinstance(data, dict):
+            last = (UNANSWERED, f"{path} answered a body that is not an object")
             continue
         if pick == "loaded_models":
             ids = data.get("loaded_models")
-            if isinstance(ids, list) and ids:
-                first = ids[0]
-                if isinstance(first, str) and first:
-                    return first
-        elif pick == "instance":
+            if isinstance(ids, list) and ids and isinstance(ids[0], str) and ids[0]:
+                return ID, ids[0], ""
+            last = (UNANSWERED, f"{path} answered no loaded model row")
+        else:
             inst = data.get("instance")
-            if isinstance(inst, dict):
-                model = inst.get("model")
-                if isinstance(model, str) and model:
-                    return model
-    data = request(args.host, args.port, args.key, "/v1/models", timeout=args.timeout)
-    rows = data.get("data") or []
-    if not rows:
-        raise RuntimeError("no model row")
-    return rows[0].get("id") or ""
+            model = inst.get("model") if isinstance(inst, dict) else None
+            if isinstance(model, str) and model:
+                return ID, model, ""
+            last = (UNANSWERED, f"{path} answered no instance model")
+    try:
+        data = request(host, port, key, "/v1/models", timeout=timeout)
+    except Exception as exc:  # noqa: BLE001 - the floor's verdict is the exception's identity
+        verdict, reason = _failure(exc)
+        if verdict == REFUSED and refused:
+            return REFUSED, "", refused
+        if verdict == REFUSED:
+            return REFUSED, "", f"{reason} (/v1/models)"
+        if refused:
+            return REFUSED, "", refused
+        return UNANSWERED, "", f"{reason} (/v1/models)"
+    rows = data.get("data") if isinstance(data, dict) else None
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and rows[0].get("id"):
+        return ID, str(rows[0]["id"]), ""
+    if refused:
+        return REFUSED, "", refused
+    return UNANSWERED, "", "no model row on /v1/models"
+
+
+def read_idle(host, port, key, timeout=10):
+    """Is anyone mid-request: (verdict, detail). See `cmd_busy`."""
+    try:
+        status = request(host, port, key, "/status", timeout=timeout)
+    except Exception as exc:  # noqa: BLE001 - the verdict IS the exception's identity
+        verdict, reason = _failure(exc)
+        return (REFUSED if verdict == REFUSED else UNANSWERED), reason
+    if not isinstance(status, dict):
+        return UNANSWERED, "/status answered a body that is not an object"
+    active = status.get("active_requests")
+    admission = status.get("admission")
+    scheduler = status.get("scheduler")
+    if not isinstance(active, list) and not isinstance(admission, dict) and not isinstance(scheduler, dict):
+        return UNANSWERED, "/status said nothing about requests"
+    active = active if isinstance(active, list) else []
+    admission = admission if isinstance(admission, dict) else {}
+    scheduler = scheduler if isinstance(scheduler, dict) else {}
+    waiting = int(admission.get("waiting") or 0)
+    queued = int(scheduler.get("queued") or 0)
+    if active or waiting or queued:
+        return "busy", f"active={len(active)} waiting={waiting} queued={queued}"
+    return "idle", ""
 
 
 def cmd_served_id(args):
-    try:
-        sys.stdout.write(served_id(args))
-    except Exception:  # noqa: BLE001 - not up yet is the normal answer here
-        return 1
-    return 0
+    verdict, ident, reason = read_id(args.host, args.port, args.key, timeout=args.timeout)
+    if verdict == ID:
+        sys.stdout.write(ident)
+        return EXIT_ID
+    if reason:
+        sys.stderr.write(reason + "\n")
+    return EXIT_REFUSED if verdict == REFUSED else EXIT_UNANSWERED
 
 
 def cmd_busy(args):
@@ -102,35 +208,32 @@ def cmd_busy(args):
     another session's turn, and stopping a server under a live request is the
     failure this gate exists to prevent.
 
-    Three answers, never two: `idle` (the engine speaks and says nothing is in service),
-    `busy <reason>` (the engine speaks and something is), and `unknown <reason>` (the
-    engine does not answer /status, or answers a body that does not speak about requests).
-    A `unknown` is NOT a busy — an engine with no status door is not an engine that is
-    busy — so callers refuse only on the `busy` word."""
-    try:
-        status = request(args.host, args.port, args.key, "/status", timeout=args.timeout)
-    except Exception as exc:  # noqa: BLE001 - no door and no engine are one answer to this verb
-        print(f"unknown no-status ({type(exc).__name__})")
-        return 3
-    if not isinstance(status, dict):
-        print("unknown no-requests-block")
-        return 3
-    active = status.get("active_requests")
-    admission = status.get("admission")
-    scheduler = status.get("scheduler")
-    if not isinstance(active, list) and not isinstance(admission, dict) and not isinstance(scheduler, dict):
-        print("unknown no-requests-block")
-        return 3
-    active = active if isinstance(active, list) else []
-    admission = admission if isinstance(admission, dict) else {}
-    scheduler = scheduler if isinstance(scheduler, dict) else {}
-    waiting = int(admission.get("waiting") or 0)
-    queued = int(scheduler.get("queued") or 0)
-    if active or waiting or queued:
-        print(f"busy active={len(active)} waiting={waiting} queued={queued}")
-        return 1
-    print("idle")
-    return 0
+    Four answers, and the last two are NOT the third: `idle` (the engine speaks
+    and says nothing is in service), `busy <detail>` (the engine speaks and
+    something is), `refused` (the port is there and will not show us its
+    `/status` — our credential is not its credential), and `unanswered <reason>`
+    (no connection, or a body that does not speak about requests).
+
+    The CONSUMERS set the policy, not this file, and both of them keep the rule
+    they had: only the word `busy` refuses a swap, because an engine that cannot
+    say is not an engine that is busy. A `refused` here is a fact for the log,
+    not a second refusal — the read that resolves the switch is the ID read, and
+    a refused id already stood the switch down (SU3). What changed is the word:
+    a 401 used to print `unknown no-status (HTTPError)`, which read as "this
+    engine has no status door" when the truth was "someone else's engine is
+    answering this port"."""
+    verdict, detail = read_idle(args.host, args.port, args.key, timeout=args.timeout)
+    if verdict == "idle":
+        print("idle")
+        return EXIT_IDLE
+    if verdict == "busy":
+        print(f"busy {detail}")
+        return EXIT_BUSY
+    if verdict == REFUSED:
+        print(f"{REFUSED} {detail}")
+        return EXIT_BUSY_REFUSED
+    print(f"{UNANSWERED} {detail}")
+    return EXIT_BUSY_UNANSWERED
 
 
 def main(argv=None):

@@ -1,5 +1,5 @@
 /**
- * PM1.d — the quirks: the matcher is per-provider, `busy` keeps only the `busy` refusal,
+ * PM1.d — the quirks: the matcher is per-provider, `busy` refuses only the verbs that drop
  * and the bystander refusal is gone — a live unrelated port is never a refusal.
  *
  * The gate is the PM1.d row's own four cases, plus one half the row leaves lying in the seat:
@@ -200,12 +200,15 @@ test("a single-model provider confirms on the served row, not on a family matche
   // The served id sigs to nothing the family matcher knows — and must not, because the
   // provider declares exactly one model: the served row IS the model, and the matcher
   // has nothing to judge. The refusal-by-matcher this replaces is the leg refused for
-  // its own existence.
+  // its own existence. The matcher lives in `lib/port.py` now, so the pin is the field
+  // it prints, not a sentence the shell wrote about it.
   serve(edLocalPort, "totally-other-id");
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, asked.stderr);
-  assert.match(readLog(requestId(asked.stdout)),
-               /LEG-GATE  127\.0\.0\.1:\d+ answers totally-other-id — single-model provider Local27B confirms on the served row/);
+  const log = readLog(requestId(asked.stdout));
+  assert.match(log, /leg-gate 127\.0\.0\.1:\d+.*match=single/,
+               `the authority did not name the single-model answer:\n${log}`);
+  assert.match(log, /decision=proceed/);
 });
 
 test("a multi-model provider still refuses a mismatched id, family-match for family-match", async () => {
@@ -221,24 +224,33 @@ test("a multi-model provider still refuses a mismatched id, family-match for fam
 
 // ---------------------------------------------------------------- busy
 
-test("an engine with no status door is allowed, with the unknown logged", async () => {
+test("an engine with no status door is allowed, with the unanswered logged", async () => {
   // /status answers 404 and /v1/models answers — the shape of an engine with no door. The
   // models route finds its id, the busy probe finds nothing to say, and the gate accepts
   // with the reason in the log: an engine that cannot say whether it is idle is not an
-  // engine that is busy.
+  // engine that is busy. The WORD is `unanswered`, not the old `unknown`: one vocabulary
+  // for "this read did not answer" across the reads, so a log line cannot be read as the
+  // other non-answer, `refused`.
   writeFileSync(join(stateDir, `no-status-${edLocalPort}`), "x");
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, asked.stderr);
   assert.match(readLog(requestId(asked.stdout)),
-               new RegExp(`LEG-GATE  127\\.0\\.0\\.1:${edLocalPort} cannot say whether it is idle \\(unknown no-status`));
+               new RegExp(`LEG-GATE  127\\.0\\.0\\.1:${edLocalPort} cannot say whether it is idle \\(unanswered\\)`));
 });
 
-test("a genuinely busy engine is still refused", async () => {
+test("a busy ED is a warning, not a refusal: the leg queues behind the turn", async () => {
+  // `admission.waiting` and `scheduler.queued` count requests that are WAITING, so a busy
+  // ED is normal concurrency on a shared engine: this leg waits its turn and answers later.
+  // The asymmetry is deliberate and pinned the other way in `transition.test.mjs`: the
+  // SWAP refuses a busy EM, because `stop` does not make a mid-turn session wait — it drops
+  // the weights under it.
   writeFileSync(join(stateDir, `busy-${edLocalPort}`), "one request in service");
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
-  assert.equal(asked.status, 1, `a busy ED was accepted: ${asked.stdout}${asked.stderr}`);
-  assert.match(readLog(requestId(asked.stdout)),
-               new RegExp(`LEG-GATE FAIL  127\\.0\\.0\\.1:${edLocalPort} is not idle`));
+  assert.equal(asked.status, 0, `a busy ED was refused: ${asked.stdout}${asked.stderr}`);
+  const log = readLog(requestId(asked.stdout));
+  assert.match(log, new RegExp(`LEG-GATE  127\\.0\\.0\\.1:${edLocalPort} is mid-turn`),
+               `the busy ED did not say so in the log:\n${log}`);
+  assert.match(log, /queues behind it/);
 });
 
 // ---------------------------------------------------------------- needs, not bystanders

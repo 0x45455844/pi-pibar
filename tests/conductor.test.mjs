@@ -1496,9 +1496,16 @@ test("run refuses a hand-edited record naming an EM the declaration does not dec
   const r = await pibar(["run", id]);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout + r.stderr, /not drivable/);
-  // The refusal fires before any verb; the exit rule's Decided 9 path probes EM, cannot
-  // (it is unkeyable), and re-asserts it stands — a no-op `up`, never a stop.
-  assert.deepEqual(swapVerbs(), ["up"], "the exit rule re-asserts EM's stand, never a stop");
+  // SU3 changed this row. The exit rule used to PROBE EM, fail to (the provider is
+  // unkeyable), and re-assert its stand with a no-op `up` — but a port that could not be
+  // read is not a port proven empty, and `up` is the verb that replaces whatever is standing
+  // there. A read that could not be made resolves no verb, so the exit rule now says it
+  // cannot ask and issues NOTHING. Nothing was stopped either: the run refused before its
+  // first verb, so the box keeps whatever engine it had.
+  assert.deepEqual(swapVerbs(), [],
+    "an unreadable port was `up`-ed anyway — a read that could not be made resolves no verb");
+  assert.match(r.stdout + r.stderr, /could not ask/,
+                "the exit rule did not say that the port was unreadable");
 });
 
 test("run refuses when no record or session names an EM — no engine verb runs", async () => {

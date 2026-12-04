@@ -57,7 +57,7 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
 1. **EM stops clean, cache survives, EM restarts through the same verbs.** The restart path's
    four verbs (`stop`, `up`, `stop`, `up`) are the honest interface: a clean stop frees the
    weights and leaves the persistent cache, `up` re-reads them on the way back, and the exit
-   rule proves EM with `served_id` + `same_weights`, not with a probe of a route that lies.
+   rule proves EM with `port_check` (`lib/port.py`), not with a probe of a route that lies.
    EM is the box's own engine end to end — no release, no `weights` block in `/status`, no
    probed door. The stop verb is the whole answer to "how does EM get out of ED's way".
 2. **ED answers on its own recorded triple, and pibar starts nothing there.** The leg is gated
@@ -67,7 +67,7 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
 3. **`/v1/models` is served by the frontend from app config, not by the engine**
    (`server.py:598` `_models()`). It answers with the app's config echo — a row that may not
    reflect what is resident. So "the port answers" and "the weights are resident" are two
-   different questions, and the exit rule proves EM with `served_id` + `same_weights`, which
+   different questions, and the exit rule proves EM with `port_check` (`lib/port.py`), which
    is what the exit rule does today. `/api/status` and `/status` answer the resident set; the
    models route is the floor, not the proof.
 
@@ -79,12 +79,13 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
 | record | `ask` writes both triples | `ask` also writes `engine.em.transition`. It rides in on `state.py new` (the base), so `WRITERS` needs no entry — the base is written once by `ask` and never passes `check_write` |
 | preflight | one `preflight` `bin/pibar:508` | split: **box-gates** (engine binary, EM live and serving the main leg, one live session, EM idle) run for `restart` **and `stop`** — a leg that stops EM stops the engine under every one of those gates; **leg-gates** (ED answers, id matches, idle *if it can say so*) run for every leg that is not `restart` |
 | run | refuses a record whose legs are not both `$PROVIDER` `bin/pibar:1046-1058` | branches on `engine.em.transition`. `restart` keeps the existing sequence untouched; `stop` = EM stop → ED gates re-checked → leg → exit; `none` = ED gates → leg → exit |
-| exit rule | `restore_em` `bin/pibar:925` hardcodes "EM is a splash engine on `$PORT` that I stopped" | reads `engine.em.transition`: `restart` → the existing path; `stop` → the same restore verb, proven with `served_id` + `same_weights`; `none` → prove nothing was touched and issue nothing |
+| exit rule | `restore_em` `bin/pibar:925` hardcodes "EM is a splash engine on `$PORT` that I stopped" | reads `engine.em.transition`: `restart` → the existing path; `stop` → the same restore verb, proven with `port_check start`; `none` → prove nothing was touched and issue nothing |
 
 ## Hazards the implementing session must not walk into
 
-- **`$HOST`/`$PORT` are the box's, not the leg's.** `served_id`, `wait_ready`, `em_standing`,
-  `accept_line` and `serve_pid` all read the globals. A `stop` or `none` leg must probe **ED's
+- **`$HOST`/`$PORT` are the box's, not the leg's.** `port_check`, `wait_ready`, `em_standing`,
+  `accept_line` and `serve_pid` all read the globals (a caller passes ED's recorded triple to
+  `port_check` explicitly, which is the seam PM1.c opened). A `stop` or `none` leg must probe **ED's
   recorded triple**; a leg keyed from provider X and probed on `$HOST:$PORT` is the split-brain
   `bin/pibar:135` names. This is the actual fix, not the branch.
 - **The port may have changed hands between `ask` and `run`.** `run` re-checks EM at the start,

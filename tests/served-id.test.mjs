@@ -13,6 +13,14 @@
  *
  * The fake's /api/status route is behind a marker file (no api-status, no route),
  * because an engine without it answers 404, and 404 silence is the floor's own case.
+ *
+ * SU3 — THE THREE VERDICTS, AND THE CODES ARE THE CONTRACT. `id` answers 0 with the
+ * id on stdout; `refused` answers 1 (something IS there and our credential is not its
+ * credential); `unanswered` answers 2 (no connection, no model row, nothing readable).
+ * The codes mirror `splash-ctl served_model`, the reference implementation, so one box
+ * speaks one vocabulary. The two non-zero codes are DIFFERENT EVENTS and the whole of
+ * SU3 is that a caller may not read the first as the second: a refusal is a live
+ * engine holding the port, and stopping it is the operator's harm.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -47,11 +55,11 @@ const teardown = (stateDir, server) => {
   rmSync(stateDir, { recursive: true, force: true });
 };
 
-const probe = (port, stateDir) =>
+const probe = (port, stateDir, key = "fakekey") =>
   new Promise((done, fail) => {
     const child = spawn(PY, [ENGINE, "served-id",
                             "--host", "127.0.0.1", "--port", String(port),
-                            "--key", "fakekey", "--timeout", "3"]);
+                            "--key", key, "--timeout", "3"]);
     let stdout = "";
     child.stdout.on("data", (c) => { stdout += c; });
     child.stderr.on("data", () => {});
@@ -91,11 +99,36 @@ test("/v1/models is the floor — a no-door engine still answers with its first 
   } finally { teardown(stateDir, server); }
 });
 
-test("an engine nothing serves answers nothing, exit 1, the honest failure", async () => {
+test("a port that answers nothing is UNANSWERED, exit 2 — not a refusal", async () => {
   const { stateDir, server, port } = await setup();
   try {
     const r = await probe(port, stateDir);
-    assert.equal(r.status, 1, `a dead port is answered, not pinned: ${r.stdout}`);
+    assert.equal(r.status, 2, `an empty port is UNANSWERED, the verdict that may resolve a start: ${r.stdout}`);
+    assert.equal(r.stdout, "");
+  } finally { teardown(stateDir, server); }
+});
+
+test("a wrong key is REFUSED, exit 1 — a different code from an empty port", async () => {
+  const { stateDir, server, port } = await setup();
+  try {
+    serve(server, stateDir); // the engine is UP and serving; only the credential is wrong
+    const r = await probe(port, stateDir, "someone-elses-key");
+    assert.equal(r.status, 1, `a refusal must not read as an empty port: ${r.stdout}`);
+    assert.equal(r.stdout, "", "a refusal prints no id — stdout is the value channel");
+  } finally { teardown(stateDir, server); }
+});
+
+test("a foreign key is REFUSED even with the key we were given", async () => {
+  // The shape the operator took: a server started by hand, or one launched before its
+  // key file existed. The port answers, our bearer is right by our own ledger, and the
+  // engine still says no. That is `refused`, and it is the verdict that must never
+  // resolve a switch verb (the swap fixture in `refused-port.test.mjs` pins the verb).
+  const { stateDir, server, port } = await setup();
+  try {
+    serve(server, stateDir);
+    writeFileSync(join(stateDir, `foreign-key-${port}`), "x");
+    const r = await probe(port, stateDir);
+    assert.equal(r.status, 1, `a foreign key must read as a refusal: ${r.stdout}`);
     assert.equal(r.stdout, "");
   } finally { teardown(stateDir, server); }
 });

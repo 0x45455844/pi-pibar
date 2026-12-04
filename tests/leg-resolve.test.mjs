@@ -691,22 +691,27 @@ test("an undeclared $PI_PROVIDER is refused by name at the leg boundary, before 
     "a key command ran for a provider that is not declared");
 });
 
-test("a DECLARED provider whose key command fails: the verdict is a log line, not stdout", () => {
+test("a DECLARED provider whose key command fails: a verdict about the credential, not a new verdict for the verb", () => {
   // The half the case above could no longer reach once PM1.b moved the undeclared-name
   // refusal in front of it: a provider that IS declared, whose own key command says no.
-  // `key_of` runs inside `$( )`, so its verdict goes to stderr and into the request's log,
-  // and the call still ends at pre-flight's own refusal (3) — the key verdict is a log line
-  // about a credential, not a new verdict for the verb.
+  // SU3 gives that event a verdict of its own: with no credential to ask with we cannot
+  // prove nobody is home, so it is `refused` — the same word a 401 answers, exactly as
+  // `splash-ctl served_model` rules it. Two things this case still pins, both unchanged:
+  // the VERB's answer is pre-flight's own refusal (3), because a credential is not a new
+  // verdict for the verb; and the credential's word is SAID in the log file, not swallowed.
+  // What replaced "not on stdout" is the stronger shape the authority gives: the answer
+  // arrives as fields, so the credential's reason can only ever be a `reason=` field — it
+  // cannot be captured as the id, which is the failure this case used to fear.
   const r = rig("shell-keyrefused", "!false");
   const res = askPreview(r, { CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
-  assert.equal(res.status, 3, `pre-flight should still refuse an unanswered port:\n${res.stdout}${res.stderr}`);
-  assert.match(res.stderr, /no key for provider Splash/);
-  assert.match(res.stderr, /key-refused/);
-  assert.doesNotMatch(res.stdout, /no key for provider/,
-    "the verdict travelled on stdout, where a command substitution reads it as a key");
+  assert.equal(res.status, 3, `pre-flight should still refuse with its own code:\n${res.stdout}${res.stderr}`);
+  assert.match(res.stdout, /verdict=refused/, "the refusal never reached the log line");
+  assert.match(res.stdout, /key-refused/, "the credential's own verdict was swallowed");
+  assert.doesNotMatch(res.stdout, /ACCEPT  leg=EM/,
+    "a port that refused our key was accepted as the main leg");
   const logs = join(r.dir, "home", "log");
   const lines = readdirSync(logs).map((f) => readFileSync(join(logs, f), "utf8")).join("\n");
-  assert.match(lines, /no key for provider Splash/, "the log file lost the verdict");
+  assert.match(lines, /key-refused/, "the log file lost the credential verdict");
 });
 
 test("PM1.a reads: no verb here writes, mints, or starts anything", () => {

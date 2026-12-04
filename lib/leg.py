@@ -242,36 +242,60 @@ def resolve(args):
     return 0
 
 
-def cmd_key(args):
-    """Run the provider's own `apiKey` command and print the key it answers with.
+def provider_models(row):
+    """The model ids ONE provider declares, in declaration order."""
+    rows = row.get("models")
+    return [m["id"] for m in rows if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]] \
+        if isinstance(rows, list) else []
+
+
+def all_declared_ids(providers):
+    """Every model id EVERY provider declares. Two of them are two models BY
+    DECLARATION, which is a fact the identity matcher cannot outweigh and does not
+    need a provider name to know (`lib/port.py` is the matcher; EM1.e put the rule
+    there). An unreadable declaration yields no ids, which leaves the matcher
+    exactly as it was."""
+    ids = []
+    for row in providers.values():
+        if isinstance(row, dict):
+            ids.extend(provider_models(row))
+    return ids
+
+
+def run_key(cmd, provider, timeout):
+    """Run the provider's own `apiKey` command and return the key it answers with.
 
     pi hands that string to `/bin/sh -c` on EVERY request, so this does too: the
     `$HOME` in the declaration is expanded by that shell. A non-zero exit is
     `key-refused` and the command's STDERR is what gets quoted — its stdout is
     where a key would have been.
     """
-    row = provider_row(load_providers(args.file), args.provider)
-    cmd = key_cmd(row, args.provider)
-    model_id(row, args.model, args.provider)  # a leg naming an undeclared model is refused here too
     try:
         proc = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True,
-                              timeout=args.timeout)
+                              timeout=timeout)
     except subprocess.TimeoutExpired:
         raise Verdict(KEY_TIMEOUT, "key-timeout",
-                      f"{args.provider}'s key command did not answer within {args.timeout:g} s")
+                      f"{provider}'s key command did not answer within {timeout:g} s")
     except OSError as exc:
         raise Verdict(KEY_REFUSED, "key-refused",
-                      f"{args.provider}'s key command could not run: {exc.strerror or exc}")
+                      f"{provider}'s key command could not run: {exc.strerror or exc}")
     if proc.returncode != 0:
         why = (proc.stderr or "").strip().splitlines()
         raise Verdict(KEY_REFUSED, "key-refused",
-                      f"{args.provider}'s key command exited {proc.returncode}"
+                      f"{provider}'s key command exited {proc.returncode}"
                       + (f": {why[0][:160]}" if why else ""))
     lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
     if not lines:
         raise Verdict(KEY_REFUSED, "key-refused",
-                      f"{args.provider}'s key command exited 0 and printed no key")
-    sys.stdout.write(lines[0] + "\n")
+                      f"{provider}'s key command exited 0 and printed no key")
+    return lines[0]
+
+
+def cmd_key(args):
+    row = provider_row(load_providers(args.file), args.provider)
+    cmd = key_cmd(row, args.provider)
+    model_id(row, args.model, args.provider)  # a leg naming an undeclared model is refused here too
+    sys.stdout.write(run_key(cmd, args.provider, args.timeout) + "\n")
     return 0
 
 
@@ -286,10 +310,7 @@ def cmd_models(args):
     else. The identity matcher reads this: a single-model provider confirms on the served
     row, so the count is the whole question and it is read here, not guessed at a call site."""
     row = provider_row(load_providers(args.file), args.provider)
-    rows = row.get("models")
-    ids = [m["id"] for m in rows if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]] \
-        if isinstance(rows, list) else []
-    for i in ids:
+    for i in provider_models(row):
         print(i)
     return 0
 

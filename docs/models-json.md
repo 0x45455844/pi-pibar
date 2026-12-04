@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
-     At 91 / 5.1 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 91 / 5.6 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # models.json — who writes, and whether the swap needs a writer at all
 
@@ -81,10 +81,10 @@ conductor. A new provider is a declaration; a quirk lands at one of these:
 
 | seam | before | after |
 |---|---|---|
-| key | `key_of()` → `splash-ctl key --show $PORT` | `lib/leg.py key --provider P` runs the provider's own `apiKey` command |
+| key | `splash-ctl key --show $PORT` — one ctl, one port | `lib/leg.py key --provider P` runs the provider's own `apiKey` command; `lib/port.py` calls it, so no caller can pass a key it resolved wrong |
 | host/port | `$HOST`/`$PORT` globals, default `127.0.0.1` | the provider's `baseUrl`, literal preserved (`localhost` ≠ `127.0.0.1`) |
-| identity | `sig()`/`same_weights()` — `flash-next\|27b\|other` × `q4\|q6\|q8\|?` | verbatim id first; `sig()` only for a side the declaration names no row for — two declared ids are two models, and a provider declaring one model confirms on the row the engine reports |
-| liveness | `engine.py busy` reads `/status` → `active_requests`/`admission`/`scheduler` | `idle \| busy \| unknown`; only `busy` refuses |
+| identity | `sig()`/`same_weights()` in the shell — `flash-next\|27b\|other` × `q4\|q6\|q8\|?`, called from every gate | `lib/port.py identity()`: verbatim id first; the signature only for a side the declaration names no row for — two declared ids are two models, and a provider declaring one model confirms on the row the engine reports. It answers `match=`/`match_strict=`, so no call site restates the accept set |
+| liveness | `engine.py busy` reads `/status` → `active_requests`/`admission`/`scheduler` | `idle \| busy \| refused \| unanswered`; only `busy` refuses, and only the verbs that drop the weights (`plan`/`restart`/`stop`) — a busy ED is a logged wait, since `waiting`/`queued` mean the request waits |
 
 The declaration file is the door to every leg: `models.json` for the provider's triple,
 `engines.json` beside it for the capabilities (family, tier). Each leg resolves its own

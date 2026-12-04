@@ -131,7 +131,7 @@ beforeEach(() => {
   for (const junk of ["busy", "pane-seq", "pane-line"])
     rmSync(join(stateDir, junk), { force: true });
   for (const p of [emPort, edLocalPort, edRemotePort]) {
-    for (const junk of ["busy", "dies"])
+    for (const junk of ["busy", "dies", "foreign-key", "no-status"])
       rmSync(join(stateDir, `${junk}-${p}`), { force: true });
   }
   serve(emPort, EM);
@@ -362,6 +362,68 @@ test("a `stop` leg whose ED is dead at run is refused before EM is stopped", asy
   assert.equal(readState(id).phase, "failed");
 });
 
+// ------------------------------------------------- SU3: a refusal is not an empty port
+
+// THE HARM THIS WHOLE ROW IS ABOUT, pinned at the one moment it can still be prevented.
+// `ask` checked the port; between then and `run` the box got a server nobody here started —
+// one started by hand, or one launched before its key file existed. It ANSWERS, and it
+// answers `401`. Read as "nobody home", that is a pre-flight that passes and a `stop` that
+// drops the operator's own engine; read as `refused`, it is a conductor that stands down and
+// issues nothing. `foreign-key-<port>` is the fake's knob for it: every route 401s whatever
+// bearer arrives, while the port keeps serving its id.
+test("SU3: a port that turns foreign between `ask` and `run` sees NO `stop` and NO `up`", async () => {
+  const asked = await pibar(["ask"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).engine.em.transition, "restart");
+  // The hand-started engine lands after the pre-flight ran, which is the whole point of
+  // asking again before the first verb.
+  writeFileSync(join(stateDir, `foreign-key-${emPort}`), "x");
+
+  const ran = await pibar(["run", id]);
+  assert.notEqual(ran.status, 0, "a swap ran against a port that refused our key");
+  const log = readLog(id);
+  assert.match(log, /verdict=refused/, `the stand-down did not name its verdict:\n${log}`);
+  assert.match(log, /refuses our API key/, `the stand-down did not say WHY:\n${log}`);
+  // THE GATE, in one assertion: neither of the two verbs that drop the resident weights ran,
+  // and neither did the restore's `up` — the exit rule met the same refusal and stood down too.
+  assert.deepEqual(ctlCalls(), [],
+    `a refused port was switched anyway: ${ctlCalls().join(" | ")}`);
+  assert.equal(served(emPort), EM, "the stranger's engine stopped serving");
+});
+
+test("SU3: `ask` refuses a port that will not answer our key, before it plans a swap", async () => {
+  // The same verdict at the gate that runs before ANY verb: the box pre-flight used to read
+  // a 401 as "no engine answers", which is both the wrong diagnosis and the wrong advice —
+  // it printed `start it first: … up`, the verb that would have dropped the engine that had
+  // just said no.
+  writeFileSync(join(stateDir, `foreign-key-${emPort}`), "x");
+  const asked = await pibar(["ask"]);
+  assert.equal(asked.status, 3, `a refused port was planned as a swap:\n${asked.stdout}${asked.stderr}`);
+  assert.match(asked.stdout, /PRECHECK FAIL  :\d+ refuses our API key/);
+  assert.doesNotMatch(asked.stdout, /nothing to swap away from/,
+                      "a refusal was logged as an empty port");
+  assert.deepEqual(ctlCalls(), [], "the ask issued an engine verb");
+});
+
+test("SU3: an empty port still resolves a start — the two verdicts, and the verbs they differ on", async () => {
+  // The pair that makes the contract legible, run against the case above with one fact
+  // changed: nothing answers this port, so `stop` drops nothing and the `up` that follows is
+  // a START, which is the one thing an `unanswered` read may resolve. If this test ever
+  // stands down, the fix for the row above has eaten the swap.
+  const asked = await pibar(["ask"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  writeFileSync(join(stateDir, String(emPort)), ""); // silent, not refusing
+
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 0, `an empty port stood the swap down:\n${readLog(id)}`);
+  assert.match(ctlCalls()[0] || "", new RegExp(`^cmd=stop port=${emPort}`),
+    `the swap did not proceed from an unanswered port: ${ctlCalls().join(" | ")}`);
+  assert.ok(ctlCalls().some((c) => c.startsWith(`cmd=up port=${emPort} MODEL=`)),
+    `no start ran on a port that answered nothing: ${ctlCalls().join(" | ")}`);
+});
+
 test("a manual `pibar restore` on a quiet record still issues no verb", async () => {
   // The exit rule is ONE rule with three paths, and `restore` is the path a human walks at 2 a.m.
   // If it re-derived the transition from the box it would find an engine standing on the main leg
@@ -442,14 +504,17 @@ test("a record naming a transition this file does not know refuses, and touches 
 
 // ---------------------------------------------------------------- the leg gate
 
-test("a busy ED is refused at the leg gate, before anything is asked of EM", async () => {
-  // The other half of the same rule: pibar does not run a leg on top of someone's turn, and it
-  // finds that out on ED's triple at `ask`, while the answer still costs nothing.
+test("a busy ED is a logged wait, not a refusal — and still no engine verb at `ask`", async () => {
+  // The asymmetry SU3 states: `admission.waiting`/`scheduler.queued` are requests that are
+  // WAITING, so a leg aimed at a busy ED queues and answers later — slower, which is what a
+  // shared engine is for. The row above pins the opposite verdict for a busy EM, where the
+  // verb is `stop` and a mid-turn session is dropped rather than made to wait. What this
+  // case keeps is the half that never changes: `ask` issues no engine verb at all.
   writeFileSync(join(stateDir, `busy-${edLocalPort}`), "one request in service");
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
-  assert.equal(asked.status, 1, `a busy ED was accepted: ${asked.stdout}${asked.stderr}`);
+  assert.equal(asked.status, 0, `a busy ED was refused: ${asked.stdout}${asked.stderr}`);
   assert.match(readLog(requestId(asked.stdout)),
-               new RegExp(`LEG-GATE FAIL  127\\.0\\.0\\.1:${edLocalPort} is not idle`));
+               new RegExp(`LEG-GATE  127\\.0\\.0\\.1:${edLocalPort} is mid-turn`));
   assert.deepEqual(ctlCalls(), []);
 });
 

@@ -16,6 +16,14 @@
  *   no-status-<port>      -> /status answers 404 for ONE engine: an engine with no status
  *                             route at all. The models route answers, so the leg gate finds
  *                             its id and then discovers nobody can say whether it is mid-turn.
+ *   foreign-key-<port>    -> EVERY route answers 401 whatever bearer arrives, while the port
+ *                             keeps serving its id. That is SU3's `refused`: something IS
+ *                             there — a server started by hand, or one launched before its key
+ *                             file existed — and our credential is not its credential. The
+ *                             wrong-bearer 401 below is the same event from the other side;
+ *                             this knob is the one a correctly-keyed conductor cannot tell apart
+ *                             from a live engine it owns, which is exactly the case that used to
+ *                             be read as "nobody home" and then stopped.
  *   dies-<port>   integer   -> answer that many ready reads, then stop answering: the
  *                              process died AFTER it was ready. Armed by a MAIN-leg start
  *                              (tests/fake-bin/splash-ctl) and spent when it fires.
@@ -69,6 +77,12 @@ export function startFakeEngine(stateDir, bindPort = 0) {
 
   const server = http.createServer((req, res) => {
     const auth = req.headers.authorization || "";
+    // SU3's `refused`: the port serves, and it will not be read by US.
+    if (existsSync(here("foreign-key"))) {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not your key" }));
+      return;
+    }
     if (auth !== `Bearer ${KEY}`) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "bad key" }));
