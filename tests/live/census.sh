@@ -261,9 +261,15 @@ try:
                             -1 if cached is None else cached))
 except Exception as exc:
     print("failed\t0\t-1", file=__import__("sys").stderr)
-    print("0\t0\t-1")
+    print("-1\t-1\t-1")
 PY
 }
+# A failed ask is NOT a fast ask. ask_chat answers -1 when the request did not complete,
+# and a -1 must never be read as a duration, a token count, or a verdict: `max()` over a
+# failed direction would take the OTHER direction's seconds and hand the dynamic rung a win
+# for a switch that never happened. Every caller checks this before it does arithmetic.
+ask_failed() { [ "${1:--1}" = "-1" ]; }
+secs_or_failed() { if ask_failed "$1"; then echo "did not complete"; else printf '%ss' "$1"; fi; }
 cache_verdict() { # cached_tokens -> survives | lost | unknown
   case "$1" in
     -1 | "") echo unknown ;;
@@ -510,14 +516,24 @@ measure_family() { # family provider tier host port model shim kind
   # serve both probes: the first ask after the switch repopulates the cache, so the
   # second would report a hit the switch never granted. A is the history a resumed
   # session sends, B is the identical re-ask.
-  local a_line b_line a_pt b_pt warm2_s
+  local a_line b_line a_pt b_pt warm2_s warm_ok=1
   a_line=$(ask_chat "$host" "$port" "$key" "$id" "$RUNID-$fam-res" warm 1 "$WARM_TOKENS")
   IFS=$'\t' read -r warm_s a_pt _ <<<"$a_line"
   b_line=$(ask_chat "$host" "$port" "$key" "$id" "$RUNID-$fam-cache" warm 1 "$WARM_TOKENS")
   IFS=$'\t' read -r warm2_s b_pt _ <<<"$b_line"
-  echo "   warm: resume prefix ${warm_s}s, cache prefix ${warm2_s}s (${a_pt}/${b_pt} tokens)"
-  rec "$fam" warm_s "$warm_s" s \
-    "resume prefix ${a_pt} tok in ${warm_s}s; cache prefix ${b_pt} tok in ${warm2_s}s; one token out each"
+  if ask_failed "$warm_s" || ask_failed "$warm2_s"; then
+    # The prefix was never served, so the switch has nothing to be asked about: a
+    # post-switch `cached=0` here would say the SWITCH destroyed a cache that was never
+    # written. The family is reported, not measured.
+    warm_ok=0
+    echo "   warm: FAILED — the prefix was never served, so the survival probes cannot be asked"
+    rec "$fam" warm_s failed verdict \
+      "the warm ask did not complete (resume $(secs_or_failed "$warm_s"), cache $(secs_or_failed "$warm2_s")) — a failed ask is not a 0-second ask"
+  else
+    echo "   warm: resume prefix ${warm_s}s, cache prefix ${warm2_s}s (${a_pt}/${b_pt} tokens)"
+    rec "$fam" warm_s "$warm_s" s \
+      "resume prefix ${a_pt} tok in ${warm_s}s; cache prefix ${b_pt} tok in ${warm2_s}s; one token out each"
+  fi
 
   # 3. the switch: stop -> RAM actually free -> up.
   t0=$(now)
@@ -568,17 +584,35 @@ measure_family() { # family provider tier host port model shim kind
   fi
 
   local resume_line cache_line resume_s cache_s resume_pt cache_pt resume_c cache_c
+  if [ "$warm_ok" = 0 ]; then
+    # No warm baseline means no survival question: `lost` would blame the switch for a
+    # prefix the engine never read, and `survives` would invent a hit.
+    echo "   survival: not asked — the warm baseline failed"
+    rec "$fam" resume_survives unknown verdict "not asked: the warm baseline failed, the prefix was never served"
+    rec "$fam" cache_survives unknown verdict "not asked: the warm baseline failed, the prefix was never served"
+  else
   resume_line=$(ask_chat "$host" "$port" "$key" "${after:-$id}" "$RUNID-$fam-res" resume 1 "$WARM_TOKENS")
   IFS=$'\t' read -r resume_s resume_pt resume_c <<<"$resume_line"
+  if ask_failed "$resume_s"; then
+    echo "   resume: the probe did not complete"
+    rec "$fam" resume_survives unknown verdict "the probe did not complete — no cached count was read"
+  else
   echo "   resume: $(cache_verdict "$resume_c") (history + one turn ${resume_s}s, cached=${resume_c})"
   rec "$fam" resume_survives "$(cache_verdict "$resume_c")" verdict \
     "same history + one turn: ${resume_s}s, cached=${resume_c} of ${resume_pt}"
+  fi
 
   cache_line=$(ask_chat "$host" "$port" "$key" "${after:-$id}" "$RUNID-$fam-cache" cache 1 "$WARM_TOKENS")
   IFS=$'\t' read -r cache_s cache_pt cache_c <<<"$cache_line"
+  if ask_failed "$cache_s"; then
+    echo "   cache: the probe did not complete"
+    rec "$fam" cache_survives unknown verdict "the probe did not complete — no cached count was read"
+  else
   echo "   cache: $(cache_verdict "$cache_c") (identical re-ask ${cache_s}s, cached=${cache_c})"
   rec "$fam" cache_survives "$(cache_verdict "$cache_c")" verdict \
     "identical ${cache_pt}-token prefix re-asked: ${cache_s}s vs ${warm2_s}s warm, cached=${cache_c}"
+  fi
+  fi
 
   # 5. the dynamic rung (R8): only a server that lists more than one id can switch
   # in-process, and the census asks the SERVER that question rather than assuming it.
@@ -592,19 +626,28 @@ measure_family() { # family provider tier host port model shim kind
   else
     # Each direction is asked with its OWN prefix: re-asking a prefix the switch just
     # served would time a cache hit, and a cache hit is not a switch.
-    local second back rung line2 line1
+    local second t1 t2 rung back_s
     second=$(printf '%s\n' "$ids" | sed '/^$/d' | sed -n 2p)
-    line1=$(ask_chat "$host" "$port" "$key" "$second" "$RUNID-$fam-to2-$$" warm 1 64)
-    IFS=$'\t' read -r line1 _ _ <<<"$line1"
-    line2=$(ask_chat "$host" "$port" "$key" "$after" "$RUNID-$fam-back-$$" warm 1 64)
-    IFS=$'\t' read -r line2 _ _ <<<"$line2"
-    inproc=$(awk -v a="${line1:-0}" -v b="${line2:-0}" 'BEGIN{printf "%.1f", (a>b)?a:b}')
-    back="${line2:-0}"
+    IFS=$'\t' read -r t1 _ _ <<<"$(ask_chat "$host" "$port" "$key" "$second" "$RUNID-$fam-to2-$$" warm 1 64)"
+    IFS=$'\t' read -r t2 _ _ <<<"$(ask_chat "$host" "$port" "$key" "$after" "$RUNID-$fam-back-$$" warm 1 64)"
+    if ask_failed "$t1" || ask_failed "$t2"; then
+      # THE GUARD: a direction that did not complete has no seconds, and max() over it
+      # would take the OTHER direction's seconds — a fast back-switch would become a win
+      # for a switch that never happened. No verdict is computed from a failed request.
+      echo "   in-process switch: FAILED — no verdict from a request that did not complete"
+      rec "$fam" inproc_s n-a verdict \
+        "the switch request did not complete (to $(secs_or_failed "$t1"), back $(secs_or_failed "$t2")) — a failed switch is not a fast one"
+      rec "$fam" dynamic_rung n-a verdict "not measured: the in-process switch failed"
+      inproc="n-a"
+    else
+    back_s="$t2"
+    inproc=$(awk -v a="$t1" -v b="$t2" 'BEGIN{printf "%.1f", (a>b)?a:b}')
     rung=$(awk -v i="$inproc" -v s="$total" 'BEGIN{print (i<s)?"beats":"loses"}')
     echo "   in-process switch: ${inproc}s (max of both directions) vs ${total}s restart -> $rung"
-    rec "$fam" inproc_s "$inproc" s "switch between the two ids the server lists (${second} <- -> ${after}; ${back} s back)"
+    rec "$fam" inproc_s "$inproc" s "switch between the two ids the server lists (${second} <- -> ${after}; ${back_s} s back)"
     rec "$fam" dynamic_rung "$rung" verdict "in-process ${inproc} s vs restart ${total} s"
     inproc="${inproc}s $rung"
+    fi
   fi
 
   tbl "$fam" "$tier" "$kind" "${total}s (${stop_s} + ${settle_s} + ${up_s})" "$inproc" \
@@ -654,6 +697,7 @@ FIRST_UP=""
 # REFUSED is an answer SU6e carries (no shim, remote arm, weights unnamed), and FAILED is
 # a run that tried and did not get an engine back — which is the one that must not exit 0.
 measured=0
+would=0
 refused=0
 failed=0
 tell "the families"
@@ -681,23 +725,37 @@ while IFS=$'\037' read -r fam prov tier host port model reach nids; do
   [ -n "$FIRST_UP" ] || FIRST_UP="$UP_CMD"
   measure_family "$fam" "$prov" "$tier" "$host" "$port" "$model" "$shim" "$kind"
   case "$?" in
-    0) measured=$((measured + 1)) ;;
+    # A dry run's 0 means "this family COULD be measured", not "it was": counting it as
+    # measured would print a tally that contradicts the unmeasured table under it.
+    0) if [ "$GO" = 1 ]; then measured=$((measured + 1)); else would=$((would + 1)); fi ;;
     1) refused=$((refused + 1)) ;;
     *) failed=$((failed + 1)) ;;
   esac
 done < "$PLAN"
 tell "tally"
-echo "  measured $measured, refused $refused, failed $failed"
-[ "$GO" = 1 ] || echo "  (a dry run measures nothing: measured 0 here is the mode, not a failure)"
+if [ "$GO" = 1 ]; then
+  echo "  measured $measured, refused $refused, failed $failed"
+else
+  echo "  would measure $would, would refuse $refused, would fail $failed"
+  echo "  (a dry run measures nothing: measured 0 is the mode, not a failure)"
+fi
 
 tell "what the box looks like now"
 echo "  resident: $(resident | tr ' ' ',')"
 echo "  free: $(free_gb | awk '{printf "%.1f GB", $1}')"
 echo "  rows written this run: $rows -> $RESULTS"
 echo
-echo "  The census leaves the box with NO engine — that is the window it asked for. Bring"
-echo "  your engine back yourself (it is your keystroke, not the script's):"
-echo "    ${BRING_UP:-${FIRST_UP:-<family>-ctl up <port> with MODEL= set}}"
+if [ "$GO" = 1 ]; then
+  echo "  The census leaves the box with NO engine — that is the window it asked for. Bring"
+  echo "  your engine back yourself (it is your keystroke, not the script's):"
+  echo "    ${BRING_UP:-${FIRST_UP:-<family>-ctl up <port> with MODEL= set}}"
+else
+  # Only --go stops anything. Claiming an empty box here would contradict the `resident:`
+  # line four rows above — and the resident case is the COMMON one in these two modes.
+  echo "  Nothing was stopped and nothing was started: what is resident above is what you"
+  echo "  left there. --go is the mode that empties the box, and it is the only mode that"
+  echo "  asks you to bring an engine back."
+fi
 
 tell "the table"
 # Written before it is announced: the line that says where the lines went is printed

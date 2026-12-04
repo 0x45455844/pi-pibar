@@ -38,7 +38,7 @@ const SPLASH_ID = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
 const STRATA_ID = "qwen3.8-flash-alpha";
 
 let root, bin, state, runCfg, modelsFile, enginesFile, resultsFile, callsFile;
-let servers = [], p1 = 0, p2 = 0;
+let servers = [], p1 = 0, p2 = 0, p3 = 0;
 
 /** The fake engine: what it serves is `<state>/<port>`, and its prefix cache is
  *  `<state>/cache-<port>` — files the fake ctls move, so the ctl verb and the served id
@@ -60,9 +60,29 @@ function startEngine(bindPort) {
       res.end(JSON.stringify(body));
     };
     const id = served();
+    // A case that wants a server listing MORE THAN ONE id — the dynamic rung's only
+    // payer — writes `ids-<port>`. The served id stays first, so readiness still names
+    // it and the census switches TO the listed one.
+    const extraIds = () => {
+      try {
+        return readFileSync(join(state, `ids-${port}`), "utf8")
+          .split("\n").map((s) => s.trim()).filter(Boolean);
+      } catch {
+        return [];
+      }
+    };
+    // And `fail-<port>` names the model whose chat request must fail: the model load that
+    // does not complete, which is the case a duration must never be invented for.
+    const failModel = () => {
+      try {
+        return readFileSync(join(state, `fail-${port}`), "utf8").trim();
+      } catch {
+        return "";
+      }
+    };
     if (req.method === "GET" && req.url === "/v1/models") {
       if (!id) return send(503, { error: "no engine" });
-      return send(200, { data: [{ id, max_model_len: 262144 }] });
+      return send(200, { data: [id, ...extraIds()].map((m) => ({ id: m, max_model_len: 262144 })) });
     }
     if (req.method === "POST" && req.url === "/v1/chat/completions") {
       if (!id) return send(503, { error: "no engine" });
@@ -76,6 +96,9 @@ function startEngine(bindPort) {
           return send(400, { error: "bad json" });
         }
         const first = ((body.messages || [])[0] || {}).content || "";
+        if (failModel() && body.model === failModel()) {
+          return send(500, { error: "model load failed" });
+        }
         const tag = (first.match(/census-\S+/) || [""])[0];
         const promptTokens = Math.ceil(first.length / 4);
         const cacheFile = join(state, `cache-${port}`);
@@ -130,7 +153,12 @@ before(async () => {
   const e2 = startEngine(0);
   await new Promise((d) => e2.once("listening", d));
   p2 = e2.address().port;
-  servers = [e1, e2];
+  // A third engine, owned by the dynamic-rung cases: its `ids-`/`fail-` markers cannot
+  // disturb the measured case, which reads p1 and p2.
+  const e3 = startEngine(0);
+  await new Promise((d) => e3.once("listening", d));
+  p3 = e3.address().port;
+  servers = [e1, e2, e3];
 
   // splash: the cache dies with the process. strata: `up` restores it — a persistent
   // cache. One fixture per direction, or the verdict column is unfalsifiable.
@@ -271,6 +299,11 @@ const rows = () =>
     return { date, family, phase, metric, value, unit, note: note.join("\t") };
   });
 const find = (family, metric) => rows().find((r) => r.family === family && r.metric === metric);
+/** One row of a fixture's OWN results file — a rung case must not read the shared one. */
+const rowIn = (file, family, metric) =>
+  text(file).trim().split("\n").filter(Boolean).map((l) => l.split("\t"))
+    .filter((c) => c[1] === family && c[3] === metric)
+    .map((c) => ({ value: c[4], unit: c[5], note: c.slice(6).join("\t") }))[0];
 const calls = () => (existsSync(callsFile) ? readFileSync(callsFile, "utf8") : "");
 
 test("the dry run names every verb and every port, and touches none", async () => {
@@ -288,9 +321,111 @@ test("the dry run names every verb and every port, and touches none", async () =
   assert.doesNotMatch(calls(), / (up|restart|stop) /, "a dry run shelled a switch verb");
   assert.ok(!existsSync(resultsFile), "a dry run wrote results.tsv");
   assert.match(o, /rows written this run: 0/);
+  // R1-F2: the tally must not count what it only WOULD measure — a line saying
+  // "measured 3" above a table of "unmeasured" is a message that lies by default.
+  assert.match(o, /would measure \d+, would refuse \d+, would fail \d+/);
+  assert.doesNotMatch(o, /^ {2}measured \d+, refused/m, "a dry run tallied families as measured");
+  // R1-F3: it stopped nothing, so it must not claim an empty box or ask for a bring-up.
+  assert.match(o, /Nothing was stopped and nothing was started/);
+  assert.doesNotMatch(o, /The census leaves the box with NO engine/);
   // The remote arm is answered, not measured.
   assert.match(o, /Splash2\) is a remote arm/);
   assert.match(o, /refused: remote arm/);
+});
+
+test("--check reads the box, writes nothing, and does not claim it emptied it", async () => {
+  // R1-F5: the read-only mode had no case at all. Its whole promise is that a GET is not
+  // a verb — and R1-F3: that it never tells the operator to bring an engine back it did
+  // not stop.
+  const r = await census(["--check"],
+    { FAKE_RESIDENT: String(p1), FAKE_PS: "/sbin/splash serve --port 8100" });
+  assert.equal(r.status, 0, out(r));
+  const o = out(r);
+  assert.match(o, /residency gate: REFUSED/);
+  assert.match(o, new RegExp(`:${p1} answers`));
+  assert.doesNotMatch(calls(), / (up|restart|stop) /, "--check shelled a switch verb");
+  assert.ok(!existsSync(resultsFile), "--check wrote rows");
+  assert.match(o, /Nothing was stopped and nothing was started/);
+  assert.doesNotMatch(o, /The census leaves the box with NO engine/);
+});
+
+/** A one-family fixture on the rung engine (p3): its ctl serves `two-a`, and the case
+ *  decides whether the server lists a second id and whether that id's load fails. */
+function rungFixture(name) {
+  return fixtureEnv(name, {
+    providers: { Two: { baseUrl: `http://127.0.0.1:${p3}/v1`, apiKey: "!echo fakekey",
+                        models: [{ id: "two-a" }] } },
+    engines: { Two: { family: "twofam", tier: 1 } },
+    ctls: { "twofam-ctl": `case "$1" in
+  up)   printf '%s' two-a > "$FAKE_STATE/$2" ;;
+  stop) : > "$FAKE_STATE/$2"; rm -f "$FAKE_STATE/cache-$2" ;;
+esac
+exit 0` },
+  });
+}
+
+test("the dynamic rung is timed when the server lists two ids, and its verdict follows its own numbers", async () => {
+  // The beats/loses path had no case at all (R1-F5), which is how R1-F1 slipped through.
+  writeFileSync(join(state, `ids-${p3}`), "two-b\n");
+  try {
+    const env = rungFixture("rung-ok");
+    const r = await census(["--go"], env);
+    assert.equal(r.status, 0, out(r));
+    const ip = rowIn(env.RESULTS, "twofam", "inproc_s");
+    const rung = rowIn(env.RESULTS, "twofam", "dynamic_rung");
+    const sw = rowIn(env.RESULTS, "twofam", "switch_s");
+    assert.ok(ip, `no inproc_s row.\n${out(r)}`);
+    assert.match(ip.value, /^\d+(\.\d+)?$/, `the rung was not timed: ${ip.value}`);
+    assert.match(rung.value, /^(beats|loses)$/, `no verdict: ${rung.value}`);
+    const expect = Number(ip.value) < Number(sw.value) ? "beats" : "loses";
+    assert.equal(rung.value, expect,
+      `the verdict does not follow its own two numbers: inproc ${ip.value} vs restart ${sw.value}`);
+  } finally {
+    rmSync(join(state, `ids-${p3}`), { force: true });
+  }
+});
+
+test("a failed in-process switch is n-a: a switch that never happened never 'beats' the restart", async () => {
+  // R1-F1, the major. The to2 request fails (the second model's load does not complete)
+  // and the back direction is fast. max() over the two used to take the fast one and
+  // print `beats` — a win for a switch that never happened, in the row SU6e carries into
+  // docs/engines.md. A failed request has no seconds, so there is no verdict to compute.
+  writeFileSync(join(state, `ids-${p3}`), "two-b\n");
+  writeFileSync(join(state, `fail-${p3}`), "two-b\n");
+  try {
+    const env = rungFixture("rung-fail");
+    const r = await census(["--go"], env);
+    assert.equal(r.status, 0, out(r));
+    assert.match(out(r), /in-process switch: FAILED/);
+    assert.equal(rowIn(env.RESULTS, "twofam", "inproc_s").value, "n-a");
+    assert.equal(rowIn(env.RESULTS, "twofam", "dynamic_rung").value, "n-a");
+    // The lie this pins, in any row of the file the ladder reads.
+    assert.doesNotMatch(text(env.RESULTS), /beats/, "a failed switch was reported as a win");
+    // The failure is the rung's, not the family's: the switch cost is still measured.
+    assert.match(rowIn(env.RESULTS, "twofam", "switch_s").value, /^\d+(\.\d+)?$/);
+    assert.match(rowIn(env.RESULTS, "twofam", "served_id").value, /^same$/);
+  } finally {
+    rmSync(join(state, `ids-${p3}`), { force: true });
+    rmSync(join(state, `fail-${p3}`), { force: true });
+  }
+});
+
+test("a failed warm ask is not a 0-second warm: the survival arms answer unknown, not lost", async () => {
+  // The sibling of R1-F1 at the same root: the served id's own ask fails, so the prefix
+  // was never served. `lost` would blame the switch for a cache that was never written.
+  writeFileSync(join(state, `fail-${p3}`), "two-a\n");
+  try {
+    const env = rungFixture("warm-fail");
+    const r = await census(["--go"], env);
+    assert.equal(r.status, 0, out(r));
+    assert.match(out(r), /warm: FAILED/);
+    assert.equal(rowIn(env.RESULTS, "twofam", "warm_s").value, "failed");
+    assert.equal(rowIn(env.RESULTS, "twofam", "cache_survives").value, "unknown");
+    assert.equal(rowIn(env.RESULTS, "twofam", "resume_survives").value, "unknown");
+    assert.doesNotMatch(text(env.RESULTS), /\tsurvives\t/, "a cache that was never written was reported as surviving");
+  } finally {
+    rmSync(join(state, `fail-${p3}`), { force: true });
+  }
 });
 
 test("--go refuses while an engine port answers, and names the port", async () => {
