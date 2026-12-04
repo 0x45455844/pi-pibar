@@ -211,3 +211,7 @@
 2026-12-04 01:04	B	RP1.R2	box_lockout_s	603	s	em_stopped 00:54:51Z -> EM restored 01:04:54Z
 2026-12-04 01:04	B	RP1.R2	mode	return	-	parent reopened by session id on the restored EM
 2026-12-04 01:04	B	RP1.R2	RESULT_findings	0	count	0 findings at any tier + 7 noted — the O_CREAT|O_EXCL claim closes the race, the release-on-failed-keystroke keeps the comeback live; verdict safe to reintegrate
+2026-12-04 02:17	B	PL1.R1	leg_s	1032	s	whole-branch review main..fdefefb, same-box ED Qwen3.8-27B-GGUF:UD-Q6_K_XL @ localhost:8100 (verified serving), transition restart
+2026-12-04 02:17	B	PL1.R1	box_lockout_s	1028	s	em_stopped 02:00:40Z -> EM restored 02:17:48Z: the same-box arm costs the BOX for the whole leg
+2026-12-04 02:17	B	PL1.R1	mode	return	-	parent reopened by session id on the restored EM; the RESUME line was typed 20 s after the RESULT landed
+2026-12-04 02:17	B	PL1.R1	RESULT_findings	2	count	major 2 + 5 noted — the prune deletes a failed leg's transcript (its only evidence), and the capture detach sat on the normal path only; verdict safe to reintegrate, both majors to fix

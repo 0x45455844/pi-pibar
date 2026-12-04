@@ -1360,18 +1360,6 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
     log "NO WINDOW — the SM window could not be used; the box comes back and the parent gets the reason"
   fi
   st_set "sd.end=${SD_END:-no_window}" "sd.ended_at=$(now)"
-  # CAPTURE OFF, or the transcript outlives the leg. `pipe-pane` hands its command to the
-  # tmux SERVER and nothing here ever closed it: the next leg replaces the writer, so the
-  # LAST leg of the day leaves a `cat` appending forever. Measured on this box — a finished
-  # leg's `cat`, a child of the server, still writing a transcript `pibar prune` had already
-  # deleted: 20 MB held on an unlinked inode `du` cannot see, and the bytes it was writing
-  # were the parent session's own output. Measured on tmux 3.8: `pipe-pane -t <target>` with
-  # NO command turns capture off (what is typed after the detach does not reach the log).
-  # Closed here, before the exit rule reopens SM, or the comeback itself gets captured.
-  if [ -n "$SD_TARGET" ]; then
-    run_cmd "stop capturing the pane" "tmux pipe-pane -t $(q "$SD_TARGET")" \
-      || log "  capture already off — the window is gone"
-  fi
   sd_fork
   return "$rc"
 }
@@ -1427,6 +1415,24 @@ exit_rule() { # reason, terminal phase (done|failed)
     log "not $phase: EM is not standing on :$PORT — the record reads failed, and the box agrees"
     phase=failed
     reason="$reason (EM not standing)"
+  fi
+  # CAPTURE OFF — in the exit rule, not at the end of `sd_leg`, because the exit rule is the
+  # one place EVERY exit path lands: the normal end, the `signal` trap, and the `conductor
+  # died` EXIT trap all come through here, while a detach after `sd_watch` is skipped by a
+  # run that is interrupted or booted mid-leg. `pipe-pane` hands its command to the tmux
+  # SERVER and nothing else closes it: the next leg replaces the writer, so the LAST leg of
+  # the day leaves a `cat` appending forever. Measured on this box — a finished leg's `cat`,
+  # a child of the server, still writing a transcript `pibar prune` had already deleted: 20
+  # MB held on an unlinked inode `du` cannot see, and the bytes it was writing were the
+  # parent session's own output. Measured on tmux 3.8: `pipe-pane -t <target>` with NO
+  # command turns capture off (what is typed after the detach does not reach the log).
+  # Before the reopen, or SM's own comeback is captured too. SIGKILL still leaks — no trap
+  # fires — and that is the one path no in-process fix can cover.
+  local pipe_tgt="$SD_TARGET"
+  [ -n "$pipe_tgt" ] || pipe_tgt=$(st sd.target)
+  if [ -n "$pipe_tgt" ]; then
+    run_cmd "stop capturing the pane" "tmux pipe-pane -t $(q "$pipe_tgt")" \
+      || log "  capture already off — the window is gone"
   fi
   if [ "$rc" = 0 ]; then
     sm_reopen
@@ -2245,7 +2251,7 @@ prune_targets() { # id, record path -> the two paths a finished request may give
 }
 
 cmd_prune() { # the disk a finished leg left, off disk
-  local dry=0 arg file id pid alive target sz bytes=0 n=0 kept=0
+  local dry=0 arg file id pid alive target sz state bytes=0 n=0 kept=0 held=0
   for arg in "$@"; do
     case "$arg" in
       --dry-run) dry=1 ;;
@@ -2275,8 +2281,26 @@ cmd_prune() { # the disk a finished leg left, off disk
       kept=$((kept + 1))
       continue
     fi
+    # THE EVIDENCE GATE, per file. Terminality and liveness say the leg is OVER; they do not
+    # say the RESULT stands on its own, and the transcript is the leg's rough draft. So the
+    # transcript goes only when `result.state=valid` — written by `sd_fork` from
+    # `result.py check`, the same check the fork uses to decide whether to forward. `invalid`
+    # means a RESULT landed that did not parse, and `none` means nothing landed at all: the
+    # deadline, the missing window, the pane that went back to the shell without writing. In
+    # every one of those the transcript is the ONLY account of why the leg failed, and it is
+    # the easiest file on disk to delete and the one you most need to read. The claim mutex is
+    # not evidence — 0 bytes and a name — so it stays under the two gates above.
+    state=$("$PY" "$LIB/state.py" get "$file" result.state 2>/dev/null)
     while IFS= read -r target; do
       [ -f "$target" ] || continue
+      case "$target" in
+        *.sd.log)
+          if [ "$state" != valid ]; then
+            echo "keeping $target: result.state=${state:-none} — the transcript is the evidence of the failure"
+            held=$((held + 1))
+            continue
+          fi ;;
+      esac
       sz=$(wc -c <"$target" 2>/dev/null | tr -d ' ')
       if [ "$dry" = 1 ]; then
         echo "would remove $target (${sz:-0} bytes)"
@@ -2291,9 +2315,9 @@ cmd_prune() { # the disk a finished leg left, off disk
     done < <(prune_targets "$id" "$file")
   done
   if [ "$dry" = 1 ]; then
-    echo "dry run: $n file(s), $((bytes / 1024)) KB would go, $kept request(s) kept; nothing was deleted."
+    echo "dry run: $n file(s), $((bytes / 1024)) KB would go, $kept request(s) kept, $held transcript(s) kept as evidence; nothing was deleted."
   else
-    echo "$n file(s) removed, $((bytes / 1024)) KB, $kept request(s) kept; no RESULT .md and no engine was touched."
+    echo "$n file(s) removed, $((bytes / 1024)) KB, $kept request(s) kept, $held transcript(s) kept as evidence; no RESULT .md and no engine was touched."
   fi
   return 0
 }

@@ -2940,6 +2940,58 @@ test("a finished leg turns pane capture off, and turns it off before the comebac
     "capture goes off before the reopen is typed, or the returning session is captured too");
 });
 
+// THE TRAP PATH, not the normal end. A conductor interrupted mid-leg never reaches the tail
+// of `sd_leg`, so a detach that lived there was skipped: the `signal` trap and the
+// `conductor died` EXIT trap both land in the exit rule, which restores the box and reopens
+// SM and was the one place that could close the capture for EVERY path. SIGKILL still leaks
+// — no trap fires — and no in-process fix can cover that.
+test("a leg interrupted mid-flight still closes its pane capture", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  // `node zsh node`: SM closes, the delegate launches, and the LAST line sticks, so the
+  // pane stays busy and the leg keeps watching; `none` means no RESULT ever lands, so the
+  // only way the leg ends is the signal.
+  paneSeq("node", "zsh", "node");
+  const run = spawnPibar(["run", id], {
+    env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_POLL_S: "1", PIBAR_SM_REOPEN_S: "1" }),
+  });
+  try {
+    await waitFor("the leg attaches its transcript pipe",
+      () => /tmux pipe-pane -t pi:@1 -O cat/.test(callsText()), 30000);
+  } finally {
+    run.kill("SIGTERM");
+  }
+  await new Promise((resolve) => run.on("close", resolve));
+  const c = callsText();
+  assert.match(c, /tmux pipe-pane -t pi:@1 -O cat/, "the leg attached its pipe before the signal");
+  assert.match(c, /^tmux pipe-pane -t pi:@1$/m,
+    "an interrupted leg closes the capture, or the server's cat outlives the leg");
+});
+
+// A FAILED leg's transcript is the account of the failure, and terminality does not say
+// otherwise: a leg whose RESULT never parsed reads terminal with no live pid, so the two
+// gates above would let it go. The transcript goes only when `result.state=valid` — the same
+// verdict `sd_fork` reaches with `result.py check`, which is also what decides whether a
+// `forward` may ride it. `invalid` is a RESULT that did not parse; `none` is nothing landing
+// at all. The claim mutex is 0 bytes and a name, not evidence, so it still goes.
+test("pibar prune keeps the transcript of a leg whose RESULT is not sound, and says why", async () => {
+  for (const [mode, state] of [["verdictless", "invalid"], ["none", "none"]]) {
+    const id = requestId((await pibar(["ask"])).stdout);
+    const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: mode }) });
+    assert.ok([0, 1].includes(ran.status), ran.stdout + ran.stderr);
+    assert.equal(readState(id).result.state, state, `the leg did not record state=${state}`);
+    const log = join(home, "result", `${id}.sd.log`);
+    const claim = join(home, "state", `${id}.resume-claim`);
+    writeFileSync(log, "the pane's account of the failure\n");
+    writeFileSync(claim, "");
+    const p = await pibar(["prune"]);
+    assert.equal(p.status, 0, p.stdout + p.stderr);
+    assert.match(p.stdout, new RegExp(`keeping .*${id}\\.sd\\.log: result\\.state=${state}`));
+    assert.ok(existsSync(log), `a ${state} leg's transcript is evidence, not disk`);
+    assert.ok(!existsSync(claim), "the claim mutex is not evidence and goes with the record");
+    assert.match(p.stdout, /transcript\(s\) kept as evidence/);
+  }
+});
+
 // ------------------------------------------------------------- the session start
 //
 // `pibar main` is the escape hatch: the command you would type yourself once the box is
