@@ -2108,7 +2108,7 @@ test("a fact names its writer whether or not the writer remembered to, and no st
   // writer owns it. A field absent from WRITERS exits 2 on EVERY successful cold-start leg,
   // which is why the pin names the field and not just the shape.
   assert.equal(stateRun(["set", f, "--as", "run", "timing.em_settle_s=2.5"]).status, 0,
-    "the run writer does not own timing.em_settle_s (SU11 R1-F1)");
+    "timing.em_settle_s must be in the run writer's tuple (SU11 R1-F1) — without it every cold-start leg errors");
 
   // A record an older pibar wrote is one file with everything in it, and the prune's
   // liveness question still has to be answered from that alone.
