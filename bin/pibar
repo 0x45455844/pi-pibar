@@ -1974,6 +1974,7 @@ run_restart_leg() {
 # touches nothing at all.
 run_quiet_leg() { # stop | none
   local how="$1" ed_host ed_port ed_provider ed_asked id rc=0 leg_rc=0 leg_t0 t0
+  local ed_contract="" ed_ready_s=0 req_dl elapsed wait_s t0w
   ed_host=$(st engine.ed.host);         [ -n "$ed_host" ]     || ed_host="$HOST"
   ed_port=$(st engine.ed.port);         [ -n "$ed_port" ]     || ed_port="$PORT"
   ed_provider=$(st engine.ed.provider); [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
@@ -1989,12 +1990,24 @@ run_quiet_leg() { # stop | none
 
   # ED's own triple, asked AGAIN — and asked BEFORE any verb: `ask` gated it minutes ago and a
   # port changes hands in between, and stopping EM for a leg against a dead ED is the harm
-  # the leg gates exist to prevent.
-  if ! leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_asked"; then
-    exit_rule "ED not ready on $ed_host:$ed_port" failed
-    return 1
+  # the leg gates exist to prevent. The ONE exception is the owner-starts contract (TS1): a
+  # `stop` leg whose record names it and whose ED reads `unanswered` — an exclusive engine
+  # cannot answer until EM has stopped and freed the box, so a gate that precedes the verb
+  # would deadlock the very leg it protects. That leg stops EM first, then waits for ED on its
+  # recorded triple, bounded by the request deadline; the exit rule restores EM on every exit
+  # path, expiry included. A `refused` port is never this case — something IS there and its key
+  # is not ours (SU3) — and neither is a wrong id, nor a `none` leg.
+  if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_asked"; then
+    id="$LEG_ID"
+  else
+    ed_contract=$(st engine.ed.contract 2>/dev/null)
+    if [ "$how" != stop ] || [ "$ed_contract" != owner-starts ] ||
+       [ "$PORT_VERDICT" != unanswered ]; then
+      exit_rule "ED not ready on $ed_host:$ed_port" failed
+      return 1
+    fi
+    log "leg  owner-starts contract (TS1): EM stops first, ED's owner starts ED; the wait is bounded by the request deadline"
   fi
-  id="$LEG_ID"
 
   # --- EM down (`stop` only — the restart path's first verb, against the same port) ----------
   if [ "$how" = stop ]; then
@@ -2002,9 +2015,40 @@ run_quiet_leg() { # stop | none
     st_phase em_stopped
     run_cmd "stop EM" "$(cmd_stop)" || { exit_rule "EM stop failed"; return 1; }
     st_set "timing.em_stop_s=$(dur "$t0")"
+    if [ -n "$ed_contract" ]; then
+      # The wait for ED's owner — bounded by the request deadline measured from
+      # creation, the lease renewed by every poll, and an unattended window
+      # declared for the wait's length: the same shape the restart path gives
+      # its ED load, because the harm is the same — a runner that cannot renew
+      # while the box works. No RAM settle and no ED start: the settle is the
+      # restart path's answer to a same-port reload, and starting ED is never
+      # pibar's — the contract only says WHOSE keystroke opens the window.
+      req_dl=$(st request.deadline_s)
+      elapsed=$(( $(now) - $(st request.created_at) ))
+      wait_s=$(( req_dl - elapsed ))
+      if [ "$wait_s" -le 0 ]; then
+        exit_rule "request deadline already passed — the contract wait would be unbounded" failed
+        return 1
+      fi
+      "$PY" "$LIB/state.py" unattended "$STATE_FILE" "$RUNNER" "$wait_s" ||
+        log "  ! could not declare the unattended window — the guard keeps its default grace"
+      t0w=$(now)
+      if ! wait_ready "$wait_s" "$ed_provider" "$ed_host" "$ed_port" >/dev/null; then
+        exit_rule "ED never answered on $ed_host:$ed_port within ${wait_s}s — the contract wait expired" failed
+        return 1
+      fi
+      ed_ready_s=$(dur "$t0w")
+      # Identity is re-checked, not assumed: the wait says SOMETHING answered,
+      # the gate says it is the leg's engine.
+      leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_asked" || {
+        exit_rule "ED answered but not ready on $ed_host:$ed_port" failed
+        return 1
+      }
+      id="$LEG_ID"
+    fi
   fi
 
-  st_set "engine.ed.model=$id" "engine.ed.resolved_from=/v1/models" "timing.ed_ready_s=0"
+  st_set "engine.ed.model=$id" "engine.ed.resolved_from=/v1/models" "timing.ed_ready_s=$ed_ready_s"
   st_phase ed_ready
   st_phase running
   RESULT_FILE=$(st result.path)
@@ -2433,7 +2477,7 @@ cmd_unhold() {
 
 cmd_ask() {
   WHO="ask"
-  local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}"
+  local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}" ed_contract=""
   local mode=return handoff="" no_measure="" arg spec
   # The two legs and what each is ASKED of (PM1.b). The defaults are today's box: both legs
   # are `$PROVIDER` (Decided 13) and the delegate model is `$ED_MODEL`. A flag moves the LEG,
@@ -2801,7 +2845,22 @@ cmd_ask() {
       box_preflight || return $? ;;
     stop)
       box_preflight || return $?
-      leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
+      if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model"; then
+        :
+      elif [ "$PORT_VERDICT" = unanswered ]; then
+        # TS1: an ED that cannot answer YET — an exclusive engine whose owner
+        # starts it once EM has stopped and freed the box. Book under the
+        # contract instead of refusing: `run` stops EM first, then waits for ED
+        # on its recorded triple, bounded by the request deadline; the exit rule
+        # restores EM on every exit path. A REFUSED port is not this case —
+        # something IS there and its key is not ours (SU3) — and neither is a
+        # wrong id; both refusals stand.
+        ed_contract=owner-starts
+        log "gates   ED does not answer yet — booking under the owner-starts contract"
+        log "        EM stops first, ED's owner starts ED, the leg waits (deadline ${deadline}s); the exit rule restores EM on every exit path"
+      else
+        return $?
+      fi ;;
     none)
       log "gates   leg-only (none): no engine is stopped, so the box gates do not run"
       leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
@@ -2819,6 +2878,11 @@ cmd_ask() {
   # "planned" over a resolved one would be the log contradicting the gate above it.
   [ "$transition" = restart ] &&
     accept_line ED "$ed_model" "?" "planned — resolved for real only after ED is ready"
+  # The contract leg books against an ED nobody has started yet: its acceptance
+  # line is a promise too, and saying so here keeps the log from contradicting
+  # the gate above it.
+  [ "$transition" = stop ] && [ -n "$ed_contract" ] &&
+    accept_line ED "$ed_model" "?" "planned — ED's owner starts it after EM stops; the leg waits on the deadline"
   # Both legs as the DECLARATION describes them, beside the one number the conductor actually
   # drives the box on. `pibar status` reads the same fields off the record; this line is where
   # a human sees, before the swap, that the two are not the same box.
@@ -3079,7 +3143,7 @@ cmd_ask() {
     "engine.em.provider=$EM_PROVIDER" "engine.em.host=$em_host" "engine.em.port=$em_port" \
     "engine.em.model=$id" "engine.em.transition=$transition" "engine.em.family=$EM_FAMILY" \
     "engine.ed.provider=$ED_PROVIDER" "engine.ed.host=$ed_host" "engine.ed.port=$ed_port" \
-    "engine.ed.model=$ed_model" \
+    "engine.ed.model=$ed_model" "engine.ed.contract=${ed_contract}" \
     "engine.bin=$(em_engine)" "env.path=$JOB_PATH" \
     "result.path=$result_file" \
     "log=$LOG" phase=requested "request.created_at=$(now)" || {

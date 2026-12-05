@@ -227,6 +227,17 @@ const ctlCalls = () => callsText().split("\n")
 const served = (p) => (existsSync(join(stateDir, String(p)))
   ? readFileSync(join(stateDir, String(p)), "utf8").trim() : "");
 const serve = (p, id) => writeFileSync(join(stateDir, String(p)), id);
+// Poll a predicate until it holds or the window closes — the contract test needs
+// to act DURING a leg (the owner's keystroke lands inside the wait), and the
+// leg is a child process whose verb log is a file.
+const waitFor = async (pred, ms) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (pred()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("waitFor: condition never met within " + ms + "ms");
+};
 // A HAND AT THE RECORD. Both safety nets below fire on a record `ask` did not write — one from
 // before PM1.c, one from a hand — so the test does what the fiction says and edits the file.
 // `state.py set` is deliberately not used: its writer gate is the thing that stops a stray
@@ -360,6 +371,80 @@ test("a `stop` leg whose ED is dead at run is refused before EM is stopped", asy
   assert.deepEqual(ctlCalls(), [], "a dead-ED stop leg issued an engine verb");
   assert.equal(served(emPort), EM, "a refused stop leg stopped EM");
   assert.equal(readState(id).phase, "failed");
+});
+
+// ---------------------------------------------------------------- TS1: the owner-starts contract
+
+// An exclusive engine cannot answer until EM has stopped and freed the box, so a
+// gate that precedes the verb would deadlock the very leg it protects. The contract
+// books the dead ED anyway — the record names it — and the run stops EM first, then
+// waits for ED's owner on the request deadline. pibar still starts nothing on ED.
+
+test("TS1: a `stop` leg against a dead ED books the contract — EM stops first, the leg waits, ED's port gets no verb", async () => {
+  writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
+                              "--deadline", "60"]);
+  assert.equal(asked.status, 0, `a dead-ED stop leg was refused at ask:\n${asked.stdout}${asked.stderr}`);
+  const id = requestId(asked.stdout);
+  const base = readState(id);
+  assert.equal(base.engine.em.transition, "stop");
+  assert.equal(base.engine.ed.contract, "owner-starts", "the record does not name the contract");
+  assert.match(readLog(id), /booking under the owner-starts contract/);
+
+  // The leg runs with ED still dead; the owner starts it DURING the wait —
+  // the keystroke the contract exists for, landing between the verbs.
+  const running = pibar(["run", id]);
+  await waitFor(() => callsText().includes(`cmd=stop port=${emPort}`), 8000);
+  serve(edLocalPort, ED_LOCAL);
+  const ran = await running;
+  assert.equal(ran.status, 0, ran.stderr);
+
+  // THE CLAUSE, on the ctl's call log: the EM verbs the transition owns, in order,
+  // and never a verb against ED's port — pibar starts nothing there, contract or no.
+  assert.deepEqual(ctlCalls(), [
+    `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${emPort} MODEL=${EM}`,
+  ], "the contract leg issued a verb the transition does not own — or missed its EM restore");
+  const state = readState(id);
+  assert.equal(state.engine.ed.model, ED_LOCAL, "ED's id is not the id ED's own triple served");
+  assert.equal(state.engine.ed.resolved_from, "/v1/models");
+  assert.deepEqual(state.history.map((h) => h.phase),
+    ["em_stopped", "ed_ready", "running", "em_starting", "done"],
+    "the contract leg's phase walk — the same shape the co-resident stop leg walks");
+  assert.equal(state.phase, "done");
+});
+
+test("TS1: the contract wait expires — ED never answers, the leg fails, and the exit rule restores EM", async () => {
+  writeFileSync(join(stateDir, String(edLocalPort)), "");
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
+                              "--deadline", "3"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).engine.ed.contract, "owner-starts");
+
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 1, `an expired contract wait was not a failed leg:\n${readLog(id)}`);
+  assert.match(readLog(id), /contract wait expired/);
+  // The exit rule runs on EVERY exit path: EM was stopped for this leg, so it comes back.
+  assert.deepEqual(ctlCalls(), [
+    `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${emPort} MODEL=${EM}`,
+  ], "the expiry path stopped EM and did not restore it");
+  assert.equal(served(emPort), EM, "EM is not back after the expiry");
+  assert.equal(readState(id).phase, "failed");
+});
+
+test("TS1: a REFUSED ED at ask is still a refusal — the contract is for the unanswered, not the not-ours", async () => {
+  // SU3's boundary of the new branch: a 401 says something IS there and its key is
+  // not ours. Booking THAT under a contract would wait forever on an engine pibar
+  // has no business waiting for — and the refusal it replaces stood the box down.
+  writeFileSync(join(stateDir, `foreign-key-${edLocalPort}`), "x");
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
+  assert.equal(asked.status, 1, `a refused ED was booked:\n${asked.stdout}${asked.stderr}`);
+  assert.match(asked.stdout, /refuses our credential/);
+  assert.match(asked.stdout, /LEG-GATE FAIL/);
+  assert.deepEqual(recorded(), [], "a refused stop booked a state file");
+  assert.deepEqual(ctlCalls(), [], "a refused stop asked the box for a verb");
 });
 
 // ------------------------------------------------- SU3: a refusal is not an empty port
