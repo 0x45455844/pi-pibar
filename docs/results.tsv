@@ -256,4 +256,4 @@
 2026-12-05 20:10	suite	SU7	knobs_poll_wall_s	465	s	POLL_S/GUARD_POLL_S 1->0.05 in 8 suite-wide blocks (census.test.mjs already used 0.05); sum 648s, >5s: 27; 445/445 green
 2026-12-05 20:10	suite	SU7	knobs_waits_wall_s	380	s	sdEnv SD_START_S 30->2 (conductor, ask-handoff) + suite-default SM_REOPEN_S 2; sum 548s, >1s: 122, >5s: 24; 445/445 on three full runs
 2026-12-05 20:10	suite	SU7	worst_case_drift	verdict	verdict	prune-keeps-transcript 41.8->37.6->9.4s; leg-never-finishes 37.7->33.6->out of top 12; pane-will-not-die 36.6->34.0->out of top 12
-2026-12-05 20:10	suite	SU7	cpu_floor	verdict	wall 6m20 < cpu 7m23 (user 4m50, sys 2m33) — spawn-bound; the remaining floor is ~4.7s per ask->run pipeline plus guard/lease real-time pins
+2026-12-05 20:10	suite	SU7	cpu_floor	verdict	verdict	wall 6m20 < cpu 7m23 (user 4m50, sys 2m33) — spawn-bound; the remaining floor is ~4.7s per ask->run pipeline plus guard/lease real-time pins
