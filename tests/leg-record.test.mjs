@@ -20,9 +20,10 @@
  *     `pibar restore` away from an engine verb aimed at the wrong server). An ED naming another
  *     provider is DERIVED INTO A TRANSITION (PM1.c): the pair says `stop` or `none`, the
  *     record carries that word, and the leg runs against ED's own declared triple with no
- *     `$CTL` verb anywhere. What still refuses is an ED that does not ANSWER — pibar does not
- *     start ED, its owner does — the ask-time leg gate refuses it, and the `run` refusal
- *     is ST1.c's to rewrite with the stop leg.
+ *     `$CTL` verb anywhere. What still refuses is an ED that does not ANSWER — except the
+ *     cold-start contract (SU11), which books an unanswered ED on a `stop` leg whose declared
+ *     family ships a ctl; every other case the ask-time leg gate refuses it, and the `run`
+ *     refusal is ST1.c's to rewrite with the stop leg.
  *
  * The refusal is the load-bearing case, not the happy path: a record naming `:8000` while
  * every verb went to `:8100` is a record that describes a swap nobody ran, and the box paying

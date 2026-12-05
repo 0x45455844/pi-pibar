@@ -1,4 +1,4 @@
-<!-- budget: ≤ 170 lines / 11 KB — the transition design record: read whole before editing
+<!-- budget: ≤ 170 lines / 11 KB — the transition design record: read whole before editing. At 147 / 10.9 KB
      run_phase, the exit rule, or preflight. Caps are dykzei's, given for this file with its
      first commit. At 143 / 10.2 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
@@ -14,8 +14,9 @@ roadmap, because §4/§3 of that roadmap die with their rows and this mechanism 
 remote arm already works, so nothing there changes; it just sits at the bottom of the menu.
 (3) The release path is retired. `unload` released EM's weights over HTTP — the release held for
 seconds before the SM session's next request restored the weights, so EM never stayed free —
-and it was replaced by `stop`, the clean stop the restart path already drives: EM stops, ED's
-owner starts ED, EM restarts on every exit path. The release measurement (PM2, in
+and it was replaced by `stop`, the clean stop the restart path already drives: EM stops, ED
+starts — its owner on a quiet leg, pibar through the family's ctl under the cold-start
+contract (SU11) — and EM restarts on every exit path. The release measurement (PM2, in
 `docs/results.tsv`) is history, kept as past evidence. Plus the one seam: `PIBAR_LOCAL_HOSTS`.
 
 ## The menu, and what each row does
@@ -23,7 +24,7 @@ owner starts ED, EM restarts on every exit path. The release measurement (PM2, i
 | you ask | derived | what pibar does | engine verbs against ED |
 |---|---|---|---|
 | ED = EM's engine, `MD` = another model (27B, another MoE) | `restart` | today's path, **verb-for-verb identical** | pibar drives them all |
-| ED = another engine on this box (OMLX, any future one) | `stop` | EM stops clean → ED answers (its owner starts it; a dead ED at booking takes the owner-starts contract, TS1) → SD → ED ends → EM restarts | **zero** (ED is never pibar's) |
+| ED = another engine on this box (MlxVlm, any tier-1 family) | `stop` | EM stops clean → settle → a dead ED at booking takes the cold-start contract (SU11): pibar starts ED through its declared family's ctl and waits the recorded id (READY_S) → SD → ED stops → settle → EM restarts | the family's ctl: `up`/`stop` on ED's own port — a quiet leg (ED already up) still gets **zero** |
 | ED = another box | `none` | nothing local; SD runs against the declared triple | **zero** |
 
 `engine.em.transition=restart|stop|none` is written by `ask` into the base record and the exit
@@ -37,7 +38,7 @@ same_engine = EM.host==ED.host and EM.port==ED.port      # verbatim; localhost !
 local(h)    = h in $PIBAR_LOCAL_HOSTS                    # default: localhost 127.0.0.1 ::1
 restart  if same_engine
 none     if not local(ED.host)                           # another box: pibar owns no engine there
-stop     if local(ED.host) and not same_engine           # EM stops clean, ED's owner starts ED
+stop     if local(ED.host) and not same_engine           # EM stops clean; ED starts under the contract (SU11) or by its owner
 refuse naming `stop`   if EM is not local                # invariant 3: name what is missing
 ```
 
@@ -60,10 +61,11 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
    rule proves EM with `port_check` (`lib/port.py`), not with a probe of a route that lies.
    EM is the box's own engine end to end — no release, no `weights` block in `/status`, no
    probed door. The stop verb is the whole answer to "how does EM get out of ED's way".
-2. **ED answers on its own recorded triple, and pibar starts nothing there.** The leg is gated
+2. **ED answers on its own recorded triple.** The leg is gated
    and probed on ED's own `host:port` (leg gates, re-checked at run before the first verb); a
-   probe of `$HOST:$PORT` would ask the box's engine about a leg the box is not serving. ED's
-   owner starts and stops it — pibar starts nothing.
+   probe of `$HOST:$PORT` would ask the box's engine about a leg the box is not serving. On a
+   quiet leg ED's owner starts and stops it; under the cold-start contract (SU11) pibar starts
+   and stops it through the declared family's ctl — and nothing more.
 3. **`/v1/models` is served by the frontend from app config, not by the engine**
    (`server.py:598` `_models()`). It answers with the app's config echo — a row that may not
    reflect what is resident. So "the port answers" and "the weights are resident" are two
@@ -94,15 +96,17 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
 - **The ED gates must run before the first verb — except the contract.** `stop` stops EM;
   stopping EM for a leg against a dead ED is the harm the leg gates exist to prevent. The
   re-check at run (before `stop EM`) is the backstop, not just ask-time. The one exception
-  (TS1) is the owner-starts contract: a `stop` leg whose RECORD names
-  `engine.ed.contract=owner-starts` and whose ED reads `unanswered` at run — the gate failure
+  (SU11) is the cold-start contract: a `stop` leg whose RECORD names
+  `engine.ed.contract=cold-start` and whose ED reads `unanswered` at run — the gate failure
   that is a dead exclusive engine, never a refused key (SU3), never a foreign id, never a
-  `none` leg — stops EM first and then waits for ED on its recorded triple, bounded by the
-  request deadline.
-- **No RAM settle, no ED start, no `stop ED`.** `stop` frees the EM weights but the leg's
-  ED is a different socket; the box's port is free the moment `stop` returns, and ED's owner
-  owns the ED lifecycle entirely. Settling RAM for a same-port reload (the restart path's
-  wait) is not the stop path's problem.
+  `none` leg — stops EM first, then pibar starts ED through its declared family's ctl and
+  waits for the recorded id, bounded by READY_S.
+- **RAM settle and the ED verbs belong to the contract.** A quiet `stop` leg (ED already
+  up) frees the EM weights and touches nothing on ED's socket — its owner owns the ED
+  lifecycle. A cold-start leg (SU11) is the exception in both directions: pibar settles the
+  RAM the EM stop freed and holds the floor, starts ED through the family's ctl, and stops
+  ED again before EM returns — on the happy path AND in the exit rule, because pibar started
+  it and the box must not hold both engines.
 - **PD1 is open**: the deadline path still `kill-pane`s (`bin/pibar:1310`, pinned by
   `tests/conductor.test.mjs:539`) while ruling 14 says panes are kept. Do not fold that flip in
   here — it is a verdict-semantics change on the deadline contract and its own row.
@@ -127,17 +131,17 @@ the record cannot tell `OMLX` from `MTPLX` on `:8000`.
 `ask` refuses a leg whose ED answers the WRONG thing — a refused key (SU3), a foreign id — and
 refuses a `none` leg against an ED that does not answer at all (another box's engine: its owner
 starts it before the leg is booked). A `stop` leg whose ED does not ANSWER is the one exception
-(TS1): it books under the owner-starts contract — `engine.ed.contract=owner-starts` on the
-record — because an exclusive engine cannot load until EM has stopped and freed the box, and a
-gate that precedes the verb would deadlock the very leg it protects. The contract leg's run:
-stop EM, then wait for ED on its recorded triple, bounded by the request deadline (the lease
-renewed by every poll, an unattended window declared for the wait's length); identity is
-re-checked by the leg gates after the wait, and the exit rule restores EM on every exit path,
-expiry included. pibar still starts nothing on ED — the contract names whose keystroke opens
-the window, not a new verb.
+(SU11): it books under the cold-start contract — `engine.ed.contract=cold-start` on the
+record — when the ED's declared family ships a ctl (tier ≥ 1, the twin present under `$CTL`);
+a family with no ctl is refused by name at the booking, before any record. The contract leg's
+run: stop EM, settle the RAM and hold the floor, start ED through `$CTL/<family>-ctl up` with
+the recorded model, wait READY_S for the recorded id on ED's own triple, re-check identity with
+the leg gates, run the leg, stop ED, settle, restore EM. The exit rule stops a cold-start ED on
+EVERY exit path before EM comes back — the happy path's second `stop` is the ctl's own no-op.
 
 A pair that derives `stop` and whose EM pibar cannot stop is refused at `ask`, naming `stop`,
 before the record exists.
 
 The exit rule for `stop` is the restart path's `restore_em_restart` — the same verbs, proven
-the same way — so the restart and stop transitions cannot drift apart.
+the same way — so the restart and stop transitions cannot drift apart; a cold-start record's
+ED is stopped first (SU11), on that same path.

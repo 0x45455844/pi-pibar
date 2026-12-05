@@ -203,7 +203,8 @@ def decide(verb, verdict, match, idle, replacing_served, single_model):
         if verb in ("restart", "stop", "start"):
             return PROCEED_START, "nothing answers, so the verb is a start, not a switch"
         if verb == "leg":
-            return STAND_DOWN, "ED does not answer, and pibar does not START ED — its owner does"
+            return STAND_DOWN, ("ED does not answer — the gate stands down; whether anything "
+                                "starts it is the caller's contract (SU11), not this table's")
         return STAND_DOWN, "no engine answers this port"
     # verdict == id. The liveness column: `busy` refuses only the verbs that DROP the
     # resident weights and every session on them. On a leg it is normal concurrency —

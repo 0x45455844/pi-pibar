@@ -58,8 +58,10 @@
 #   records the answer in `engine.em.transition`, and every later verb reads THAT, never the
 #   box. `restart` is today's swap (EM stopped, ED loaded on the same port, EM restored);
 #   `stop` stops EM on `$HOST:$PORT` and runs the leg against ED's OWN declared triple —
-#   ED's owner starts it, and nothing is loaded by pibar; `none` runs the leg against another
-#   box and touches nothing local at all. A pair whose EM pibar cannot stop is refused at
+#   a cold-start contract (SU11) has pibar start ED through its declared family's ctl and
+#   stop it again before EM returns; a quiet `stop` leaves ED's owner in charge, and `none`
+#   runs the leg against another box and touches nothing local at all. A pair whose EM
+#   pibar cannot stop is refused at
 #   `ask` naming `stop` — the derivation reads only the declarations and the seam, and asks
 #   nothing of the engine. EM is still the engine the session's own declaration names —
 #   the `$CTL/<family>-ctl` the record pins (EM1.d) stops and starts on `$HOST:$PORT`,
@@ -624,6 +626,37 @@ em_ctl() { # the family's ctl -> the absolute path; non-zero when the family is 
   printf '%s/%s-ctl' "$CTL" "$fam"
 }
 
+# SU11 — the ED side of the same indirection. The cold-start contract's verbs derive from
+# the DECLARATION for any provider, never from a family name in code (R9): the family names
+# the ctl, the tier says whether that ctl carries verbs at all. On success the ctl path is
+# the stdout; on failure the stdout carries the refusal's REASON with the non-zero status —
+# a command substitution eats globals, so the reason has to ride the capture itself.
+ed_cold_ctl() { # provider -> the ctl path that can cold-start it; non-zero with the reason on stdout
+  local decl fam tier ctl err out rc=0 why
+  err="$HOME_DIR/engines.err"
+  mkdir -p "$HOME_DIR" 2>/dev/null || true
+  : >"$err" 2>/dev/null || err=/dev/null
+  out=$("$PY" "$LIB/engines.py" resolve --provider "$1" --file "$ENGINES_JSON" 2>"$err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    printf 'provider %s is not resolvable from %s — %s' "$1" "$ENGINES_JSON" "$(head -1 "$err" 2>/dev/null | cut -c1-160)"
+    return "$rc"
+  fi
+  fam=$(printf '%s\n' "$out" | sed -n 's/^family=//p' | head -1)
+  tier=$(printf '%s\n' "$out" | sed -n 's/^tier=//p' | head -1)
+  [ -n "$fam" ] || { printf 'provider %s declares no family' "$1"; return 1; }
+  case "$tier" in '' | *[!0-9]*) printf 'provider %s declares no readable tier' "$1"; return 1 ;; esac
+  # Tier 0 is HTTP-only: no ctl verbs to spend, so the refusal is the tier's, by name
+  # (OMLX until SU6b opens omlx-ctl). "Any tier engine as ED" means any tier whose family
+  # ships a ctl — a tier-0 row answers nothing pibar could start.
+  if [ "$tier" -lt 1 ]; then
+    printf 'provider %s declares tier %s — no ctl verbs to cold-start with' "$1" "$tier"
+    return 1
+  fi
+  ctl="$CTL/$fam-ctl"
+  [ -x "$ctl" ] || { printf 'provider %s declares family %s, but no ctl at %s' "$1" "$fam" "$ctl"; return 1; }
+  printf '%s' "$ctl"
+}
+
 # The identity matcher — "is the id this port answers the id this leg asked for?" — lives
 # in `lib/port.py`, with the verdicts and the decision table that read it. It used to live
 # here as `sig`/`declared_id`/`same_weights`, called from nine places, and every copy could
@@ -691,6 +724,18 @@ cmd_restart() {
   local scrub="" name
   for name in $SCRUB; do scrub="$scrub -u $name"; done
   printf 'env%s MODEL=%s %s restart %s' "$scrub" "'$1'" "$(em_ctl)" "$PORT"
+}
+
+# The ED-side twins (SU11) — same env scrub as the EM verbs, but aimed at the family's OWN
+# ctl on ED's OWN recorded port. pibar knows no engine's argv; it knows `up`/`stop` with
+# MODEL= in the env and the port as the argument, the shape every twin ships (R9).
+cmd_ed_up() { # ctl, model, port
+  local scrub="" name
+  for name in $SCRUB; do scrub="$scrub -u $name"; done
+  printf 'env%s MODEL=%s %s up %s' "$scrub" "'$2'" "$1" "$3"
+}
+cmd_ed_stop() { # ctl, port
+  printf '%s stop %s' "$1" "$2"
 }
 
 # Every engine verb is a mutating act, so every one of them first proves the
@@ -848,9 +893,11 @@ box_preflight() { # read-only; refuses before anything is stopped
 }
 
 # The LEG gates: everything that is true of the delegate's engine, asked of ED's OWN recorded
-# triple. They run for every leg that does not swap the box (`stop`, `none`), because on
-# those pibar never starts ED — its owner starts it — so "is ED there" is a question with an
-# answer before the leg is launched and a refusal that costs nothing. The `restart` leg's ED is
+# triple. They run for every leg that does not swap the box (`stop`, `none`): on a `none` leg
+# pibar never starts ED — its owner starts it — so "is ED there" is a question with an
+# answer before the leg is launched and a refusal that costs nothing; on a `stop` leg the
+# same gate runs first, and an `unanswered` verdict is the cold-start contract's door (SU11)
+# — `run` resolves the family's ctl and starts ED itself. The `restart` leg's ED is
 # the box's own port mid-swap, so its gates are the ones `run` already asks after `up`.
 #
 # Three questions, and the third is asked rather than assumed: `idle if it can say so` — an
@@ -879,7 +926,8 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
       log "LEG-GATE FAIL  $host:$port answers $PORT_ID, not the delegate leg $asked"
     elif [ "$PORT_VERDICT" = unanswered ]; then
       log "LEG-GATE FAIL  no door answers with an id on $host:$port — /api/status, /status, /v1/models (provider $provider)"
-      log "  pibar does not START ED. On a \`stop\` or \`none\` leg ED's owner starts it, and a leg"
+      log "  On a \`stop\` leg with the cold-start contract (SU11) this is the booking door: pibar"
+      log "  starts ED itself through the family's ctl. Elsewhere ED's owner starts it, and a leg"
       log "  typed against a port nobody answers is a leg that fails in the pane instead of here."
     else
       # The port was never asked: a bad provider name, no declaration. That is not "nobody
@@ -1501,11 +1549,40 @@ exit_rule() { # reason, terminal phase (done|failed)
 # `none` owns a proof that nothing moved. A rule that asked the port instead of the record is
 # how a remote leg ends up issuing local engine verbs, and `restore_em` is the one place every
 # exit path lands.
+# SU11 — the ED pibar cold-started on a `stop` leg, stopped on every exit path. Best effort
+# and never fatal: the ED is already someone's problem when its stop fails, and the rule's
+# job here is EM — the failure is named, not swallowed, and not dressed as EM's.
+stop_cold_ed() {
+  local ed_provider ed_port decl fam ctl
+  ed_provider=$(leg_provider ED); [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
+  ed_port=$(st engine.ed.port);   [ -n "$ed_port" ]   || ed_port="$PORT"
+  decl=$("$PY" "$LIB/engines.py" resolve --provider "$ed_provider" --file "$ENGINES_JSON" 2>/dev/null) || {
+    log "cold-start ED: the declaration answers nothing for $ed_provider — the ED is left as it is"
+    return 0
+  }
+  fam=$(printf '%s\n' "$decl" | sed -n 's/^family=//p' | head -1)
+  [ -n "$fam" ] || { log "cold-start ED: $ed_provider declares no family — the ED is left as it is"; return 0; }
+  ctl="$CTL/$fam-ctl"
+  [ -x "$ctl" ] || { log "cold-start ED: no ctl at $ctl — the ED is left as it is"; return 0; }
+  log "cold-start ED ($ed_provider): stopping it through $ctl before EM comes back"
+  run_cmd "stop ED" "$(cmd_ed_stop "$ctl" "$ed_port")" ||
+    log "  ! ED stop failed — the box may hold both engines; the ED is \"$ctl\" status $ed_port"
+  return 0
+}
+
 restore_em() {
-  local how
+  local how contract
   how=$(st engine.em.transition)
+  contract=$(st engine.ed.contract 2>/dev/null)
   case "$how" in
-    restart|stop) restore_em_restart ;;
+    restart) restore_em_restart ;;
+    stop)
+      # SU11: a cold-start leg's ED is pibar's — it started it, so the exit rule stops it
+      # before EM comes back, on EVERY exit path, or the box holds both engines and the
+      # restore competes with 120 GB of weights for the RAM. The happy path already stopped
+      # the ED; a second `stop` on a free port is the family ctl's own no-op.
+      [ "$contract" = cold-start ] && stop_cold_ed
+      restore_em_restart ;;
     none)    restore_em_none ;;
     "")
       # Decided 9 outranks the tidy answer here. A record with no transition was written by a
@@ -1968,13 +2045,14 @@ run_restart_leg() {
   return "$swap_rc"
 }
 
-# `stop` and `none`: the two transitions whose ED is another socket. On both, ED's owner starts
-# it — pibar starts nothing — so ED is asked on its OWN recorded triple and never on the box's.
-# `stop` moves the EM side of the box (the same stop verb the restart path drives), `none`
-# touches nothing at all.
+# `stop` and `none`: the two transitions whose ED is another socket. On `none`, ED's owner
+# starts it — pibar starts nothing; on `stop`, a cold-start contract (SU11) makes pibar the
+# starter, through the declared family's ctl. Either way ED is asked on its OWN recorded
+# triple and never on the box's. `stop` moves the EM side of the box (the same stop verb the
+# restart path drives), `none` touches nothing at all.
 run_quiet_leg() { # stop | none
   local how="$1" ed_host ed_port ed_provider ed_asked id rc=0 leg_rc=0 leg_t0 t0
-  local ed_contract="" ed_ready_s=0 req_dl elapsed wait_s t0w
+  local ed_contract="" ed_ctl="" ed_ready_s=0 t0w gb
   ed_host=$(st engine.ed.host);         [ -n "$ed_host" ]     || ed_host="$HOST"
   ed_port=$(st engine.ed.port);         [ -n "$ed_port" ]     || ed_port="$PORT"
   ed_provider=$(st engine.ed.provider); [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
@@ -1990,23 +2068,32 @@ run_quiet_leg() { # stop | none
 
   # ED's own triple, asked AGAIN — and asked BEFORE any verb: `ask` gated it minutes ago and a
   # port changes hands in between, and stopping EM for a leg against a dead ED is the harm
-  # the leg gates exist to prevent. The ONE exception is the owner-starts contract (TS1): a
-  # `stop` leg whose record names it and whose ED reads `unanswered` — an exclusive engine
+  # the leg gates exist to prevent. The ONE exception is the cold-start contract (SU11):
+  # a `stop` leg whose record names it and whose ED reads `unanswered` — an exclusive engine
   # cannot answer until EM has stopped and freed the box, so a gate that precedes the verb
-  # would deadlock the very leg it protects. That leg stops EM first, then waits for ED on its
-  # recorded triple, bounded by the request deadline; the exit rule restores EM on every exit
-  # path, expiry included. A `refused` port is never this case — something IS there and its key
-  # is not ours (SU3) — and neither is a wrong id, nor a `none` leg.
+  # would deadlock the very leg it protects. That leg stops EM first, then pibar starts ED
+  # itself through the declared family's ctl and waits for the recorded id, bounded by
+  # READY_S; the exit rule restores EM on every exit path, expiry included — and stops the
+  # ED it started (restore_em). A `refused` port is never this case — something IS there and
+  # its key is not ours (SU3) — and neither is a wrong id, nor a `none` leg.
   if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_asked"; then
     id="$LEG_ID"
   else
     ed_contract=$(st engine.ed.contract 2>/dev/null)
-    if [ "$how" != stop ] || [ "$ed_contract" != owner-starts ] ||
+    if [ "$how" != stop ] || [ "$ed_contract" != cold-start ] ||
        [ "$PORT_VERDICT" != unanswered ]; then
       exit_rule "ED not ready on $ed_host:$ed_port" failed
       return 1
     fi
-    log "leg  owner-starts contract (TS1): EM stops first, ED's owner starts ED; the wait is bounded by the request deadline"
+    # The contract's verb is pibar's own — the family is re-resolved from the declaration at
+    # run (the record names the provider; the declaration names the ctl), and a family that
+    # cannot be started here is refused by name before any verb. The failed capture carries
+    # the reason; $ed_ctl holds it for the line below.
+    ed_ctl=$(ed_cold_ctl "$ed_provider") || {
+      exit_rule "ED $ed_provider cannot be cold-started — $ed_ctl" failed
+      return 1
+    }
+    log "leg  cold-start contract (SU11): EM stops, pibar starts ED through $ed_ctl, the wait ends on the recorded id or READY_S=${READY_S}s"
   fi
 
   # --- EM down (`stop` only — the restart path's first verb, against the same port) ----------
@@ -2016,24 +2103,27 @@ run_quiet_leg() { # stop | none
     run_cmd "stop EM" "$(cmd_stop)" || { exit_rule "EM stop failed"; return 1; }
     st_set "timing.em_stop_s=$(dur "$t0")"
     if [ -n "$ed_contract" ]; then
-      # The wait for ED's owner — bounded by the request deadline measured from
-      # creation, the lease renewed by every poll, and an unattended window
-      # declared for the wait's length: the same shape the restart path gives
-      # its ED load, because the harm is the same — a runner that cannot renew
-      # while the box works. No RAM settle and no ED start: the settle is the
-      # restart path's answer to a same-port reload, and starting ED is never
-      # pibar's — the contract only says WHOSE keystroke opens the window.
-      req_dl=$(st request.deadline_s)
-      elapsed=$(( $(now) - $(st request.created_at) ))
-      wait_s=$(( req_dl - elapsed ))
-      if [ "$wait_s" -le 0 ]; then
-        exit_rule "request deadline already passed — the contract wait would be unbounded" failed
+      # SU11's leg, shaped like the restart leg's: settle the RAM the EM stop freed, hold
+      # the floor, then load ED through its family's ctl. The wait is READY_S on the
+      # RECORDED id — declared, never guessed (SU8's rule) — and the unattended window is
+      # declared for the load: `up` blocks until the server answers, and nothing in this
+      # process renews while the box works.
+      t0=$(now)
+      gb=$(wait_settle)
+      st_set "timing.ram_settle_s=$(dur "$t0")"
+      log "RAM settled at ${gb} GB reclaimable"
+      if [ "$RAM_FLOOR_GB" != "0" ] && ! fge "$gb" "$RAM_FLOOR_GB"; then
+        log "RAM floor: ${gb} GB settled, needs ${RAM_FLOOR_GB} GB — a second engine would be resident"
+        exit_rule "RAM floor ${gb} GB < ${RAM_FLOOR_GB} GB" failed
         return 1
       fi
-      "$PY" "$LIB/state.py" unattended "$STATE_FILE" "$RUNNER" "$wait_s" ||
+      st_phase ed_loading
+      "$PY" "$LIB/state.py" unattended "$STATE_FILE" "$RUNNER" "$UNATTENDED_S" ||
         log "  ! could not declare the unattended window — the guard keeps its default grace"
+      run_cmd "start ED" "$(cmd_ed_up "$ed_ctl" "$ed_asked" "$ed_port")" || {
+        exit_rule "ED start failed"; return 1; }
       t0w=$(now)
-      if ! wait_ready "$wait_s" "$ed_provider" "$ed_host" "$ed_port" >/dev/null; then
+      if ! wait_ready "$READY_S" "$ed_provider" "$ed_host" "$ed_port" >/dev/null; then
         # Name the verdict the wait ended on: a refused port ANSWERED, and
         # "never answered" would send the operator hunting the wrong failure
         # (SU3: a refusal is not an empty port).
@@ -2041,7 +2131,7 @@ run_quiet_leg() { # stop | none
         if [ "$PORT_VERDICT" = refused ]; then
           exit_rule "ED port refuses our key on $ed_host:$ed_port — the wait ended on a refusal (SU3), not an empty port" failed
         else
-          exit_rule "ED never answered on $ed_host:$ed_port within ${wait_s}s — the contract wait expired" failed
+          exit_rule "ED never answered on $ed_host:$ed_port within ${READY_S}s — the cold-start wait expired" failed
         fi
         return 1
       fi
@@ -2069,10 +2159,22 @@ run_quiet_leg() { # stop | none
     exit_rule "delegate leg: SD deadline after $(dur "$leg_t0")s" failed
     return 1
   fi
-  # No `stop ED`: ED was never pibar's to stop — its owner started it and its owner stops it,
-  # and the box carries only the EM side of this transition. The exit rule reads the record
-  # and restores EM on every exit path. The phase walk of a `stop` leg says so: EM comes back
-  # before the exit rule proves it, exactly as the restart leg walks into `em_starting`.
+  # SU11: pibar started the ED, so pibar stops it — the box gives the RAM back before EM
+  # loads on the success path too. The failure paths' answer is the exit rule's (restore_em
+  # stops a cold-start ED before EM comes back); a second `stop` on a free port is the ctl's
+  # own no-op, so the two never fight. The phase walk says what the verbs did: ED stops on
+  # its own port, then EM comes back — the restart leg's walk, with ED's family's ctl.
+  if [ -n "$ed_contract" ]; then
+    st_phase ed_stopped
+    t0=$(now)
+    run_cmd "stop ED" "$(cmd_ed_stop "$ed_ctl" "$ed_port")" || {
+      exit_rule "ED stop failed"; return 1; }
+    st_set "timing.ed_stop_s=$(dur "$t0")"
+    t0=$(now)
+    gb=$(wait_settle)
+    log "RAM settled at ${gb} GB reclaimable before EM"
+    st_set "timing.em_settle_s=$(dur "$t0")"
+  fi
   if [ "$how" = stop ]; then
     st_phase em_starting
   fi
@@ -2485,7 +2587,7 @@ cmd_unhold() {
 
 cmd_ask() {
   WHO="ask"
-  local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}" ed_contract=""
+  local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}" ed_contract="" ed_ctl=""
   local mode=return handoff="" no_measure="" arg spec
   # The two legs and what each is ASKED of (PM1.b). The defaults are today's box: both legs
   # are `$PROVIDER` (Decided 13) and the delegate model is `$ED_MODEL`. A flag moves the LEG,
@@ -2856,16 +2958,23 @@ cmd_ask() {
       if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model"; then
         :
       elif [ "$PORT_VERDICT" = unanswered ]; then
-        # TS1: an ED that cannot answer YET — an exclusive engine whose owner
-        # starts it once EM has stopped and freed the box. Book under the
-        # contract instead of refusing: `run` stops EM first, then waits for ED
-        # on its recorded triple, bounded by the request deadline; the exit rule
-        # restores EM on every exit path. A REFUSED port is not this case —
-        # something IS there and its key is not ours (SU3) — and neither is a
-        # wrong id; both refusals stand.
-        ed_contract=owner-starts
-        log "gates   ED does not answer yet — booking under the owner-starts contract"
-        log "        EM stops first, ED's owner starts ED, the leg waits (deadline ${deadline}s); the exit rule restores EM on every exit path"
+        # SU11: unanswered becomes "start it" — pibar cold-starts the ED through its
+        # DECLARED family's ctl (R9: never a family name in code). The booking question is
+        # the declaration's: the family names the ctl, the tier says whether it carries
+        # verbs. A family with no ctl `up` (OMLX until SU6b) is refused by name, and a
+        # REFUSED port is never this case — something IS there and its key is not ours
+        # (SU3) — and neither is a wrong id; both refusals stand.
+        local ed_cold_out
+        if ed_cold_out=$(ed_cold_ctl "$ed_provider"); then
+          ed_contract=cold-start
+          ed_ctl="$ed_cold_out"
+          log "gates   ED does not answer yet — booking under the cold-start contract"
+          log "        EM stops first, pibar starts ED through $ed_ctl, the wait ends on the recorded id or READY_S=${READY_S}s; the exit rule restores EM on every exit path"
+        else
+          log "LEG-GATE FAIL  ED $ed_provider on $ed_host:$ed_port does not answer, and pibar cannot cold-start it"
+          log "  $ed_cold_out"
+          return 1
+        fi
       else
         # leg_gates failed and the port is not merely unanswered: its failure
         # code, made explicit so the code cannot ride an unrelated test's status.
@@ -2892,7 +3001,7 @@ cmd_ask() {
   # line is a promise too, and saying so here keeps the log from contradicting
   # the gate above it.
   [ "$transition" = stop ] && [ -n "$ed_contract" ] &&
-    accept_line ED "$ed_model" "?" "planned — ED's owner starts it after EM stops; the leg waits on the deadline" "$ed_host" "$ed_port"
+    accept_line ED "$ed_model" "?" "planned — pibar cold-starts it through the family's ctl after EM stops; the wait ends on the recorded id or READY_S" "$ed_host" "$ed_port"
   # Both legs as the DECLARATION describes them, beside the one number the conductor actually
   # drives the box on. `pibar status` reads the same fields off the record; this line is where
   # a human sees, before the swap, that the two are not the same box.
@@ -2900,6 +3009,9 @@ cmd_ask() {
   if [ "$transition" = none ]; then
     log "  ! pibar drives NO engine on this leg: $(em_ctl) is not named, ED's owner starts"
     log "    ED, and every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT."
+  elif [ "$transition" = stop ] && [ -n "$ed_contract" ]; then
+    log "  ! pibar drives EM and the cold-started ED (SU11): $(em_ctl) stops and restarts EM on $HOST:$PORT,"
+    log "    $ed_ctl starts and stops ED on $ed_host:$ed_port — the family's own ctl, never a name in code"
   elif [ "$transition" = stop ]; then
     log "  ! pibar drives EM only: $(em_ctl) stops and restarts EM on $HOST:$PORT"
     log "    every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT. ED's owner starts ED."
@@ -2932,7 +3044,9 @@ cmd_ask() {
     stop)
       log "  $(cmd_stop)                                  # EM down"
       if [ -n "$ed_contract" ]; then
-        log "  wait for ED on $ed_host:$ed_port              # its OWNER starts it after EM stops; bounded by the request deadline; pibar starts nothing"
+        log "  wait for RAM to stop climbing"
+        log "  $(cmd_ed_up "$ed_ctl" "$ed_model" "$ed_port")     # ED up — pibar cold-starts through the family's ctl"
+        log "  wait for the recorded id on $ed_host:$ed_port (READY_S=${READY_S}s; the wait ends on id or expiry, EM restored)"
       else
         log "  check ED on $ed_host:$ed_port                     # refuse if not up; its OWNER started it; pibar starts nothing"
       fi ;;
@@ -2948,6 +3062,10 @@ cmd_ask() {
       log "  $(cmd_stop)                                  # ED down"
       log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg" ;;
     stop)
+      if [ -n "$ed_contract" ]; then
+        log "  $(cmd_ed_stop "$ed_ctl" "$ed_port")     # ED down — pibar started it, pibar stops it"
+        log "  wait for RAM to stop climbing"
+      fi
       log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg" ;;
     none)
       log "  nothing to restore: EM was never touched, and pibar drives no engine on that box" ;;

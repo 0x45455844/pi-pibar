@@ -352,8 +352,9 @@ def cmd_transition(args):
                           f"[PIBAR_LOCAL_HOSTS: {' '.join(hosts)}] — pibar drives no engine there")
         values["transition"] = "stop"
         values["reason"] = (f"ED is local ({ed_host}:{ed_port}) and not the EM socket "
-                            f"({em_host}:{em_port}): `stop` — EM stops clean, ED's owner starts "
-                            "ED, EM restarts on every exit path")
+                            f"({em_host}:{em_port}): `stop` — EM stops clean, ED starts under "
+                            "the cold-start contract (SU11) or by its owner, EM restarts on "
+                            "every exit path")
 
     for field in ("transition", "reason", "em_host", "em_port", "ed_host", "ed_port"):
         print(f"{field}={values[field]}")

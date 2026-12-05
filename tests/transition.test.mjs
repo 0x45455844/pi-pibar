@@ -51,7 +51,9 @@ const ED_REMOTE = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL";
 let emServer, emPort;
 let edLocalServer, edLocalPort;
 let edRemoteServer, edRemotePort;
-let root, stateDir, home, calls, bodyFile, modelsFile, tick = 0;
+let edOmlxServer, edOmlxPort;
+let edNowhereServer, edNowherePort;
+let root, stateDir, home, calls, bodyFile, modelsFile, enginesFile, tick = 0;
 
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "pibar-transition-"));
@@ -81,6 +83,13 @@ before(async () => {
   edLocalPort = await bind(edLocalServer);
   edRemoteServer = startFakeEngine(stateDir);
   edRemotePort = await bind(edRemoteServer);
+  // The two refusal arms of SU11: a tier-0 row (OMLX, no ctl verbs until SU6b) and a
+  // tier-1 row whose family ships no ctl at all. Both ports stay dead — the booking
+  // branch asks the declaration, and the refusal must name the missing verb or ctl.
+  edOmlxServer = startFakeEngine(stateDir);
+  edOmlxPort = await bind(edOmlxServer);
+  edNowhereServer = startFakeEngine(stateDir);
+  edNowherePort = await bind(edNowhereServer);
 
   // The declarations. `Splash` is the box's socket, spelled the way `$HOST` spells it;
   // `Local27B` is a second socket on the SAME host, which is the whole of what makes a pair
@@ -107,6 +116,33 @@ before(async () => {
         apiKey: "!$PIBAR_CTL/splash-ctl key --show m2-8100",
         models: [{ id: ED_REMOTE, reasoning: true, input: ["image", "text"] }],
       },
+      OMLX: {
+        baseUrl: `http://127.0.0.1:${edOmlxPort}/v1`,
+        api: "openai-completions",
+        apiKey: "!$PIBAR_CTL/omlx-ctl key --show 8000",
+        models: [{ id: "omlx-27b-dead", reasoning: true, input: ["text"] }],
+      },
+      Local57B: {
+        baseUrl: `http://127.0.0.1:${edNowherePort}/v1`,
+        api: "openai-completions",
+        apiKey: "!$PIBAR_CTL/omlx-ctl key --show 8000",
+        models: [{ id: "nowhere-57b-dead", reasoning: true, input: ["text"] }],
+      },
+    },
+  }));
+
+  // The declaration file is GENERATED from these rows, not read from the fixture (the
+  // header says so): the fixture's rows mirror tests/fixtures/models.json, and this
+  // suite's providers are its own. Local27B carries the family the SU11 cold-start
+  // spends — mlx-vlm, tier 1, the twin in tests/fake-bin answers its verbs.
+  enginesFile = join(root, "engines.json");
+  writeFileSync(enginesFile, JSON.stringify({
+    engines: {
+      Splash: { family: "splash", tier: 3 },
+      Local27B: { family: "mlx-vlm", tier: 1 },
+      Remote27B: { family: "splash", tier: 0 },
+      OMLX: { family: "omlx", tier: 0 },
+      Local57B: { family: "nowhere", tier: 1 },
     },
   }));
 });
@@ -115,6 +151,8 @@ after(() => {
   emServer.close();
   edLocalServer.close();
   edRemoteServer.close();
+  edOmlxServer.close();
+  edNowhereServer.close();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -130,7 +168,7 @@ beforeEach(() => {
   resetHome();
   for (const junk of ["busy", "pane-seq", "pane-line"])
     rmSync(join(stateDir, junk), { force: true });
-  for (const p of [emPort, edLocalPort, edRemotePort]) {
+  for (const p of [emPort, edLocalPort, edRemotePort, edOmlxPort, edNowherePort]) {
     for (const junk of ["busy", "dies", "foreign-key", "no-status", "flagged", "loading"])
       rmSync(join(stateDir, `${junk}-${p}`), { force: true });
   }
@@ -146,8 +184,9 @@ function env(over = {}) {
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
     PIBAR_MODELS_JSON: modelsFile,
-    // EM1.d: the capabilities file — the same hermeticity the models file carries.
-    PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
+    // EM1.d: the capabilities file — the same hermeticity the models file carries, and
+    // GENERATED beside it (SU11): this suite's providers, its own tiers.
+    PIBAR_ENGINES_JSON: enginesFile,
     PIBAR_PORT: String(emPort),
     PIBAR_HOST: "127.0.0.1",
     PI_PROVIDER: "Splash",
@@ -373,74 +412,82 @@ test("a `stop` leg whose ED is dead at run is refused before EM is stopped", asy
   assert.equal(readState(id).phase, "failed");
 });
 
-// ---------------------------------------------------------------- TS1: the owner-starts contract
+// ---------------------------------------------------------------- SU11: the cold-start contract
 
 // An exclusive engine cannot answer until EM has stopped and freed the box, so a
 // gate that precedes the verb would deadlock the very leg it protects. The contract
-// books the dead ED anyway — the record names it — and the run stops EM first, then
-// waits for ED's owner on the request deadline. pibar still starts nothing on ED.
+// books the dead ED anyway — the record names it — and `run` stops EM first, then
+// pibar starts ED itself through the declared family's ctl, waits READY_S for the
+// recorded id, and stops ED again before EM comes back. pibar starts nothing that is
+// not its own to start: a refused key and a foreign id stay refusals (SU3), and a
+// family with no ctl is refused by name.
 
-test("TS1: a `stop` leg against a dead ED books the contract — EM stops first, the leg waits, ED's port gets no verb", async () => {
+test("SU11: a `stop` leg against a dead ED books the contract — EM stops, pibar cold-starts ED through the family ctl, ED stops, EM comes back", async () => {
   writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
-                              "--deadline", "60"]);
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, `a dead-ED stop leg was refused at ask:\n${asked.stdout}${asked.stderr}`);
   const id = requestId(asked.stdout);
   const base = readState(id);
   assert.equal(base.engine.em.transition, "stop");
-  assert.equal(base.engine.ed.contract, "owner-starts", "the record does not name the contract");
-  assert.match(readLog(id), /booking under the owner-starts contract/);
+  assert.equal(base.engine.ed.contract, "cold-start", "the record does not name the contract");
+  assert.match(readLog(id), /booking under the cold-start contract/);
   // P1-F1/P1-F3 pins: the ACCEPT line names ED's OWN triple (not the box's
-  // socket), and the plan names the bounded wait (not "refuse if not up").
+  // socket), and the plan names the cold-start — not "wait for the owner".
   assert.match(readLog(id), new RegExp(`ACCEPT  leg=ED .*port=${edLocalPort}`),
     "the contract ACCEPT line printed the box's socket, not ED's triple");
-  assert.match(readLog(id), /wait for ED on .*its OWNER starts it after EM stops/,
-    "the plan line still says refuse if not up for the contract leg");
+  assert.match(readLog(id), /pibar cold-starts it through the family's ctl/,
+    "the plan line still says owner-starts for the contract leg");
 
-  // The leg runs with ED still dead; the owner starts it DURING the wait —
-  // the keystroke the contract exists for, landing between the verbs.
-  const running = pibar(["run", id]);
-  await waitFor(() => callsText().includes(`cmd=stop port=${emPort}`), 8000);
-  serve(edLocalPort, ED_LOCAL);
-  const ran = await running;
+  const ran = await pibar(["run", id]);
   assert.equal(ran.status, 0, ran.stderr);
 
-  // THE CLAUSE, on the ctl's call log: the EM verbs the transition owns, in order,
-  // and never a verb against ED's port — pibar starts nothing there, contract or no.
+  // THE CLAUSE, on the ctl's call log: the EM verbs and the ED verbs in order — the
+  // family's OWN ctl on ED's OWN port, MODEL pinned on argv, and never a box verb against
+  // ED's port. The exit rule's stop_cold_ed runs on the happy path too: the second
+  // `stop` on the free port is the ctl's own no-op, pinned here so a future "optimization"
+  // that skips it is a delta, not a silence.
   assert.deepEqual(ctlCalls(), [
     `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${edLocalPort} MODEL=${ED_LOCAL}`,
+    `cmd=stop port=${edLocalPort} MODEL=`,
+    `cmd=stop port=${edLocalPort} MODEL=`,
     `cmd=up port=${emPort} MODEL=${EM}`,
-  ], "the contract leg issued a verb the transition does not own — or missed its EM restore");
+  ], "the cold-start leg issued a verb the transition does not own — or missed the ED stop / EM restore");
   const state = readState(id);
   assert.equal(state.engine.ed.model, ED_LOCAL, "ED's id is not the id ED's own triple served");
   assert.equal(state.engine.ed.resolved_from, "/v1/models");
   assert.deepEqual(state.history.map((h) => h.phase),
-    ["em_stopped", "ed_ready", "running", "em_starting", "done"],
-    "the contract leg's phase walk — the same shape the co-resident stop leg walks");
+    ["em_stopped", "ed_loading", "ed_ready", "running", "ed_stopped", "em_starting", "done"],
+    "the cold-start leg's phase walk — the restart leg's walk, with ED's own ctl on ED's own port");
   assert.equal(state.phase, "done");
+  assert.equal(served(emPort), EM, "EM is not back after the leg");
 });
 
-test("TS1: the contract wait expires — ED never answers, the leg fails, and the exit rule restores EM", async () => {
+test("SU11: the cold-start wait expires — ED never answers, the leg fails, and the exit rule stops the ED and restores EM", async () => {
   writeFileSync(join(stateDir, String(edLocalPort)), "");
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
-                              "--deadline", "3"]);
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, asked.stderr);
   const id = requestId(asked.stdout);
-  assert.equal(readState(id).engine.ed.contract, "owner-starts");
+  assert.equal(readState(id).engine.ed.contract, "cold-start");
 
-  const ran = await pibar(["run", id]);
-  assert.equal(ran.status, 1, `an expired contract wait was not a failed leg:\n${readLog(id)}`);
-  assert.match(readLog(id), /contract wait expired/);
-  // The exit rule runs on EVERY exit path: EM was stopped for this leg, so it comes back.
+  // FAKE_UP_NO_SERVE: the ctl answers and the port stays dead — the expiry the READY_S
+  // wait exists for, where `up` succeeded and the engine never came up.
+  const ran = await pibar(["run", id], { env: { FAKE_UP_NO_SERVE: "1" } });
+  assert.equal(ran.status, 1, `an expired cold-start wait was not a failed leg:\n${readLog(id)}`);
+  assert.match(readLog(id), /cold-start wait expired/);
+  // The exit rule runs on EVERY exit path: EM was stopped for this leg, so it comes
+  // back — and the ED pibar started is stopped first, or the box holds a half-load.
   assert.deepEqual(ctlCalls(), [
     `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${edLocalPort} MODEL=${ED_LOCAL}`,
+    `cmd=stop port=${edLocalPort} MODEL=`,
     `cmd=up port=${emPort} MODEL=${EM}`,
-  ], "the expiry path stopped EM and did not restore it");
+  ], "the expiry path did not stop the ED it started, or did not restore EM");
   assert.equal(served(emPort), EM, "EM is not back after the expiry");
   assert.equal(readState(id).phase, "failed");
 });
 
-test("TS1: a REFUSED ED at ask is still a refusal — the contract is for the unanswered, not the not-ours", async () => {
+test("SU11: a REFUSED ED at ask is still a refusal — the contract is for the unanswered, not the not-ours", async () => {
   // SU3's boundary of the new branch: a 401 says something IS there and its key is
   // not ours. Booking THAT under a contract would wait forever on an engine pibar
   // has no business waiting for — and the refusal it replaces stood the box down.
@@ -453,69 +500,95 @@ test("TS1: a REFUSED ED at ask is still a refusal — the contract is for the un
   assert.deepEqual(ctlCalls(), [], "a refused stop asked the box for a verb");
 });
 
-test("TS1: a port that turns REFUSED during the contract wait ends the wait on a refusal — the log names the verdict, EM is restored", async () => {
-  // SU3's distinction inside the wait: the owner starts THE WRONG engine (or a
-  // foreign one lands on the recorded port), and the port 401s. The wait must
-  // end saying "refused", not "never answered" — a refusal is not an empty
-  // port, and the two send the operator to different fixes.
+test("SU11: a port that turns REFUSED during the cold-start wait ends the wait on a refusal — the log names the verdict, EM is restored", async () => {
+  // SU3's distinction inside the wait: pibar starts THE WRONG engine (or a foreign one
+  // lands on the recorded port), and the port 401s. The wait must end saying "refused",
+  // not "never answered" — a refusal is not an empty port, and the two send the operator
+  // to different fixes. The gate freeze makes the moment deterministic: the foreign key
+  // arms while `up` is frozen, after the run-time gate has read the port dead.
   writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask → contract
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
-                              "--deadline", "60"]);
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, asked.stderr);
   const id = requestId(asked.stdout);
-  assert.equal(readState(id).engine.ed.contract, "owner-starts");
+  assert.equal(readState(id).engine.ed.contract, "cold-start");
 
-  const running = pibar(["run", id]);
-  await waitFor(() => callsText().includes(`cmd=stop port=${emPort}`), 8000);
+  const gate = join(root, "ed-up-gate");
+  const running = pibar(["run", id], { env: { FAKE_UP_GATE: gate } });
+  await waitFor(() => callsText().includes(`cmd=up port=${edLocalPort}`), 8000);
   writeFileSync(join(stateDir, `foreign-key-${edLocalPort}`), "x"); // the wrong engine answers
+  writeFileSync(gate, "open");
   const ran = await running;
   assert.equal(ran.status, 1, `a refused-during-wait leg was not failed:\n${readLog(id)}`);
   const log = readLog(id);
   assert.match(log, /refuses our key/, "the refusal was not named in the exit line");
-  assert.doesNotMatch(log, /contract wait expired/, "a refusal was logged as an expired wait");
+  assert.doesNotMatch(log, /cold-start wait expired/, "a refusal was logged as an expired wait");
   assert.deepEqual(ctlCalls(), [
     `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${edLocalPort} MODEL=${ED_LOCAL}`,
+    `cmd=stop port=${edLocalPort} MODEL=`,
     `cmd=up port=${emPort} MODEL=${EM}`,
-  ], "the refusal path stopped EM and did not restore it");
+  ], "the refusal path did not stop the ED it started, or did not restore EM");
   assert.equal(served(emPort), EM, "EM is not back after the refusal");
   assert.equal(readState(id).phase, "failed");
 });
 
-test("TS1 follow-on: the wait reads the LOADED row — a flagged list whose first row is a candidate still resolves the leg", async () => {
+test("SU11 follow-on: the wait reads the LOADED row — a flagged list whose first row is a candidate still resolves the leg", async () => {
   // The mlx-vlm ED trial, end to end: the engine answers in the shape that lists
-  // every cache candidate beside a loaded:true row. Without the loaded-row read,
-  // the wait passes on rows[0] (the candidate), the lenient leg-side re-check
+  // every cache candidate beside a loaded:true row. Without the loaded-row read, the
+  // wait passes on rows[0] (the candidate), the lenient leg-side re-check
   // waves the candidate through, and the RECORD pins a row the engine does not
   // serve — the engine.ed.model assertion below is the net that catches it; with
-  // the read, the wait resolves on the served row and the record pins it.
+  // the read, the wait resolves on the served row and the record pins it. The gate
+  // freeze arms the shapes while `up` is frozen, before the wait's first poll.
   writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask → contract
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
-                              "--deadline", "60"]);
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, asked.stderr);
   const id = requestId(asked.stdout);
-  assert.equal(readState(id).engine.ed.contract, "owner-starts");
+  assert.equal(readState(id).engine.ed.contract, "cold-start");
 
-  const running = pibar(["run", id]);
-  await waitFor(() => callsText().includes(`cmd=stop port=${emPort}`), 8000);
-  // The owner starts the engine — the shape the REAL mlx-vlm answers with: no
-  // status door at all (no-status), so the floor is the only door, and the
-  // floor's list carries a candidate in rows[0] beside the loaded served row.
-  // Without the loaded-row read, the wait passes on the candidate and the record
-  // pins it (the re-check's quant-blind leniency waves the candidate through —
-  // the engine.ed.model assertion is the net); with it, the wait resolves on the
-  // served row.
+  const gate = join(root, "ed-up-gate");
+  const running = pibar(["run", id], { env: { FAKE_UP_GATE: gate } });
+  await waitFor(() => callsText().includes(`cmd=up port=${edLocalPort}`), 8000);
+  // The shape the REAL mlx-vlm answers with: no status door at all (no-status), so
+  // the floor is the only door, and the floor's list carries a candidate in rows[0]
+  // beside the loaded served row the ctl just wrote.
   writeFileSync(join(stateDir, `no-status-${edLocalPort}`), "x");
-  serve(edLocalPort, ED_LOCAL);
   writeFileSync(join(stateDir, `flagged-${edLocalPort}`), "x");
+  writeFileSync(gate, "open");
   const ran = await running;
   assert.equal(ran.status, 0, `the leg failed on the flagged shape:\n${readLog(id)}`);
   assert.equal(readState(id).engine.ed.model, ED_LOCAL,
     "the record pinned a row the engine does not serve");
   assert.deepEqual(ctlCalls(), [
     `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${edLocalPort} MODEL=${ED_LOCAL}`,
+    `cmd=stop port=${edLocalPort} MODEL=`,
+    `cmd=stop port=${edLocalPort} MODEL=`,
     `cmd=up port=${emPort} MODEL=${EM}`,
   ], "the flagged leg issued a verb the transition does not own");
   assert.equal(readState(id).phase, "done");
+});
+
+test("SU11: an ED whose family carries no ctl verbs is refused by name at ask — tier 0, before any booking", async () => {
+  // OMLX until SU6b: tier 0 is HTTP-only — no ctl verbs to spend. The refusal names
+  // the tier and the missing verbs, writes no record, and asks no ctl. "Any tier engine
+  // as ED" does not mean a tier that ships nothing to start with.
+  const asked = await pibar(["ask", "--ed-provider", "OMLX", "--ed-model", "omlx-27b-dead"]);
+  assert.equal(asked.status, 1, `a tier-0 ED was booked:\n${asked.stdout}${asked.stderr}`);
+  assert.match(asked.stdout, /LEG-GATE FAIL/);
+  assert.match(asked.stdout, /declares tier 0 — no ctl verbs to cold-start with/);
+  assert.deepEqual(recorded(), [], "a refused cold-start wrote a state file");
+  assert.deepEqual(ctlCalls(), [], "a refused cold-start asked the box for a verb");
+});
+
+test("SU11: a tier-1 family with no ctl on the box is refused by name — the ctl's absence, not the tier", async () => {
+  // The other half of the booking question: the declaration says tier 1, but $CTL has
+  // no twin for the family. The refusal names the family and the path that is missing.
+  const asked = await pibar(["ask", "--ed-provider", "Local57B", "--ed-model", "nowhere-57b-dead"]);
+  assert.equal(asked.status, 1, `a family with no ctl was booked:\n${asked.stdout}${asked.stderr}`);
+  assert.match(asked.stdout, /declares family nowhere, but no ctl at/);
+  assert.deepEqual(recorded(), [], "a refused cold-start wrote a state file");
+  assert.deepEqual(ctlCalls(), [], "a refused cold-start asked the box for a verb");
 });
 
 // ------------------------------------------------- SU3: a refusal is not an empty port

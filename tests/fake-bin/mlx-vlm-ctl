@@ -1,0 +1,65 @@
+#!/bin/sh
+# Fake mlx-vlm-ctl for the pibar suite — the ED-side twin (SU11). Nothing here opens a
+# port: the "engine" is tests/fake-engine.mjs, and what it serves is the file
+# <FAKE_STATE>/<port>, exactly like the splash twin — so the ctl verb and the served id
+# can never disagree. The call log keeps the `cmd=` shape so `ctlCalls()` pins the ED
+# verbs the same way it pins the EM verbs: a cold-start leg's argv is asserted on the
+# record, not on the prose of a log line.
+#
+# Env the suite sets (same shape as fake-bin/splash-ctl):
+#   FAKE_STATE   directory holding <port> (served id, empty = down) and `busy`
+#   FAKE_CALLS   file every invocation is appended to
+#   FAKE_UP_GATE when set to a path, up/restart BLOCK until that file exists —
+#                the suite freezes a cold start at an exact moment with it
+#   FAKE_UP_FAILS  up/restart fail without starting anything
+#   FAKE_UP_NO_SERVE  up succeeds WITHOUT writing the served id: the engine never comes
+#                up — the cold-start wait's expiry, where `up` answered and the port
+#                stayed dead
+#   FAKE_DEFAULT_MODEL     what an up with MODEL unset serves — a forgotten MODEL= is a
+#                silent wrong engine, here as on the box
+set -u
+cmd="${1:-status}"; port="${2:-8300}"
+printf 'cmd=%s port=%s MODEL=%s TEMPERATURE=%s TOP_P=%s TOP_K=%s SEED=%s CTX=%s SPLASH_CMD=%s\n' \
+  "$cmd" "$port" "${MODEL-}" "${TEMPERATURE-}" "${TOP_P-}" "${TOP_K-}" "${SEED-}" "${CTX-}" "${SPLASH_CMD-}" \
+  >> "${FAKE_CALLS:-/dev/null}"
+state="${FAKE_STATE:?}/$port"
+loading="${FAKE_STATE:?}/loading-$port"
+served() { [ -s "$state" ] && cat "$state" || true; }
+gate() {
+  [ -n "${FAKE_UP_GATE:-}" ] || return 0
+  i=0
+  while [ ! -f "$FAKE_UP_GATE" ] && [ "$i" -lt 80 ]; do sleep 0.25; i=$((i+1)); done
+  [ -f "$FAKE_UP_GATE" ] || { echo "fake mlx-vlm-ctl: gate never opened" >&2; return 1; }
+  return 0
+}
+start() {
+  [ -z "${FAKE_UP_FAILS:-}" ] || { echo "fake mlx-vlm-ctl: start refused" >&2; return 1; }
+  [ -n "${FAKE_UP_NO_SERVE:-}" ] && return 0
+  [ -n "${FAKE_NO_LOADING_MARK:-}" ] || : > "$loading"
+  trap 'rm -f "$loading"' EXIT
+  gate || return 1
+  printf '%s' "${MODEL:-${FAKE_DEFAULT_MODEL:?}}" > "$state"
+}
+case "$cmd" in
+  key) echo fakekey; exit 0 ;;
+  status)
+    id=$(served)
+    if [ -n "$id" ]; then
+      echo "port   :$port  READY"; echo "model  $id"
+      echo "pid    ${FAKE_SERVE_PID:-777}"; echo "since  whenever"
+    else
+      echo "port :$port  not running (no listener, no live pid file)"
+    fi
+    exit 0 ;;
+  up)
+    id=$(served)
+    if [ -n "$id" ]; then echo "server already ready on :$port (up is a no-op)"; exit 0; fi
+    start || exit 1; echo "started :$port serving $(served)"; exit 0 ;;
+  restart)
+    start || exit 1; echo "restarted :$port serving $(served)"; exit 0 ;;
+  stop)
+    rm -f "$loading"
+    : > "$state"; echo "stopped; port :$port is free"; exit 0 ;;
+  model) echo "model  $(served)"; exit 0 ;;
+  *) echo "fake mlx-vlm-ctl: $cmd not implemented" >&2; exit 2 ;;
+esac
