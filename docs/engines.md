@@ -1,6 +1,6 @@
 <!-- budget: ≤ 120 lines / 12 KB — the EM1 design record: the tiers, the instrumentation,
      the declaration seam, the task order — read whole before touching the EM side of the loop.
-     Caps are dykzei's, given with the first commit. At 114 / 7.0 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     Caps are dykzei's, given with the first commit. At 119 / 7.3 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine abstraction: what an engine offers, and the tiers
 
@@ -76,10 +76,14 @@ Capabilities live in a sibling file, `engines.json`, beside it in `$PI_CODING_AG
     "Splash":  {"family": "splash", "tier": 3},
     "Strata":  {"family": "strata", "tier": 1},
     "OMLX":    {"family": "omlx",   "tier": 0},
-    "Splash2": {"family": "splash", "tier": 0}
+    "Splash2": {"family": "splash", "tier": 0},
+    "MlxVlm":  {"family": "mlx-vlm", "tier": 1}
   }
 }
 ```
+
+`MlxVlm` (:8300, the 120B VL, `mlx-vlm-ctl`'s up/stop/restart) is the candidate ED for strong
+reviews — declared at the tier its ctl earns, chosen as leg ED by name at the ask.
 
 - The file is read by the same rule as `models.json` (`PIBAR_ENGINES_JSON`, else
   `$PI_CODING_AGENT_DIR/engines.json`, else `~/.pi/agent/engines.json`).
