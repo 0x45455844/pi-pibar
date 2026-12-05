@@ -118,7 +118,7 @@ const paneSeq = (...cmds) => writeFileSync(join(stateDir, "pane-seq"), `${cmds.j
 // is how the fake `pi` receives the SD argv the cases pin; `PIBAR_SD_START_S` is raised
 // off the suite's 0 so the walk `pi -> zsh` is read as a leg that ended, not as one that
 // never started.
-const sdEnv = (over = {}) => ({ FAKE_TMUX_EXEC: "1", PIBAR_SD_START_S: "30", ...over });
+const sdEnv = (over = {}) => ({ FAKE_TMUX_EXEC: "1", PIBAR_SD_START_S: "2", ...over });
 
 // The argv the fake `pi` recorded for the LEG's exec, as the values it was handed. The
 // reopen line a finished leg types also execs the fake pi (with FAKE_TMUX_EXEC), so the
@@ -163,7 +163,8 @@ function env(over = {}) {
     PI_PROVIDER: "Splash",
     PI_MODEL: EM,
     PIBAR_ED_MODEL: ED,
-    PIBAR_POLL_S: "1",
+    PIBAR_POLL_S: "0.05",
+    PIBAR_SM_REOPEN_S: "2",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
     PIBAR_READY_S: "4",
@@ -171,7 +172,7 @@ function env(over = {}) {
     // the port, it just does not wait to ask it.
     PIBAR_SETTLE_S: "0",
     PIBAR_VERIFY_S: "0",
-    PIBAR_GUARD_POLL_S: "1",
+    PIBAR_GUARD_POLL_S: "0.05",
     PIBAR_SUBMIT: "none",
     // The launchd client is a seam too: a case on the real submit path must not be able
     // to reach the operator's own gui domain if PATH ever resolves `launchctl` elsewhere.

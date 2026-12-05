@@ -252,3 +252,8 @@
 2026-12-05 02:46	omlx	SU6a	inproc_s	16.3	s	switch between the two ids the server lists (NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 <- -> NVIDIA-Nemotron-3.5-Bolt-E4B-MLX-oQ6e; 0.1 s back)
 2026-12-05 02:46	omlx	SU6a	dynamic_rung	loses	verdict	in-process 16.3 s vs restart 9.6 s
 2026-12-05 02:46	omlx	SU6a	final_stop_s	2.8	s	left no engine resident for the next family
+2026-12-05 20:10	suite	SU7	baseline_wall_s	598	s	npm test 445 tests; test-time sum 820s; >1s: 127, >2.5s: 88, >5s: 73; wall 9m58s > cpu 7m08s — sleep-bound, not compute-bound
+2026-12-05 20:10	suite	SU7	knobs_poll_wall_s	465	s	POLL_S/GUARD_POLL_S 1->0.05 in 8 suite-wide blocks (census.test.mjs already used 0.05); sum 648s, >5s: 27; 445/445 green
+2026-12-05 20:10	suite	SU7	knobs_waits_wall_s	380	s	sdEnv SD_START_S 30->2 (conductor, ask-handoff) + suite-default SM_REOPEN_S 2; sum 548s, >1s: 122, >5s: 24; 445/445 on three full runs
+2026-12-05 20:10	suite	SU7	worst_case_drift	verdict	verdict	prune-keeps-transcript 41.8->37.6->9.4s; leg-never-finishes 37.7->33.6->out of top 12; pane-will-not-die 36.6->34.0->out of top 12
+2026-12-05 20:10	suite	SU7	cpu_floor	verdict	wall 6m20 < cpu 7m23 (user 4m50, sys 2m33) — spawn-bound; the remaining floor is ~4.7s per ask->run pipeline plus guard/lease real-time pins

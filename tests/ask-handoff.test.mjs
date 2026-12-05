@@ -119,7 +119,7 @@ function env(over = {}) {
     PI_PROVIDER: "Splash",
     PI_MODEL: EM,
     PIBAR_ED_MODEL: ED,
-    PIBAR_POLL_S: "1",
+    PIBAR_POLL_S: "0.05",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
     PIBAR_READY_S: "4",
@@ -169,7 +169,7 @@ function pibar(args, over = {}) {
 // The pane RUNS what it is typed (that is what a pane does), and the walk `pi -> zsh` is a
 // leg that started and ended. Without the exec the fake `pi` never sees the SD argv and the
 // brief it was handed is not observable.
-const sdEnv = () => ({ FAKE_TMUX_EXEC: "1", PIBAR_SD_START_S: "30" });
+const sdEnv = () => ({ FAKE_TMUX_EXEC: "1", PIBAR_SD_START_S: "2" });
 const paneSeq = (...cmds) =>
   writeFileSync(join(engineState, "pane-seq"), `${cmds.join("\n")}\n`);
 
