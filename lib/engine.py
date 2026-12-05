@@ -173,6 +173,10 @@ def read_id(host, port, key, timeout=10):
                       if r.get("loaded") is True and r.get("id")]
             if loaded:
                 return ID, loaded[0], ""
+            # the file's rule: only when NOTHING refused is the answer
+            # `unanswered` — a prior door's refusal stands even here.
+            if refused:
+                return REFUSED, "", refused
             return UNANSWERED, "", "model rows present but none loaded (/v1/models)"
         if isinstance(rows[0], dict) and rows[0].get("id"):
             return ID, str(rows[0]["id"]), ""

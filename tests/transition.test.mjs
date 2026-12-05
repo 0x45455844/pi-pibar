@@ -484,8 +484,10 @@ test("TS1: a port that turns REFUSED during the contract wait ends the wait on a
 test("TS1 follow-on: the wait reads the LOADED row — a flagged list whose first row is a candidate still resolves the leg", async () => {
   // The mlx-vlm ED trial, end to end: the engine answers in the shape that lists
   // every cache candidate beside a loaded:true row. Without the loaded-row read,
-  // the wait passes on rows[0] (the candidate) and the re-check fails the leg;
-  // with it, the wait resolves on the served row and the leg runs.
+  // the wait passes on rows[0] (the candidate), the lenient leg-side re-check
+  // waves the candidate through, and the RECORD pins a row the engine does not
+  // serve — the engine.ed.model assertion below is the net that catches it; with
+  // the read, the wait resolves on the served row and the record pins it.
   writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask → contract
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
                               "--deadline", "60"]);
@@ -498,8 +500,10 @@ test("TS1 follow-on: the wait reads the LOADED row — a flagged list whose firs
   // The owner starts the engine — the shape the REAL mlx-vlm answers with: no
   // status door at all (no-status), so the floor is the only door, and the
   // floor's list carries a candidate in rows[0] beside the loaded served row.
-  // Without the loaded-row read, the wait passes on rows[0] (the candidate)
-  // and the re-check fails the leg; with it, the wait resolves on the served row.
+  // Without the loaded-row read, the wait passes on the candidate and the record
+  // pins it (the re-check's quant-blind leniency waves the candidate through —
+  // the engine.ed.model assertion is the net); with it, the wait resolves on the
+  // served row.
   writeFileSync(join(stateDir, `no-status-${edLocalPort}`), "x");
   serve(edLocalPort, ED_LOCAL);
   writeFileSync(join(stateDir, `flagged-${edLocalPort}`), "x");
