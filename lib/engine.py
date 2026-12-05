@@ -117,7 +117,12 @@ def read_id(host, port, key, timeout=10):
     doors before it exist because /v1/models is the frontend's config echo: on a
     multi-model engine it lists every registered model, so its first row is the
     first registration, not the loaded one, and the leg in the record would carry
-    an id nobody serves.
+    an id nobody serves. The same logic now lives INSIDE the floor for engines
+    that say which row is loaded (mlx-vlm's shape: every cache candidate beside a
+    loaded:true row, sorted by id) — a flagged list is read by its loaded row,
+    never by its first, and a flagged list with no loaded row is UNANSWERED: the
+    port answers but serves nothing, which is a wait that keeps waiting rather
+    than an id the record could pin.
 
     A door that 404s is NO DOOR and the next one is asked; a door that answers
     with an id ENDS the probe, even if another door refused — an id is a read,
@@ -157,8 +162,20 @@ def read_id(host, port, key, timeout=10):
             return REFUSED, "", refused
         return UNANSWERED, "", f"{reason} (/v1/models)"
     rows = data.get("data") if isinstance(data, dict) else None
-    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and rows[0].get("id"):
-        return ID, str(rows[0]["id"]), ""
+    if isinstance(rows, list) and rows:
+        flagged = [r for r in rows if isinstance(r, dict) and "loaded" in r]
+        if flagged:
+            # the engine says which row is loaded — read that row, never the
+            # first: a flagged list is sorted by id, so rows[0] is a candidate,
+            # and during a load it is ALL there is. No loaded row = the port
+            # answers but serves nothing.
+            loaded = [str(r["id"]) for r in flagged
+                      if r.get("loaded") is True and r.get("id")]
+            if loaded:
+                return ID, loaded[0], ""
+            return UNANSWERED, "", "model rows present but none loaded (/v1/models)"
+        if isinstance(rows[0], dict) and rows[0].get("id"):
+            return ID, str(rows[0]["id"]), ""
     if refused:
         return REFUSED, "", refused
     return UNANSWERED, "", "no model row on /v1/models"

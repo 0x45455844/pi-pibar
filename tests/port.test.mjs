@@ -76,7 +76,7 @@ after(() => {
 const serve = (id) => writeFileSync(join(stateDir, String(port)), id);
 const knob = (name) => writeFileSync(join(stateDir, `${name}-${port}`), "x");
 const clean = () => {
-  for (const name of ["busy", "foreign-key", "no-status", "dies"])
+  for (const name of ["busy", "foreign-key", "no-status", "dies", "flagged", "loading"])
     rmSync(join(stateDir, `${name}-${port}`), { force: true });
 };
 
@@ -348,4 +348,33 @@ test("an undeclared provider is a BAD CALL, and no verdict about an engine is pr
   assert.equal(r.code, 2, JSON.stringify(r));
   assert.equal(r.verdict, undefined, `a bad call printed a verdict: ${JSON.stringify(r)}`);
   assert.match(r.stderr, /no-provider/);
+});
+
+// ---------------------------------------------------------------- the loaded row
+
+// mlx-vlm's shape: every cache candidate in the list beside a loaded:true row,
+// sorted by id — so rows[0] is a candidate, and during a load it is ALL there
+// is. A flagged list is read by its loaded row, never by its first.
+
+test("a FLAGGED list is read by its loaded row, never by its first", async () => {
+  // no-status: the real mlx-vlm has no status door at all, so the floor is the
+  // only door — the flagged list is what the probe actually reads.
+  knob("no-status");
+  knob("flagged");
+  const r = await check("leg");
+  assert.equal(r.code, 0, JSON.stringify(r));
+  assert.equal(r.verdict, "id");
+  assert.equal(r.id, ID, "the first row was read, not the loaded one");
+});
+
+test("a flagged list with NO loaded row is unanswered — the port answers, nothing is served", async () => {
+  // The loading engine: the socket is up, the models route answers, but no row
+  // is loaded. That is a wait that keeps waiting, not an id — and never a
+  // candidate's id, which is what reading rows[0] would pin the record onto.
+  knob("no-status");
+  knob("loading");
+  const r = await check("leg");
+  assert.equal(r.verdict, "unanswered", JSON.stringify(r));
+  assert.equal(r.id, "-", "a loading engine invented an id");
+  assert.equal(r.decision, "stand-down");
 });

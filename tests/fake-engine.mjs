@@ -96,6 +96,20 @@ export function startFakeEngine(stateDir, bindPort = 0) {
     if (req.method === "GET" && req.url === "/v1/models") {
       const id = served();
       if (!id) return send(503, { error: "no engine" });
+      // The flagged shapes — an engine that says which row is loaded (mlx-vlm's
+      // shape: every cache candidate beside a loaded:true row). `flagged`: a
+      // candidate is rows[0], so reading the first row is reading the wrong
+      // engine. `loading`: the served row exists but is not loaded — the port
+      // answers, nothing is served.
+      if (existsSync(here("flagged"))) {
+        consumeDie();
+        return send(200, { data: [{ id: "aaa-candidate", loaded: false },
+                                  { id, loaded: true }] });
+      }
+      if (existsSync(here("loading"))) {
+        consumeDie();
+        return send(200, { data: [{ id, loaded: false }] });
+      }
       // Answered first, then dead: the read that proves readiness is the last one the
       // conductor gets, which is precisely the failure a ready-only probe calls success.
       consumeDie();

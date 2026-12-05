@@ -131,7 +131,7 @@ beforeEach(() => {
   for (const junk of ["busy", "pane-seq", "pane-line"])
     rmSync(join(stateDir, junk), { force: true });
   for (const p of [emPort, edLocalPort, edRemotePort]) {
-    for (const junk of ["busy", "dies", "foreign-key", "no-status"])
+    for (const junk of ["busy", "dies", "foreign-key", "no-status", "flagged", "loading"])
       rmSync(join(stateDir, `${junk}-${p}`), { force: true });
   }
   serve(emPort, EM);
@@ -479,6 +479,39 @@ test("TS1: a port that turns REFUSED during the contract wait ends the wait on a
   ], "the refusal path stopped EM and did not restore it");
   assert.equal(served(emPort), EM, "EM is not back after the refusal");
   assert.equal(readState(id).phase, "failed");
+});
+
+test("TS1 follow-on: the wait reads the LOADED row — a flagged list whose first row is a candidate still resolves the leg", async () => {
+  // The mlx-vlm ED trial, end to end: the engine answers in the shape that lists
+  // every cache candidate beside a loaded:true row. Without the loaded-row read,
+  // the wait passes on rows[0] (the candidate) and the re-check fails the leg;
+  // with it, the wait resolves on the served row and the leg runs.
+  writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask → contract
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
+                              "--deadline", "60"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).engine.ed.contract, "owner-starts");
+
+  const running = pibar(["run", id]);
+  await waitFor(() => callsText().includes(`cmd=stop port=${emPort}`), 8000);
+  // The owner starts the engine — the shape the REAL mlx-vlm answers with: no
+  // status door at all (no-status), so the floor is the only door, and the
+  // floor's list carries a candidate in rows[0] beside the loaded served row.
+  // Without the loaded-row read, the wait passes on rows[0] (the candidate)
+  // and the re-check fails the leg; with it, the wait resolves on the served row.
+  writeFileSync(join(stateDir, `no-status-${edLocalPort}`), "x");
+  serve(edLocalPort, ED_LOCAL);
+  writeFileSync(join(stateDir, `flagged-${edLocalPort}`), "x");
+  const ran = await running;
+  assert.equal(ran.status, 0, `the leg failed on the flagged shape:\n${readLog(id)}`);
+  assert.equal(readState(id).engine.ed.model, ED_LOCAL,
+    "the record pinned a row the engine does not serve");
+  assert.deepEqual(ctlCalls(), [
+    `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${emPort} MODEL=${EM}`,
+  ], "the flagged leg issued a verb the transition does not own");
+  assert.equal(readState(id).phase, "done");
 });
 
 // ------------------------------------------------- SU3: a refusal is not an empty port
