@@ -2104,6 +2104,11 @@ test("a fact names its writer whether or not the writer remembered to, and no st
   assert.equal(pidsOf(f).length, 4, "a fact written with no --pid still names its writer");
   assert.equal(stateRun(["set", f, "--as", "run", "--pid", "not-a-pid", "timing.x=1"]).status, 2,
     "a stamp that names no process is refused, not stored");
+  // SU11 R1-F1: the cold-start leg's second settle writes `timing.em_settle_s` — the run
+  // writer owns it. A field absent from WRITERS exits 2 on EVERY successful cold-start leg,
+  // which is why the pin names the field and not just the shape.
+  assert.equal(stateRun(["set", f, "--as", "run", "timing.em_settle_s=2.5"]).status, 0,
+    "the run writer does not own timing.em_settle_s (SU11 R1-F1)");
 
   // A record an older pibar wrote is one file with everything in it, and the prune's
   // liveness question still has to be answered from that alone.

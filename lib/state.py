@@ -99,7 +99,7 @@ WRITERS = {
     # column is PB5 reopened by whoever is easiest to trust at 2 a.m.
     "run": ("run.", "sd.", "log", "engine.ed.", "result.",
             "timing.em_stop_s", "timing.ram_settle_s", "timing.ed_ready_s",
-            "timing.ed_stop_s", "timing.delegate_wall_s"),
+            "timing.ed_stop_s", "timing.delegate_wall_s", "timing.em_settle_s"),
     "guard": ("guard.",),
     "exit": ("result.exit", "engine.em.model", "timing.em_ready_s", "parent.resume_typed"),
     # The pen (`pibar handoff` in writer mode) and `pibar ask`, which composes a handoff on

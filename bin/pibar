@@ -632,7 +632,7 @@ em_ctl() { # the family's ctl -> the absolute path; non-zero when the family is 
 # the stdout; on failure the stdout carries the refusal's REASON with the non-zero status —
 # a command substitution eats globals, so the reason has to ride the capture itself.
 ed_cold_ctl() { # provider -> the ctl path that can cold-start it; non-zero with the reason on stdout
-  local decl fam tier ctl err out rc=0 why
+  local fam tier ctl err out rc=0
   err="$HOME_DIR/engines.err"
   mkdir -p "$HOME_DIR" 2>/dev/null || true
   : >"$err" 2>/dev/null || err=/dev/null
@@ -2120,9 +2120,13 @@ run_quiet_leg() { # stop | none
       st_phase ed_loading
       "$PY" "$LIB/state.py" unattended "$STATE_FILE" "$RUNNER" "$UNATTENDED_S" ||
         log "  ! could not declare the unattended window — the guard keeps its default grace"
+      # The restart leg's shape, verb for verb: renew after the unattended declaration and
+      # BEFORE the blocking `up`, so the load time rides inside ed_ready_s (R1-F2) and the
+      # lease is live when the verb runs (R1-F4).
+      lease_renew
+      t0w=$(now)
       run_cmd "start ED" "$(cmd_ed_up "$ed_ctl" "$ed_asked" "$ed_port")" || {
         exit_rule "ED start failed"; return 1; }
-      t0w=$(now)
       if ! wait_ready "$READY_S" "$ed_provider" "$ed_host" "$ed_port" >/dev/null; then
         # Name the verdict the wait ended on: a refused port ANSWERED, and
         # "never answered" would send the operator hunting the wrong failure

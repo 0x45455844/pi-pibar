@@ -49,7 +49,7 @@ same_engine = EM.host==ED.host and EM.port==ED.port      # verbatim; localhost !
 local(h)    = h in $PIBAR_LOCAL_HOSTS                    # default: localhost 127.0.0.1 ::1
 restart  if same_engine
 none     if not local(ED.host)                           # another box: pibar owns no engine there
-stop     if local(ED.host) and not same_engine           # EM stops clean, ED's owner starts ED
+stop     if local(ED.host) and not same_engine           # EM stops clean; ED starts under the contract (SU11) or by its owner
 refuse naming `stop`   if EM is not local                # invariant 3: name what is missing
 ```
 
