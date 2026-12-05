@@ -257,3 +257,6 @@
 2026-12-05 20:10	suite	SU7	knobs_waits_wall_s	380	s	sdEnv SD_START_S 30->2 (conductor, ask-handoff) + suite-default SM_REOPEN_S 2; sum 548s, >1s: 122, >5s: 24; 445/445 on three full runs
 2026-12-05 20:10	suite	SU7	worst_case_drift	verdict	verdict	prune-keeps-transcript 41.8->37.6->9.4s; leg-never-finishes 37.7->33.6->out of top 12; pane-will-not-die 36.6->34.0->out of top 12
 2026-12-05 20:10	suite	SU7	cpu_floor	verdict	verdict	wall 6m20 < cpu 7m23 (user 4m50, sys 2m33) — spawn-bound; the remaining floor is ~4.7s per ask->run pipeline plus guard/lease real-time pins
+2026-12-05 21:14	splash	SU7	leg_s	645	s	review leg r-2026-12-05-205716: reviewer Splash/27B as ED, transition restart, mode return — RESULT valid, findings 1 minor (R1-F1, fixed 0c7bfbe), safe to reintegrate
+2026-12-05 21:14	splash	SU7	box_lockout_s	676	s	em_stopped 09:57:19 -> EM restored 10:08:35 — the 27B reviewer arm costs the BOX for the whole leg, SF1.B's shape (628) again
+2026-12-05 21:14	box	SU11	cold_prefill_suspect	verdict	verdict	manual resume after r-204842 paid cold prefill; that stop drained "1 restore points waiting, 11 durable" vs r-203058's "0 waiting, 39 durable" — if a clean SU11 run reopens cold, these two drain lines are the new row's evidence
