@@ -390,6 +390,12 @@ test("TS1: a `stop` leg against a dead ED books the contract — EM stops first,
   assert.equal(base.engine.em.transition, "stop");
   assert.equal(base.engine.ed.contract, "owner-starts", "the record does not name the contract");
   assert.match(readLog(id), /booking under the owner-starts contract/);
+  // P1-F1/P1-F3 pins: the ACCEPT line names ED's OWN triple (not the box's
+  // socket), and the plan names the bounded wait (not "refuse if not up").
+  assert.match(readLog(id), new RegExp(`ACCEPT  leg=ED .*port=${edLocalPort}`),
+    "the contract ACCEPT line printed the box's socket, not ED's triple");
+  assert.match(readLog(id), /wait for ED on .*its OWNER starts it after EM stops/,
+    "the plan line still says refuse if not up for the contract leg");
 
   // The leg runs with ED still dead; the owner starts it DURING the wait —
   // the keystroke the contract exists for, landing between the verbs.
@@ -445,6 +451,34 @@ test("TS1: a REFUSED ED at ask is still a refusal — the contract is for the un
   assert.match(asked.stdout, /LEG-GATE FAIL/);
   assert.deepEqual(recorded(), [], "a refused stop booked a state file");
   assert.deepEqual(ctlCalls(), [], "a refused stop asked the box for a verb");
+});
+
+test("TS1: a port that turns REFUSED during the contract wait ends the wait on a refusal — the log names the verdict, EM is restored", async () => {
+  // SU3's distinction inside the wait: the owner starts THE WRONG engine (or a
+  // foreign one lands on the recorded port), and the port 401s. The wait must
+  // end saying "refused", not "never answered" — a refusal is not an empty
+  // port, and the two send the operator to different fixes.
+  writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask → contract
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL,
+                              "--deadline", "60"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).engine.ed.contract, "owner-starts");
+
+  const running = pibar(["run", id]);
+  await waitFor(() => callsText().includes(`cmd=stop port=${emPort}`), 8000);
+  writeFileSync(join(stateDir, `foreign-key-${edLocalPort}`), "x"); // the wrong engine answers
+  const ran = await running;
+  assert.equal(ran.status, 1, `a refused-during-wait leg was not failed:\n${readLog(id)}`);
+  const log = readLog(id);
+  assert.match(log, /refuses our key/, "the refusal was not named in the exit line");
+  assert.doesNotMatch(log, /contract wait expired/, "a refusal was logged as an expired wait");
+  assert.deepEqual(ctlCalls(), [
+    `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${emPort} MODEL=${EM}`,
+  ], "the refusal path stopped EM and did not restore it");
+  assert.equal(served(emPort), EM, "EM is not back after the refusal");
+  assert.equal(readState(id).phase, "failed");
 });
 
 // ------------------------------------------------- SU3: a refusal is not an empty port

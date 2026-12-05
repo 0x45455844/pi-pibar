@@ -2034,14 +2034,22 @@ run_quiet_leg() { # stop | none
         log "  ! could not declare the unattended window — the guard keeps its default grace"
       t0w=$(now)
       if ! wait_ready "$wait_s" "$ed_provider" "$ed_host" "$ed_port" >/dev/null; then
-        exit_rule "ED never answered on $ed_host:$ed_port within ${wait_s}s — the contract wait expired" failed
+        # Name the verdict the wait ended on: a refused port ANSWERED, and
+        # "never answered" would send the operator hunting the wrong failure
+        # (SU3: a refusal is not an empty port).
+        port_check report "$ed_provider" "" "$ed_host" "$ed_port"
+        if [ "$PORT_VERDICT" = refused ]; then
+          exit_rule "ED port refuses our key on $ed_host:$ed_port — the wait ended on a refusal (SU3), not an empty port" failed
+        else
+          exit_rule "ED never answered on $ed_host:$ed_port within ${wait_s}s — the contract wait expired" failed
+        fi
         return 1
       fi
       ed_ready_s=$(dur "$t0w")
       # Identity is re-checked, not assumed: the wait says SOMETHING answered,
       # the gate says it is the leg's engine.
       leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_asked" || {
-        exit_rule "ED answered but not ready on $ed_host:$ed_port" failed
+        exit_rule "ED answered but not ready on $ed_host:$ed_port (verdict ${PORT_VERDICT:-?})" failed
         return 1
       }
       id="$LEG_ID"
@@ -2859,7 +2867,9 @@ cmd_ask() {
         log "gates   ED does not answer yet — booking under the owner-starts contract"
         log "        EM stops first, ED's owner starts ED, the leg waits (deadline ${deadline}s); the exit rule restores EM on every exit path"
       else
-        return $?
+        # leg_gates failed and the port is not merely unanswered: its failure
+        # code, made explicit so the code cannot ride an unrelated test's status.
+        return 1
       fi ;;
     none)
       log "gates   leg-only (none): no engine is stopped, so the box gates do not run"
@@ -2882,7 +2892,7 @@ cmd_ask() {
   # line is a promise too, and saying so here keeps the log from contradicting
   # the gate above it.
   [ "$transition" = stop ] && [ -n "$ed_contract" ] &&
-    accept_line ED "$ed_model" "?" "planned — ED's owner starts it after EM stops; the leg waits on the deadline"
+    accept_line ED "$ed_model" "?" "planned — ED's owner starts it after EM stops; the leg waits on the deadline" "$ed_host" "$ed_port"
   # Both legs as the DECLARATION describes them, beside the one number the conductor actually
   # drives the box on. `pibar status` reads the same fields off the record; this line is where
   # a human sees, before the swap, that the two are not the same box.
@@ -2921,7 +2931,11 @@ cmd_ask() {
       log "  $(cmd_up "$ed_model")     # ED up" ;;
     stop)
       log "  $(cmd_stop)                                  # EM down"
-      log "  check ED on $ed_host:$ed_port                     # refuse if not up; its OWNER started it; pibar starts nothing" ;;
+      if [ -n "$ed_contract" ]; then
+        log "  wait for ED on $ed_host:$ed_port              # its OWNER starts it after EM stops; bounded by the request deadline; pibar starts nothing"
+      else
+        log "  check ED on $ed_host:$ed_port                     # refuse if not up; its OWNER started it; pibar starts nothing"
+      fi ;;
     none)
       log "  no engine verb: ED answers on $ed_host:$ed_port and EM does not move" ;;
   esac
