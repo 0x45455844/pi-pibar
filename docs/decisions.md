@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 119 / 8.3 KB → ok: a new ruling or a new
+     anyone changing how a leg is asked or ended. At 130 / 9.2 KB → ok: a new ruling or a new
      number pays in the same edit, and the number's home is `results.tsv`, not this file.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -90,6 +90,17 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     that WAIT — slower, not worse. The table lives with the answer in
     `lib/port.py`; tier 0 of `docs/engines.md` states the verdict contract; the cells are pinned
     by `tests/port.test.mjs` and the busy rows of `quirks` and `transition`.
+20. **A gate on a measured limit warns; it does not stop.** Ruling 2's abort clause is replaced.
+    The settle is still checked against the RAM floor — but a below-floor answer warns, is
+    logged, and the swap proceeds. If the engine cannot load, `ED start failed` / `ED never
+    ready` fires and ruling 9's exit rule restores EM: the engine's own wrapped error is the
+    verdict, not a pre-flight number frozen from one measurement. Repeated runs are the
+    measurement — each leg's settle and its warning land in the log, and the box's real limit
+    is known by accumulation, never by a single gated number. *No second engine resident* and
+    the exit rule stand untouched; what falls is the protection. The principle generalizes past
+    the floor: a gate that guards a number the box can answer for itself is insecurity — let the
+    engine speak, observe repeatedly, pin what the observation teaches. (dykzei, SU17.)
+
 ## What the trial proved, and what it did not
 
 Proved, with rows in `docs/results.tsv`: the swap lands the box back on every exit path — success,

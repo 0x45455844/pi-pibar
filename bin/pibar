@@ -2005,13 +2005,14 @@ run_restart_leg() {
   gb=$(wait_settle)
   st_set "timing.ram_settle_s=$(dur "$t0")"
   log "RAM settled at ${gb} GB reclaimable"
-  # The floor is the only RAM verdict on this path, and it is a coarse one: it refuses a
-  # settle that answers far below it, and it cannot name WHO is squatting on the box — that
-  # is the port checks' job (`leg_gates`, `settles`). Below the floor the swap does not load.
+  # The floor warns, it does not stop (ruling 20): a settle below it is logged as an
+  # observation and the swap proceeds. Ruling 9's exit rule already restores EM on every exit
+  # path, OOM included, so an engine that cannot fit dies with its OWN wrapped error on the
+  # record — the refuse only ever preempted an attempt whose failure was already caught.
+  # The floor cannot name WHO is squatting on the box — that is the port checks' job
+  # (`leg_gates`, `settles`); its job is to make a low settle VISIBLE, not to gate on it.
   if [ "$RAM_FLOOR_GB" != "0" ] && ! fge "$gb" "$RAM_FLOOR_GB"; then
-    log "RAM floor: ${gb} GB settled, needs ${RAM_FLOOR_GB} GB — a second engine would be resident"
-    exit_rule "RAM floor ${gb} GB < ${RAM_FLOOR_GB} GB" failed
-    return 1
+    log "RAM floor: ${gb} GB settled, below the ${RAM_FLOOR_GB} GB floor — proceeding (ruling 20); if the engine cannot fit, its own error is the verdict"
   fi
 
   # --- ED up ---------------------------------------------------------------
@@ -2148,9 +2149,7 @@ run_quiet_leg() { # stop | none
       st_set "timing.ram_settle_s=$(dur "$t0")"
       log "RAM settled at ${gb} GB reclaimable"
       if [ "$RAM_FLOOR_GB" != "0" ] && ! fge "$gb" "$RAM_FLOOR_GB"; then
-        log "RAM floor: ${gb} GB settled, needs ${RAM_FLOOR_GB} GB — a second engine would be resident"
-        exit_rule "RAM floor ${gb} GB < ${RAM_FLOOR_GB} GB" failed
-        return 1
+        log "RAM floor: ${gb} GB settled, below the ${RAM_FLOOR_GB} GB floor — proceeding (ruling 20); if the engine cannot fit, its own error is the verdict"
       fi
       st_phase ed_loading
       "$PY" "$LIB/state.py" unattended "$STATE_FILE" "$RUNNER" "$UNATTENDED_S" ||

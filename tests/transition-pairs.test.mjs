@@ -187,6 +187,30 @@ test("SU11: a `stop` leg against a dead ED books the contract — EM stops, piba
   assert.equal(served(emPort), EM, "EM is not back after the leg");
 });
 
+test("SU17: a `stop` leg whose settle answers below the RAM floor warns and cold-starts ED anyway — the floor observes, it does not gate", async () => {
+  // The stop leg's floor check lives in the cold-start branch: the settle is taken, the floor
+  // is an OBSERVATION on it (ruling 20), and a low settle warns and PROCEEDS — ED is
+  // cold-started through the family's ctl exactly as at a healthy floor. The old refuse
+  // aborted here with no `up` verb; this pins the warn-and-proceed on the second path.
+  writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask → cold-start contract
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
+  assert.equal(asked.status, 0, `a dead-ED stop leg was refused at ask:\n${asked.stdout}${asked.stderr}`);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).engine.ed.contract, "cold-start");
+
+  const ran = await pibar(["run", id], { env: { PIBAR_RAM_FLOOR_GB: "4096" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+
+  // The observation is logged, and the swap proceeds: the ED load is issued despite the floor.
+  assert.match(log, /RAM settled at .* GB reclaimable/);
+  assert.match(log, /RAM floor: .* below the 4096 GB floor — proceeding/);
+  assert.ok(ctlCalls().includes(`cmd=up port=${edLocalPort} MODEL=${ED_LOCAL}`),
+    "the floor warned but did not refuse — ED was cold-started through the family's ctl");
+  assert.equal(readState(id).phase, "done");
+  assert.equal(served(emPort), EM, "the box ends on the main leg, EM restored by the exit rule");
+});
+
 test("SU11: the cold-start wait expires — ED never answers, the leg fails, and the exit rule stops the ED and restores EM", async () => {
   writeFileSync(join(stateDir, String(edLocalPort)), "");
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);

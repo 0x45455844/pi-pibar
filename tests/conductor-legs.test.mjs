@@ -41,27 +41,28 @@ test("ED comes up on the main leg weights: the swap aborts instead of reviewing 
   assert.equal(served(), EM);
 });
 
-test("a settle below the RAM floor refuses the swap — no ED load, EM restored", async () => {
+test("a settle below the RAM floor warns and proceeds — the leg runs, EM ends standing", async () => {
   // The settle answers a value, not a verdict (RG1): whatever stops climbing is taken. The
-  // floor is the verdict, and a floor above any box is how a case plants a low settle without
-  // a second fake `vm_stat` — the same comparison, the same code path, the honest direction.
+  // floor is an OBSERVATION, not a gate (ruling 20): a floor above any box is how a case
+  // plants a low settle without a second fake `vm_stat` — the same comparison, the same code
+  // path, the honest direction. Below it the swap warns and PROCEEDS: ruling 9's exit rule
+  // already restores EM on every exit path, so the engine's own error — if it cannot fit — is
+  // the verdict, and the floor never preempts it. A leg that would run, runs.
+  paneSeq("pi", "zsh");
   const id = requestId((await pibar(["ask"])).stdout);
-  const ran = await pibar(["run", id], { env: { PIBAR_RAM_FLOOR_GB: "4096" } });
-  assert.equal(ran.status, 1);
+  const ran = await pibar(["run", id], { env: sdEnv({ PIBAR_RAM_FLOOR_GB: "4096" }) });
+  assert.equal(ran.status, 0, "a low floor warns; it does not refuse a leg that would run");
   const log = readLog(id);
 
   assert.match(log, /RAM settled at .* GB reclaimable/);
-  assert.match(log, /RAM floor: .* needs 4096 GB — a second engine would be resident/);
-  // The marker a successful ED load writes. Two shapes carry the words `ACCEPT leg=ED`: the
-  // `ask` preview (`pid=? planned`) and the real acceptance from the run (`pid=<digits>`), and
-  // only the second means the ED came up — an assertion on the run_cmd description could never
-  // have failed (R1-F1), and an assertion on the bare phrase fails on the preview line instead
-  // (measured: the refusal log carries the planned-acceptance line and nothing else).
-  assert.doesNotMatch(log, /ACCEPT  leg=ED .*pid=\d+/,
-    "the floor refused before the ED load was accepted by the engine");
-  assert.match(log, /ACCEPT  leg=EM .*restored/);
-  assert.equal(readState(id).phase, "failed");
-  assert.equal(served(), EM, "the box ends on the main leg, not half-swapped");
+  assert.match(log, /RAM floor: .* below the 4096 GB floor — proceeding/);
+  // The marker the old refuse never wrote: the ED load is ACCEPTED despite the floor. Two
+  // shapes carry `ACCEPT leg=ED` — the `ask` preview (`pid=? planned`) and the run's real
+  // acceptance (`pid=<digits>`); only the second means the ED came up (R1-F1).
+  assert.match(log, /ACCEPT  leg=ED .*pid=\d+/,
+    "the floor warned but did not refuse — ED loaded and the leg ran");
+  assert.equal(readState(id).phase, "done");
+  assert.equal(served(), EM, "the box ends on the main leg, EM restored by the exit rule");
 });
 
 test("the leg's argv is the profile's surface on the leg's model — never the profile's", async () => {
