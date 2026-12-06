@@ -171,6 +171,12 @@ test("a fractional deadline fires within one POLL_S of the declared instant, off
 
   assert.equal(ran.status, 1, "the leg ate its budget");
   assert.match(readLog(id), /the leg's deadline \(1\.5s\) passed/);
+  // The unit seam the guard depends on: `sd.started_at` is the µs t0 floored to the whole
+  // seconds the guard reads and multiplies by 1e6 (bin/pibar's guard leg_start). The two
+  // guard tests plant their own started_at, so this is the only assertion on the leg's own
+  // pair — a future unit slip in either field breaks it here, not silently at the guard.
+  assert.equal(Number(sd.started_at), Math.floor(Number(sd.t0_us) / 1e6),
+    "sd.started_at is sd.t0_us floored to whole seconds — the guard's *1e6 read depends on it");
   const delay_us = Number(sd.fired_us) - Number(sd.t0_us);
   assert.ok(delay_us >= 1_500_000,
     `the leg fired before its 1.5 s budget: ${delay_us} µs`);
