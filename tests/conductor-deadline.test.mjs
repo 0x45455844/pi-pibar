@@ -72,8 +72,10 @@ test("the guard's backstop runs from the LEG's start, not from the guard's", asy
   record.sd = { ...(record.sd || {}), started_at: String(Math.floor(Date.now() / 1000) + 4) };
   writeState(id, record);
   // A live holder with an expired lease turns every guard poll into a port probe —
-  // the observation clock. The engine answers `down` here, which keeps the wedge
-  // branch at its 180 s grace, far outside this window.
+  // the observation clock. The engine answers `ready` here (the suite's beforeEach
+  // serves EM and this case spawns no `run` to stop it) — like `down`, it falls to
+  // the non-loading branch, which keeps the wedge branch at its 180 s grace, far
+  // outside this window.
   const stateFile = join(home, "state", `${id}.json`);
   const lease = spawnSync(PY, [STATE_PY, "lease", stateFile, `run/${process.pid}`, "0"], { encoding: "utf8" });
   assert.equal(lease.status, 0, lease.stderr);
