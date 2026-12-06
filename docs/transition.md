@@ -107,13 +107,15 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
   RAM the EM stop freed and holds the floor, starts ED through the family's ctl, and stops
   ED again before EM returns — on the happy path AND in the exit rule, because pibar started
   it and the box must not hold both engines.
-- **PD1 is open**: the deadline path still `kill-pane`s (`bin/pibar:1310`, pinned by
-  `tests/conductor.test.mjs:539`) while ruling 14 says panes are kept. Do not fold that flip in
+- **PD1 is open**: the deadline path still `kill-pane`s (pinned by
+  `tests/conductor-deadline.test.mjs`, "a pane that will not die at the deadline") while
+  ruling 14 says panes are kept. Do not fold that flip in
   here — it is a verdict-semantics change on the deadline contract and its own row.
 
 ## Gate that ends ST1
 
-`tests/transition.test.mjs`, all three clauses, in the commit that lands the branch:
+`tests/transition-pairs.test.mjs` and `tests/transition-refusals.test.mjs`, all three
+clauses, in the commit that lands the branch:
 
 1. a `none` leg logs **zero** engine verbs against ED and leaves EM untouched — assert on the
    fake ctl's call log (`cmd=` lines), not on the prose;

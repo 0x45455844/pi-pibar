@@ -1,7 +1,7 @@
 /**
  * The leg's policy source, pinned at its own home (T5).
  *
- * Every case in `conductor.test.mjs` runs against a FIXTURE profile: `PIBAR_DELEGATOR`
+ * Every case in the conductor shards runs against a FIXTURE profile: `PIBAR_DELEGATOR`
  * is set in the suite env on purpose, so no case can read the operator's own config.
  * That is right for behaviour and blind for the DEFAULT — a default pointing at a file
  * that is not there, or back at the box's `pi-delegator.json`, passes the whole suite.

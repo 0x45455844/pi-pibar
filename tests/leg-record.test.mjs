@@ -29,7 +29,7 @@
  * every verb went to `:8100` is a record that describes a swap nobody ran, and the box paying
  * a weights swap for a leg that cannot answer is the harm. The row-1 swap — both legs
  * `$PROVIDER`, one engine, weights swapped — must not move, so the default leg's record is
- * pinned here and its verb sequence is pinned in conductor.test.mjs.
+ * pinned here and its verb sequence is pinned in the conductor shards.
  *
  * THE DECLARATION THESE CASES READ IS GENERATED, not the fixture verbatim: it is the fixture
  * with ONE row's `baseUrl` rewritten to the port of a second fake engine this suite owns. The
@@ -150,7 +150,7 @@ function env(over = {}) {
     PIBAR_POLL_S: "0.05",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
-    PIBAR_READY_S: "4",
+    PIBAR_READY_S: "2",
     PIBAR_SETTLE_S: "0",
     PIBAR_VERIFY_S: "0",
     PIBAR_SUBMIT: "none",

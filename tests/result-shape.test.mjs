@@ -4,7 +4,7 @@
  * `lib/result.py` owns the shape; `extensions/pibar-finish.js` asks it IN TURN, while
  * the delegate engine is warm and a refused RESULT costs one turn to fix; `pibar run`
  * asks it again at the boundary, because a file a hand typed never passed through the
- * tool. The machine and its fork are pinned in conductor.test.mjs — this file is about
+ * tool. The machine and its fork are pinned in the conductor shards — this file is about
  * the rule itself, and about the tool refusing in front of the model.
  */
 import assert from "node:assert/strict";

@@ -1,0 +1,372 @@
+/**
+ * the swap itself: dry run, the resume line, the happy path, and kill -9 mid-flight.
+ *
+ * A shard of the conductor suite — see conductor-harness.mjs for the setup and the seams.
+ */
+import { test } from "node:test";
+import {
+  assert, spawn, spawnSync, existsSync, readFileSync, readdirSync, rmSync, utimesSync,
+  writeFileSync, join, resolve,
+  REPO, PIBAR, FAKE_BIN, EM, ED, home, root, stateDir, port, calls, taskFile, tick,
+  paneSeq, sdEnv, piArgv, expectArgv, engineFile, serve, served, callsText, verbs,
+  env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
+  waitFor, phaseIs, resetHome, re, stateRun, deadPid, initRepo, bodyAt, withBrief,
+} from "./conductor-harness.mjs";
+
+
+// ---------------------------------------------------------------- the dry run
+
+test("a dry run prints the acceptance line and touches no engine", async () => {
+  const r = await pibar(["ask", "--dry-run"]);
+  assert.equal(r.status, 0, r.stderr);
+  const log = readLog(requestId(r.stdout), true);
+
+  assert.match(log, new RegExp(`ACCEPT  leg=EM provider=Splash model=${EM.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} port=${port}`));
+  assert.match(log, new RegExp(`ACCEPT  leg=ED provider=Splash model=${ED.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} port=${port}.*planned`));
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.match(log, /DRY RUN/);
+
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "a dry run must not ask an engine to change state");
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a dry run leaves nothing to reconcile");
+  // With NO brief there is nothing to compose, so this call writes no handoff either. The file
+  // a dry run DOES write — `handoff/dry-<id>.md` and its receipt, once a body gives it
+  // something to compose — is pinned in ask-handoff.test.mjs, where the bytes go to the linter.
+  assert.equal(existsSync(join(home, "handoff")), false,
+               "a body-less dry run wrote a handoff");
+});
+
+// ---------------------------------------------------------------- the resume line (LM1b2)
+//
+// A resumed pi renders its tool declarations in an order that is a race across launches, and
+// the <tools>/<rules> head sections follow it — that moved head is what made the first return
+// cold (measured on the box: 4,160 of 63,706 reused, TTFT 35.5 s). A `--tools` list is a SET to
+// pi: it never orders, and a resume inherits the order its transcript recorded whether the
+// flag is present or not, so pinning the parent's loadout on the resume line changed nothing
+// (probe in $TMPDIR/probe-lm1b2: `-p` resumes wrote no tools/rules patch with or without the
+// pin, and the pin could not move the wire bytes). The fix is a payload-level canonicalizer
+// (~/.pi/agent/extensions/stable-prompt-head.ts); the launcher owes no flag. This case pins
+// that the resume line carries none — a re-introduced pin would be a dead mechanism back in a
+// typed keystroke.
+
+test("the resume line carries no loadout flag: the head is fixed in the payload, not the line", async () => {
+  const file = join(root, "no-pin-preview.jsonl");
+  writeFileSync(file, `${JSON.stringify({
+    type: "message",
+    message: {
+      role: "system", content: "",
+      sections: { tools: "<tools>\n- read: does things\n- bash: does things\n</tools>" },
+    },
+  })}\n`);
+  const r = await pibar(["ask", "--dry-run"], { env: { PI_SESSION_FILE: file } });
+  assert.equal(r.status, 0, r.stderr);
+  const log = readLog(requestId(r.stdout), true);
+  assert.match(log, /RESUME  pi --session sess-parent-1 'Read the delegate RESULT …'/);
+  assert.doesNotMatch(log, /RESUME  pi --session sess-parent-1 --tools/);
+});
+
+// ---------------------------------------------------------------- happy path
+
+test("the swap walks every phase, prints both acceptance lines, and hands EM back", async () => {
+  const asked = await pibar(["ask"]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).phase, "requested");
+
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  const state = readState(id);
+
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)),
+    ["stop", "up", "stop", "up"], "EM down, ED up, ED down, EM up — one engine, swapped");
+  assert.equal(served(), EM, "the box ends on the main leg");
+  assert.equal(state.phase, "done");
+  assert.equal(state.engine.ed.model, ED, "ED's id is what the engine reported, not what was asked");
+  assert.equal(state.engine.ed.resolved_from, "/v1/models");
+  assert.match(log, /ACCEPT  leg=ED .*pid=777/);
+  assert.match(log, /ACCEPT  leg=EM .*restored/);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  // The leg, not a synthetic turn: SM is closed first, the launch line is typed into
+  // the SAME window (single window — SM → SD → SM in one pane), and the pane is watched.
+  // Nothing launched in this case (no FAKE_TMUX_EXEC), so the honest answer is a leg that
+  // never started — and the swap still ends with EM on the main leg and the parent resumed.
+  assert.match(callsText(), new RegExp(`tmux send-keys -t pi:@1 -l sh .*launch/${id}\\.sh`));
+  assert.match(log, /RESULT  state=none mode=return findings=0 end=never_started/);
+  for (const key of ["em_stop_s", "ram_settle_s", "ed_ready_s", "delegate_wall_s", "em_ready_s"]) {
+    assert.notEqual(state.timing[key], undefined, `timing.${key} was never recorded`);
+  }
+  assert.equal(state.lease.holder, "", "the lease is released on the way out");
+  assert.match(readFileSync(join(home, "timings.tsv"), "utf8"), new RegExp(id));
+});
+
+test("SM is closed before the leg, reopened after EM is restored — typed, Enter'd, at most once", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  paneSeq("node", "zsh");
+  assert.equal((await pibar(["run", id])).status, 0);
+  const log1 = readLog(id);
+  // SM closed before anything swung (the walk's first two lines are the close), then
+  // reopened after EM stood back up.
+  assert.match(log1, /SM closed in pi:@1/);
+  assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --session sess-parent-1/);
+  assert.match(log1, /typed into pi:@1 — Enter sent; SM is coming back from the RESULT/);
+
+  // A second request needs a clean home: one swap in flight, enforced. The leftover
+  // pane walk from the first leg is dropped — this leg is SM-live, which is a constant
+  // answer, not a walk.
+  resetHome();
+  rmSync(join(stateDir, "pane-seq"), { force: true });
+  serve(EM);
+  const id2 = requestId((await pibar(["ask"])).stdout);
+  // SM refuses to close: no engine verb may run.
+  const ran = await pibar(["run", id2], { env: { FAKE_PANE_CMD: "node", PIBAR_SM_CLOSE_S: "2", PIBAR_SM_REOPEN_S: "1" } });
+  assert.equal(ran.status, 1);
+  const log2 = readLog(id2);
+  assert.match(log2, /SM would not close/);
+  assert.match(log2, /EM is still standing/);
+  assert.match(log2, /shown in pi:@1/);
+  assert.match(log2, /windows at the close timeout/);
+  assert.match(log2, /@1 \| 1 \| node/);
+  assert.doesNotMatch(log2, /typed into/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "no engine verb ran for a refused close");
+
+  // A refused leg's shown line is not a delivered keystroke, but the latch is not set —
+  // a later exit rule on a shell pane must still type the line once.
+  assert.equal(readState(id2).phase, "failed");
+  const again = await pibar(["restore"], { env: { FAKE_PANE_CMD: "zsh" } });
+  assert.equal(again.status, 0);
+  // The line typed on a leg that never ran names NO RESULT — there is no file to read, and
+  // a pointer at a missing artifact sends the returning session hunting for one.
+  assert.match(callsText(), /left no RESULT/);
+  assert.doesNotMatch(callsText(), /Read the delegate RESULT/);
+});
+
+// THE REOPEN WAITS FOR THE PANE. `finish` writes the RESULT and the delegate's process
+// exits some seconds later, and the exit rule runs the moment the FILE lands — so at the
+// reopen the window is routinely still running the delegate. Measured on
+// r-2026-12-04-102149: the single check read `node`, took the refusal branch, logged
+// `shown in pi:@0 (SM is still running there; nothing typed)`, wrote the terminal phase and
+// released the lease — no second attempt ever, and the SM never came back while its RESULT
+// sat valid on disk. The line is typed at a shell and never at a live session, so the fix
+// is to wait for the walk, not to guess at one instant.
+test("a RESULT that lands while the delegate is still in the window waits for the pane to walk back to a shell", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  // One cursor for the whole window: the close eats lines 1-2 (SM, then the shell it
+  // drops to); the RESULT lands while the launch runs, so the watch never reads the pane;
+  // the reopen then finds the window STILL running the delegate (lines 3-4) and only gets
+  // its shell on line 5. Without the wait, the reopen reads line 3 and refuses: the exact
+  // fact r-2026-12-04-102149 logged.
+  paneSeq("node", "zsh", "node", "node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv({ PIBAR_POLL_S: "1", PIBAR_SM_REOPEN_S: "15" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.equal(readState(id).result.state, "valid", "the leg finished — the RESULT is what opened the race");
+  assert.doesNotMatch(log, /shown in pi:@1/, "the delegate still being there is not a refusal");
+  assert.match(log, /typed into pi:@1 — Enter sent; SM is coming back from the RESULT/);
+  assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --session sess-parent-1/);
+  assert.ok(readState(id).parent.resume_typed,
+    "the wait ends in the typed stamp — the comeback is latched as delivered");
+});
+
+// The other half: a window that is STILL somebody's session when the bound runs out is not
+// typed into. Typing the resume line at a live pi types INTO that session, so the bound
+// ends in the shown line, the latch stays down, and a later exit rule on a shell pane can
+// still deliver it.
+test("a window that never walks back to a shell gets the line shown, not typed, and the latch stays down", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  // Close eats 1-2; the reopen then reads a delegate that never leaves (line 3 sticks).
+  paneSeq("node", "zsh", "node");
+  const ran = await pibar(["run", id], { env: sdEnv({ PIBAR_POLL_S: "1", PIBAR_SM_REOPEN_S: "2" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /shown in pi:@1 \(pane still 'node' after 2s — not a shell, nothing typed\)/);
+  assert.doesNotMatch(log, /typed into/);
+  assert.ok(!callsText().includes("send-keys -t pi:@1 -l pi --session"), "nothing was typed at a live session");
+  assert.equal(readState(id).parent.resume_typed, undefined, "not typed means not latched");
+});
+
+// THE WAIT WIDENED AN OLD RACE, SO THE KEYSTROKE IS CLAIMED BEFORE IT IS PRESSED. The
+// `parent.resume_typed` check sits at the top of the reopen and the stamp at the bottom, so
+// the wait put the whole bound between reading the latch and writing it — and `pibar restore`
+// force-takes the lease and runs the exit rule in its OWN process (`EXIT_DONE` is
+// per-process), so two conductors can wait on the same shell and both type. A second copy of
+// the line concatenates into one broken input line, which is the fact the latch exists for.
+// The mutex is the filesystem: `set -C` makes `: > file` an O_CREAT|O_EXCL.
+test("a reopen already claimed by another exit rule is shown, never typed a second time", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  // Another conductor is inside its own wait on this request: the mutex exists before
+  // this one arrives at the shell.
+  writeFileSync(join(home, "state", `${id}.resume-claim`), "");
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv() });
+  // The box outranks the comeback: EM is restored and the run succeeds whatever the pane did.
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /the reopen is claimed by another exit rule — showing it, not typing it twice/);
+  assert.doesNotMatch(log, /typed into/);
+  assert.ok(!callsText().includes("send-keys -t pi:@1 -l pi --session"),
+    `two conductors, one keystroke, typed line seen in:\n${callsText()}`);
+  assert.equal(readState(id).parent.resume_typed, undefined,
+    "the record stamps only a line that actually went out");
+});
+
+// The claim is a mutex, not a receipt. A keystroke that FAILED must hand it back, or one
+// lost line would lock out every later attempt to bring SM back — including the manual
+// `pibar restore` the operator reaches for when the pane did not take the line.
+test("a reopen whose keystroke failed gives the claim back so a later exit rule can deliver it", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SEND_KEYS_FAIL: "pi --session" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /could not type into pi:@1/);
+  assert.match(log, /the claim is given back — a later exit rule can still deliver the comeback/);
+  assert.equal(readState(id).parent.resume_typed, undefined, "a failed keystroke stamps nothing");
+  assert.ok(!existsSync(join(home, "state", `${id}.resume-claim`)),
+    "the mutex goes back with the failed keystroke");
+  // And the comeback is still live: the next exit rule, on a shell pane, types it once.
+  assert.equal((await pibar(["restore"])).status, 0);
+  assert.match(callsText(), /send-keys -t pi:@1 -l pi --session/);
+  assert.ok(readState(id).parent.resume_typed, "the retry stamped the latch");
+});
+
+// THE WINDOW IS ADDRESSED BY ID, not by name. A window NAME is a label the window
+// outgrows: automatic-rename names it after the command the pane runs, so the window is
+// `node` while pi is up and the shell's name the moment SM exits — and the name recorded
+// at ask time then names nothing. Measured on tmux 3.8: after the close, `select-window
+// -t pi:node` answers `can't find window: node` and exits 1, so the leg dies `no_window`
+// without ever launching (the leg r-2026-12-03-115501 died exactly that way). The id is
+// stable and never reused, so it names the same window or names nothing — never another
+// window. `FAKE_NAME_GONE` makes the fake answer every name-shaped target the way the
+// real server does, which makes this case the falsifier: point the handle back at the
+// name and the leg below never starts.
+test("the window handle is the id; the name the close leaves behind is refused", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const asked = readState(id);
+  // The record carries BOTH handles: the name for the human reading a plan or a log,
+  // the id for the keystroke that has to survive the close.
+  assert.equal(asked.parent.tmux, "pi:1");
+  assert.equal(asked.parent.tmux_id, "pi:@1");
+  assert.equal(String(asked.parent.tmux_boot), "1700000000", "the ask records the session's epoch");
+  // The plan a person reads before submitting keeps the readable name.
+  assert.match(readLog(id), /close SM in pi:1/);
+
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv({ FAKE_NAME_GONE: "1" }) });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  const state = readState(id);
+
+  assert.match(log, /SM window handle pi:@1/);
+  assert.doesNotMatch(log, /NO WINDOW/);
+  assert.match(callsText(), /select-window -t pi:@1/);
+  assert.match(callsText(), new RegExp(`send-keys -t pi:@1 -l sh .*launch/${id}\\.sh`));
+  assert.equal(state.sd.end, "finished", "the leg ran in a window whose NAME was gone");
+  assert.equal(state.result.state, "valid");
+  // The reopen is the other keystroke that lands after the close, and it takes the
+  // same handle — the comeback is the step a name can least afford to miss.
+  assert.match(log, /typed into pi:@1 — Enter sent; SM is coming back from the RESULT/);
+});
+
+// A recorded id that does not resolve is NO WINDOW. It must not degrade into the name in
+// the same record: the name is exactly the handle auto-rename can hand to a DIFFERENT
+// window, so typing at it would C-d someone else's pi and run the leg in a window this
+// request does not own — the failure the id was ruled to eliminate. Only a record that
+// carries no id at all (one written before the id existed) is addressed by name. And an id
+// that resolves into a session CREATED AFTER THE ASK is no window either: measured on tmux
+// 3.8, a server that restarts re-hands `@N` out and the recorded `pi:@N` then resolves
+// cleanly at a DIFFERENT window with the same session name, so the session's creation epoch
+// is the witness — the one fact that moves when the number lies.
+test("a window id that is gone, or whose session was recreated after the ask, is no window; a record with no id takes the name", async () => {
+  // (a) the id is recorded and the window is not there.
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal(readState(id).parent.tmux_id, "pi:@1");
+  paneSeq("gone"); // `list-panes` answers no for every target: the window is closed
+  // Names are ANSWERED in this half (the fake refuses them only under FAKE_NAME_GONE), so
+  // the refusal below is about the id not resolving, with the name left there to be taken.
+  const ran = await pibar(["run", id], { env: { PIBAR_SM_CLOSE_S: "2", FAKE_NAME_GONE: "0" } });
+  assert.equal(ran.status, 1, "a leg whose window is gone is a refused leg");
+  const log = readLog(id);
+  assert.match(log, /the window this request owns .* is gone/);
+  assert.doesNotMatch(log, /SM window handle/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "no engine verb ran for a window that is not there");
+  // The name was never typed at, and never even selected: the refusal comes first.
+  assert.doesNotMatch(callsText(), /-t pi:1/);
+
+  // (b) the legacy shape: a name and no id — the old handle, unchanged.
+  resetHome();
+  rmSync(join(stateDir, "pane-seq"), { force: true });
+  serve(EM);
+  const old = requestId((await pibar(["ask"])).stdout);
+  const base = join(home, "state", `${old}.json`);
+  const rec = JSON.parse(readFileSync(base, "utf8"));
+  delete rec.parent.tmux_id;
+  writeFileSync(base, JSON.stringify(rec));
+  paneSeq("node", "zsh");
+  // The legacy handle IS the name, so this half runs where names are answered — typed here
+  // rather than left ambient, because under FAKE_NAME_GONE the same record fails by design
+  // and that failure would say nothing about the handle this half is about.
+  assert.equal((await pibar(["run", old], { env: sdEnv({ FAKE_NAME_GONE: "0" }) })).status, 0);
+  assert.match(readLog(old), /SM window handle pi:1 /);
+  assert.match(callsText(), /select-window -t pi:1/);
+  assert.equal(readState(old).sd.end, "finished", "an id-less record still runs its leg, by name");
+
+  // (c) the id still resolves and its session name still matches, but the session was
+  // CREATED AFTER THE ASK — the measured shape of a tmux server that restarted: it hands
+  // `@N` out again, so the recorded `pi:@N` resolves cleanly at a different window, and no
+  // name check can see it. `session_created` is the fact that moves, and it refuses.
+  resetHome();
+  rmSync(join(stateDir, "pane-seq"), { force: true });
+  serve(EM);
+  const moved = requestId((await pibar(["ask"])).stdout);
+  assert.equal(String(readState(moved).parent.tmux_boot), "1700000000", "the ask records the epoch");
+  const movedRan = await pibar(["run", moved],
+    { env: { PIBAR_SM_CLOSE_S: "2", FAKE_NAME_GONE: "0", FAKE_TMUX_BOOT: "2" } });
+  assert.equal(movedRan.status, 1, "an id whose session was recreated after the ask is no window");
+  assert.match(readLog(moved), /the tmux server restarted/);
+  assert.match(readLog(moved), /the window this request owns .* is gone or is not this request's/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "no engine verb ran for a window a restarted server re-handed");
+  assert.doesNotMatch(callsText(), /-t pi:1/);
+});
+
+// ---------------------------------------------------------------- the kill -9
+
+test("kill -9 mid-swap: the guard notices, EM comes back, the resume line prints", async () => {
+  const gate = join(root, `gate-${tick}`);
+  rmSync(gate, { force: true });
+
+  const id = requestId((await pibar(["ask"])).stdout);
+  // The run is frozen inside `splash-ctl up` — the exact moment the box has no
+  // engine and the delegate leg has not started. The guard is submitted WITHOUT
+  // the gate, so its own restore can proceed once it takes over.
+  // A long lease on purpose: the takeover this case asserts is the DEAD PID,
+  // not an expired lease, and the log line says which.
+  const guard = spawnPibar(["guard", id], { env: { PIBAR_LEASE_S: "60", PIBAR_STARTUP_S: "30", PIBAR_GRACE_S: "120" } });
+  const run = spawnPibar(["run", id], { env: { FAKE_UP_GATE: gate, PIBAR_LEASE_S: "60" } });
+
+  await waitFor("the run to be blocked in `up` with EM already stopped",
+    () => served() === "" && verbs().includes("up"));
+
+  run.kill("SIGKILL");
+  // The gate is never opened: the splash-ctl the killed conductor left behind
+  // gives up on its own, so it cannot race the guard's own restore.
+  await waitFor("the guard to take over",
+    () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("guard: takeover"), 30000);
+  await waitFor("the guard to finish the exit rule", () => phaseIs(id, "failed"), 30000);
+
+  const log = readLog(id);
+  assert.equal(served(), EM, "the box ends with EM serving the main leg");
+  assert.match(log, /guard: takeover — conductor pid \d+ is gone/);
+  assert.match(log, /ACCEPT  leg=EM .*restored/);
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.equal(readState(id).phase, "failed");
+  assert.match(readState(id).result.exit, /conductor pid \d+ is gone/);
+
+  await waitFor("the guard to exit", () => guard.exitCode !== null, 15000);
+  rmSync(gate, { force: true });
+});
+

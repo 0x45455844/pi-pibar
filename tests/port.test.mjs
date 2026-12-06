@@ -3,7 +3,7 @@
  *
  * `lib/port.py` is the one place that answers "may this verb run against this
  * port?", so the contract is testable here, verb by verb and verdict by verdict,
- * without a conductor, a pane, or ten minutes of swap. `transition.test.mjs` pins
+ * without a conductor, a pane, or ten minutes of swap. `transition-refusals.test.mjs` pins
  * the harm end to end (no `stop`, no `up`); this pins WHY each cell says what it
  * says, so a future edit that moves one cell fails on that cell and not on a
  * swap it happened to be near.

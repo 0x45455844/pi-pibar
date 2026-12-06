@@ -6,12 +6,12 @@
   "description": "Same-box engine conductor: swap the one resident engine from the main leg to the delegate leg and back, and never leave the box without an engine",
   "scripts": {
     "test": "ls tests/*.test.mjs > /dev/null && node --experimental-strip-types --no-warnings --test \"tests/*.test.mjs\"",
-    "test:fast": "ls tests/*.test.mjs > /dev/null && node --experimental-strip-types --no-warnings --test $(ls tests/*.test.mjs | grep -v '^tests/conductor\\.test\\.mjs$')"
+    "test:fast": "ls tests/*.test.mjs > /dev/null && node --experimental-strip-types --no-warnings --test $(ls tests/*.test.mjs | grep -v '^tests/conductor')"
   },
   "gates": {
     "iteration": "npm run test:fast",
     "gate": "npm test",
-    "use": "test:fast runs every tests/*.test.mjs except conductor.test.mjs and is for iterating on non-swap work; npm test — the whole suite, conductor.test.mjs included — is the gate for anything touching the swap, exit-rule, or lease paths"
+    "use": "test:fast runs every tests/*.test.mjs except the conductor-* shards and is for iterating on non-swap work; npm test — the whole suite, the conductor shards included — is the gate for anything touching the swap, exit-rule, or lease paths"
   },
   "keywords": ["pi-package"],
   "peerDependencies": {

@@ -188,7 +188,7 @@ test("a death by signal is the signal, not a shell's arithmetic", () => {
 // A sleep nobody else on this box is running. `pgrep -f "sleep 30"` fails this suite for
 // an unrelated `sleep 30` in a terminal, so every kill case draws its duration at run time
 // and matches only that one (R1-F7). The range starts at 40 minutes because
-// `conductor.test.mjs` sleeps 120 in three of its own cases and runs in PARALLEL with this
+// `conductor-prune.test.mjs` sleeps 120 in its own cases and runs in PARALLEL with this
 // file under `npm test` (one process per test file): a draw of 120 makes `gone(120)` match
 // the sibling suite's sleep and fail a runner that killed its own group correctly (D1).
 const sleeper = () => 2400 + Math.floor(Math.random() * 600);

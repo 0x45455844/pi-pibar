@@ -6,7 +6,7 @@
  * the multi-model refusal path must stay UNCHANGED while the single-model path is added —
  * a matcher that "fixes" one case by widening the other is the failure mode that matters.
  *
- * Fixture, same shape as tests/transition.test.mjs: `Splash` is EM on the box's port,
+ * Fixture, same shape as tests/transition-harness.mjs: `Splash` is EM on the box's port,
  * `Local27B` is a single-model provider on a second socket of this box (the family matcher
  * cannot judge `single-model`-shaped ids, which is the whole point of the fix), and `Two27B`
  * is a multi-model provider whose declaration has two rows, to hold the refusal path steady.
@@ -143,7 +143,7 @@ function env(over = {}) {
     PIBAR_POLL_S: "0.05",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
-    PIBAR_READY_S: "4",
+    PIBAR_READY_S: "2",
     PIBAR_SETTLE_S: "0",
     PIBAR_VERIFY_S: "0",
     PIBAR_GUARD_POLL_S: "0.05",
@@ -242,7 +242,7 @@ test("an engine with no status door is allowed, with the unanswered logged", asy
 test("a busy ED is a warning, not a refusal: the leg queues behind the turn", async () => {
   // `admission.waiting` and `scheduler.queued` count requests that are WAITING, so a busy
   // ED is normal concurrency on a shared engine: this leg waits its turn and answers later.
-  // The asymmetry is deliberate and pinned the other way in `transition.test.mjs`: the
+  // The asymmetry is deliberate and pinned the other way in `transition-pairs.test.mjs`: the
   // SWAP refuses a busy EM, because `stop` does not make a mid-turn session wait — it drops
   // the weights under it.
   writeFileSync(join(stateDir, `busy-${edLocalPort}`), "one request in service");

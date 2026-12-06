@@ -38,7 +38,7 @@ served() { [ -s "$state" ] && cat "$state" || true; }
 gate() {
   [ -n "${FAKE_UP_GATE:-}" ] || return 0
   i=0
-  while [ ! -f "$FAKE_UP_GATE" ] && [ "$i" -lt 80 ]; do sleep 0.25; i=$((i+1)); done
+  while [ ! -f "$FAKE_UP_GATE" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i+1)); done
   [ -f "$FAKE_UP_GATE" ] || { echo "fake splash-ctl: gate never opened" >&2; return 1; }
   return 0
 }
@@ -87,7 +87,7 @@ case "$cmd" in
   stop)
     if [ -n "${FAKE_STOP_GATE:-}" ]; then
       i=0
-      while [ ! -f "$FAKE_STOP_GATE" ] && [ "$i" -lt 80 ]; do sleep 0.25; i=$((i+1)); done
+      while [ ! -f "$FAKE_STOP_GATE" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i+1)); done
       [ -f "$FAKE_STOP_GATE" ] || { echo "fake splash-ctl: stop gate never opened" >&2; exit 1; }
     fi
     rm -f "$loading"

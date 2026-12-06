@@ -126,7 +126,7 @@ function env(over = {}) {
     PIBAR_POLL_S: "0.05",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
-    PIBAR_READY_S: "4",
+    PIBAR_READY_S: "2",
     PIBAR_SETTLE_S: "0",
     PIBAR_VERIFY_S: "0",
     PIBAR_GUARD_POLL_S: "0.05",
