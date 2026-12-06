@@ -45,13 +45,34 @@ test("a fractional deadline fires within one POLL_S of the declared instant, off
   // to the whole-second `date +%s` grid. `sd.fired_us` is the instant the deadline bit, off
   // that same clock — the leg's own record, so the delay is measured without the harness's
   // wall clock. The whole-second countdown this replaces could not express a sub-second
-  // fire at all; the bound below is one POLL_S plus slack for the per-poll spawns the loop
-  // does before it reads the clock.
+  // fire at all; the bound below is one POLL_S plus the loop's per-poll spawns — MEASURED
+  // on the box running the test (SU18), not assumed idle-fast.
   const id = requestId((await pibar(["ask", "--deadline", "300"])).stdout);
   const record = readState(id);
   record.request = { ...(record.request || {}), deadline_s: "1.5" };
   writeState(id, record);
   paneSeq("pi", "zsh", "pi");
+  // The slack is MEASURED, not assumed (SU18). A fixed spawn slack is an idle-machine
+  // number: under the full parallel suite the conductor's own loop iterations stretch,
+  // and the leg fires on the first stretched iteration PAST the deadline — a bound that
+  // does not carry the stretch is a bound that flakes (reviewer R1 of su8-tune-file:
+  // 2.2/2.8/2.6 s against the old fixed 1.85 s, 3/3 under load, green in isolation and
+  // with the tune-file shard excluded — SU8 did not cause it). So the bound carries
+  // budget + one POLL_S + K clock-read spawns measured HERE + margin, SU7's doctrine
+  // again — an observed quantity in place of a fixed sleep. Idle, the bound stays under
+  // the worst second-grid fire (~2.0 s at this budget), so the precision pin still kills
+  // its mutation; loaded, it stretches with the measured cost. K=4 covers the loop's two
+  // python spawns per iteration (the tmux calls are the suite's fakes — instant) with
+  // room for state.py's heavier read/write.
+  const SPAWN_SAMPLES = 8;
+  let spawn_max_us = 0;
+  for (let i = 0; i < SPAWN_SAMPLES; i++) {
+    const t = process.hrtime.bigint();
+    spawnSync(PY, ["-c", "import time;print(int(time.time()*1e6))"]);
+    const us = Number(process.hrtime.bigint() - t) / 1000;
+    if (us > spawn_max_us) spawn_max_us = us;
+  }
+  const fire_bound_us = 1_500_000 + 200_000 + 4 * spawn_max_us + 100_000;
   const ran = await pibar(["run", id], {
     env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_POLL_S: "0.2", PIBAR_SD_WARN_S: "0" }),
   });
@@ -68,7 +89,7 @@ test("a fractional deadline fires within one POLL_S of the declared instant, off
   const delay_us = Number(sd.fired_us) - Number(sd.t0_us);
   assert.ok(delay_us >= 1_500_000,
     `the leg fired before its 1.5 s budget: ${delay_us} µs`);
-  assert.ok(delay_us <= 1_500_000 + 200_000 + 150_000,
-    `the leg fired more than one POLL_S (+ spawn slack) past its deadline: ${delay_us} µs`);
+  assert.ok(delay_us <= fire_bound_us,
+    `the leg fired more than one POLL_S (+ 4 measured clock-read spawns + margin) past its deadline: ${delay_us} µs, bound ${fire_bound_us} µs`);
   assert.equal(served(), EM, "and the box still comes back with EM");
 });
