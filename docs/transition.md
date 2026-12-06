@@ -125,8 +125,8 @@ clauses, in the commit that lands the branch:
 3. a pair whose EM pibar cannot stop is refused naming `stop`, before any engine verb.
 
 `npm test` is the whole-suite gate. Row 1's live behavior is proved by pibar `docs/results.tsv`
-rows; `PM1.e` owes the first live leg on a non-`Splash` provider, and `EP1` lands before it, or
-the record cannot tell `OMLX` from `MTPLX` on `:8000`.
+rows; `PM1.e` owes the first live leg on a non-`Splash` provider, and the record tells `OMLX`
+from `MTPLX` by their declared ports (`:8000` and `:8017`).
 
 ## As built
 

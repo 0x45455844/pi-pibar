@@ -58,10 +58,9 @@ Then:
 
 ## What still has to be true
 
-- **EM and ED on distinct ports** (`8080` / `8100`), so the port discriminates.
-  The `OMLX`/`MTPLX`-share-`:8000` arrangement is the counterexample: there the
-  credential is the only discriminator, and a stale key makes the cache-guard
-  read "reachable but unknown" and go inert.
+- **EM and ED on distinct ports** (`8080` / `8100`), so the port discriminates:
+  where two providers share a port the credential is the only discriminator, and
+  a stale key makes the cache-guard read "reachable but unknown" and go inert.
 - **A model id does not identify a box.** A local 27B on `:8100` carries the
   same id string as `Splash2`'s remote 27B, so a profile that names the *model*
   can run on either without saying so. **Each leg names its own provider** —

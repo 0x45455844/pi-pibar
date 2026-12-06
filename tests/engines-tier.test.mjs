@@ -191,5 +191,5 @@ test("the fixture engines.json — every provider in the models fixture has a fa
   // The lookup is exact-key: nothing wildcards a tier, so an absent name is never
   // silently tiered — the absence is the refusal shape the ask walks.
   assert.equal(topLevel.length, new Set(topLevel).size, "duplicate provider row in the fixture");
-  assert.ok(!engines["MTPLX"], "MTPLX stays out of the fixture — the :8000 split is EP1");
+  assert.ok(!engines["MTPLX"], "MTPLX stays out of the fixture — this box's spare engine, refused by name");
 });

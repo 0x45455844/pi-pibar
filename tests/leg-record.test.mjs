@@ -33,10 +33,10 @@
  *
  * THE DECLARATION THESE CASES READ IS GENERATED, not the fixture verbatim: it is the fixture
  * with ONE row's `baseUrl` rewritten to the port of a second fake engine this suite owns. The
- * fixture declares `OMLX` on the box's own `:8000` (share with `MTPLX` and all — telling those
- * two apart is EP1) and a suite may not bind a fixed port it does not own: oMLX runs on `:8000`
- * on the box that runs this suite. PM1.c added a gate that ASKS ED's declared triple before it
- * records a leg, so the declared port has to be a port something answers, and the record then
+ * fixture declares `OMLX` on the box's own `:8000` and a suite may not bind a fixed port it
+ * does not own: oMLX runs on `:8000` on the box that runs this suite. PM1.c added a gate that
+ * ASKS ED's declared triple before it records a leg, so the declared port has to be a port
+ * something answers, and the record then
  * carries the port the leg was really gated on. Every other row, every id, and every key
  * command is the fixture's, verbatim.
  */

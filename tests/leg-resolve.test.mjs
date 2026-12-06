@@ -21,9 +21,10 @@
  * that claim is ABOUT this box, and a fixture that restated it would pass here and
  * mean nothing on the next machine. Every other case brings its own file, so a
  * hand-edit to the box's declarations cannot fail a case that is not about them.
- * MTPLX gets no case of its own: the `OMLX`/`MTPLX` share-`:8000` problem is `EP1`,
- * and the one thing this file has to say about it falls out of the generic
- * "no two providers share a key command" check.
+ * MTPLX gets no case of its own: it is this box's spare engine — absent from the
+ * declaration, refused by name at the ask — and the one thing this file has to
+ * say about it falls out of the generic "no two providers share a key command"
+ * check.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -149,10 +150,9 @@ test("the box's five providers each resolve their own triple and key command", {
     triples[name] = got;
   }
 
-  // The discriminating claim, and the one `EP1` will have to answer: the port does
-  // NOT name a provider here (`OMLX` and `MTPLX` both declare `:8000`), so what
-  // every provider DOES own is its key command. Two providers sharing one command
-  // string would mean the resolver handed one leg another's credential.
+  // The discriminating claim: what every provider DOES own is its key command.
+  // Two providers sharing one command string would mean the resolver handed one
+  // leg another's credential.
   const byCmd = {};
   for (const [name, got] of Object.entries(triples)) {
     (byCmd[got.key_cmd] ??= []).push(name);
