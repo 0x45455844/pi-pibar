@@ -2209,10 +2209,12 @@ cmd_guard() {
   local t0 deadline deadline_us holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0 req_dl grace_s
   local leg_start="" base_us base_name
   t0=$(now)
-  # The bound is DECLARED on the request, like the attempt bound: the leg's own deadline
-  # comes out of the same field, so a guard whose backstop came from a different
-  # environment could take a swap over before the leg still working had reached the
-  # deadline it was given. The grace is the guard's, on top.
+  # The bound is DECLARED on the request, like the attempt bound, so a guard whose
+  # backstop came from a different environment could not take a swap over before the leg
+  # still working had reached the deadline it was given. The grace is the guard's, on
+  # top. This reader takes fractions; the leg timer (sd_leg) still reads the field
+  # integer-only until it joins this seam — ask writes integer deadlines, so the split is
+  # latent, but a fractional field must not be declared budget for both readers at once.
   req_dl=$(st request.deadline_s)
   is_num "$req_dl" || req_dl="$DEADLINE_S"
   grace_s="$GRACE_S"

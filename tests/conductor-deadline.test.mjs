@@ -93,7 +93,8 @@ test("the backstop is a sum of fractions, in microseconds, off the snapshot's ow
   // The bound now travels in microseconds and the snapshot carries its own fractional
   // clock, so the window is expressed as what it is: a fraction of a second. A fractional
   // `request.deadline_s` rides the same seam: the request's field, not the env's, is the
-  // leg's budget, decimal or not.
+  // budget the GUARD reads, decimal or not — the leg timer (sd_leg) still reads it
+  // integer-only until it joins this seam, and ask writes integers, so the split is latent.
   const id = requestId((await pibar(["ask"])).stdout);
   const record = readState(id);
   record.phase = "running";
