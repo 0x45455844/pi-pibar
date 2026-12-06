@@ -7,7 +7,7 @@ import { test } from "node:test";
 import {
   assert, spawn, spawnSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync,
   writeFileSync, join, resolve,
-  REPO, PIBAR, FAKE_BIN, EM, ED, home, root, stateDir, port, calls, taskFile, tick,
+  REPO, PIBAR, FAKE_BIN, EM, ED, home, root, stateDir, port, calls, taskFile,
   paneSeq, sdEnv, piArgv, expectArgv, engineFile, serve, served, callsText, verbs,
   env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
   waitFor, phaseIs, resetHome, re, stateRun, deadPid, initRepo, bodyAt, withBrief, bumpTick,

@@ -8,7 +8,7 @@ import {
   rmSync, writeFileSync, tmpdir, join, resolve,
   REPO, PIBAR, FAKE_BIN, PY, EM, ED_LOCAL, ED_REMOTE,
   emPort, edLocalPort, edRemotePort, edOmlxPort, edNowherePort,
-  root, stateDir, home, calls, bodyFile, modelsFile, enginesFile, tick,
+  root, stateDir, home, calls, bodyFile, modelsFile, enginesFile,
   resetHome, env, pibar, run, requestId, STATE_PY, readState, readLog, recorded,
   callsText, ctlCalls, served, serve, waitFor, editTransition,
 } from "./transition-harness.mjs";
