@@ -322,21 +322,85 @@ test("EM1.e: a cacheless EM's none leg is refused `--mode return` too — forwar
   assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
 });
 
-test("EM1.d: a tier-0 EM is refused at ask for a verb-needing transition, naming `stop`", async () => {
-  // The fixture declares OMLX at tier 0 — readable, no ctl verbs. A restart leg on that
-  // EM is refused here, before the record exists: the pair derives `restart`, and the
-  // tier says what this box can do with the pair (engines.md — the transition is derived
-  // from the declarations, and an EM pibar cannot stop is refused naming `stop`).
+test("SU6c: a tier-0 EM is refused at ask for a verb-needing transition, naming the verbs it cannot shell", async () => {
+  // SU6c moved the owner: OMLX stepped up to the tier its shim earns, and the arm that
+  // genuinely is tier 0 is the remote one. Splash2 as the session's EM: the pair derives
+  // `restart` (EM and ED are one declared socket), and the tier gate refuses before the
+  // record exists — naming stop, up and restart, the verbs a remote engine cannot be
+  // shelled for (engines.md: the transition is derived from the declarations, and the
+  // tier says what this box can do with the pair).
   const r = await pibar(["ask"], { env: {
-    PI_PROVIDER: "OMLX",
-    PI_MODEL: "Qwen3.8-27B-oQ6e-fp16-mtp",
+    PI_PROVIDER: "Splash2",
+    PI_MODEL: "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL",
   }});
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /tier 0/);
-  assert.match(r.stderr, /stop/);
-  assert.match(r.stderr, /OMLX/);
+  assert.match(r.stderr, /needs stop, up and restart/);
+  assert.match(r.stderr, /Splash2/);
   assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
   assert.deepEqual(callsText().trim(), "", "a refused ask asked no engine verb");
+});
+
+test("SU6c: the step-up — OMLX resolves at the censused tier and the round shells omlx-ctl verb for verb", async () => {
+  // R8: tier 0 was a fact about the missing omlx-ctl shim, not the engine. SU6b shipped
+  // the shim, SU6a's census measured the restart switch (9.6 s) and refused the family
+  // from the dynamic rung (in-process 16.3 s loses) — so the fixture declares the tier
+  // the shim earns, and this round pins the loop DRIVING it: the stop leg's verbs and
+  // the exit rule's restart, asserted on the fake ctl's recorded argv, not on the prose
+  // of a log line. Tier 1 declares no cache that survives the swap, so the arm is
+  // `--mode forward` (R3 — the cache decides the arms).
+  const omlxEM = "Qwen3.8-27B-oQ6e-fp16-mtp";
+  const modelsFile = join(root, "omlx-models.json");
+  writeFileSync(modelsFile, JSON.stringify({
+    providers: {
+      OMLX: {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        api: "openai-completions",
+        apiKey: `!$PIBAR_CTL/omlx-ctl key --show ${port}`,
+        models: [{ id: omlxEM, reasoning: true, input: ["text"] }],
+      },
+    },
+  }));
+  serve(omlxEM);
+  const asked = await pibar(["ask", "--mode", "forward"], { env: {
+    PI_PROVIDER: "OMLX",
+    PI_MODEL: omlxEM,
+    PIBAR_MODELS_JSON: modelsFile,
+  }});
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  const rec = readState(id);
+  assert.equal(rec.engine.em.provider, "OMLX", "the record pins the session's provider");
+  assert.equal(rec.engine.em.family, "omlx", "the record pins the censused family");
+  assert.equal(rec.engine.em.model, omlxEM, "the record pins the port's answer");
+  const ran = await pibar(["run", id]);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  const text = callsText();
+  assert.equal(text.includes("splash-ctl"), false,
+    `no verb shelled the splash ctl — the family table did not move:\n${text}`);
+  assert.ok(text.includes(`omlx-ctl stop ${port}`), `the round stopped EM through omlx-ctl:\n${text}`);
+  assert.ok(text.includes(`omlx-env MODEL=${ED}`), `the ED load carried the delegate model:\n${text}`);
+  assert.ok(text.includes(`omlx-env MODEL=${omlxEM}`), `the restore carried the EM model:\n${text}`);
+  assert.equal(served(), omlxEM, "the box ends on the session's EM");
+
+  // The third verb, `restart`: the exit rule's restore on a box LEFT on the delegate
+  // weights — the one state where `up` would no-op over a 27B. A record `ask` did not
+  // write (the hand the suite's splash restore cases use), the delegate serving, and
+  // the restore must shell restart, not up.
+  writeState(id, {
+    phase: "ed_ready", phase_at: 0, history: [], lease: {}, timing: {}, log: "",
+    request: { id, role: "reviewer", repo: REPO, deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "OMLX", port: port, model: omlxEM },
+              ed: { provider: "OMLX", port: port, model: ED } },
+  });
+  serve(ED);
+  const r = await pibar(["restore"]);
+  assert.equal(r.status, 0, r.stderr);
+  const after = callsText();
+  assert.ok(after.includes(`omlx-ctl restart ${port}`),
+    `the restore on delegate weights shelled restart, not up:\n${after}`);
+  assert.equal(served(), omlxEM, "the box ends on the session's EM after the restore");
 });
 
 test("SPLASH_CMD is exported for a splash EM, from the record's pin", async () => {

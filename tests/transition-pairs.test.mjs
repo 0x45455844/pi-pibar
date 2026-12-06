@@ -7,7 +7,7 @@ import {
   assert, spawn, spawnSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   rmSync, writeFileSync, tmpdir, join, resolve,
   REPO, PIBAR, FAKE_BIN, PY, EM, ED_LOCAL, ED_REMOTE,
-  emPort, edLocalPort, edRemotePort, edOmlxPort, edNowherePort,
+  emPort, edLocalPort, edRemotePort, edHttpPort, edNowherePort,
   root, stateDir, home, calls, bodyFile, modelsFile, enginesFile,
   resetHome, env, pibar, run, requestId, STATE_PY, readState, readLog, recorded,
   callsText, ctlCalls, served, serve, waitFor, editTransition,
@@ -294,10 +294,12 @@ test("SU11 follow-on: the wait reads the LOADED row — a flagged list whose fir
 });
 
 test("SU11: an ED whose family carries no ctl verbs is refused by name at ask — tier 0, before any booking", async () => {
-  // OMLX until SU6b: tier 0 is HTTP-only — no ctl verbs to spend. The refusal names
-  // the tier and the missing verbs, writes no record, and asks no ctl. "Any tier engine
-  // as ED" does not mean a tier that ships nothing to start with.
-  const asked = await pibar(["ask", "--ed-provider", "OMLX", "--ed-model", "omlx-27b-dead"]);
+  // Tier 0 is HTTP-only — no ctl verbs to spend. The refusal names the tier and the
+  // missing verbs, writes no record, and asks no ctl. "Any tier engine as ED" does not
+  // mean a tier that ships nothing to start with. Since SU6c the row is synthetic:
+  // OMLX stepped up, and the fixture's tier-0 arm (Splash2) is remote — a remote ED
+  // derives `none` before this gate, so only a declared row can reach it.
+  const asked = await pibar(["ask", "--ed-provider", "HttpOnly27B", "--ed-model", "httponly-27b-dead"]);
   assert.equal(asked.status, 1, `a tier-0 ED was booked:\n${asked.stdout}${asked.stderr}`);
   assert.match(asked.stdout, /LEG-GATE FAIL/);
   assert.match(asked.stdout, /declares tier 0 — no ctl verbs to cold-start with/);

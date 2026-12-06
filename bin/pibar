@@ -645,9 +645,9 @@ ed_cold_ctl() { # provider -> the ctl path that can cold-start it; non-zero with
   tier=$(printf '%s\n' "$out" | sed -n 's/^tier=//p' | head -1)
   [ -n "$fam" ] || { printf 'provider %s declares no family' "$1"; return 1; }
   case "$tier" in '' | *[!0-9]*) printf 'provider %s declares no readable tier' "$1"; return 1 ;; esac
-  # Tier 0 is HTTP-only: no ctl verbs to spend, so the refusal is the tier's, by name
-  # (OMLX until SU6b opens omlx-ctl). "Any tier engine as ED" means any tier whose family
-  # ships a ctl — a tier-0 row answers nothing pibar could start.
+  # Tier 0 is HTTP-only: no ctl verbs to spend, so the refusal is the tier's, by name.
+  # "Any tier engine as ED" means any tier whose family ships a ctl — a tier-0 row
+  # answers nothing pibar could start.
   if [ "$tier" -lt 1 ]; then
     printf 'provider %s declares tier %s — no ctl verbs to cold-start with' "$1" "$tier"
     return 1
@@ -2965,7 +2965,7 @@ cmd_ask() {
         # SU11: unanswered becomes "start it" — pibar cold-starts the ED through its
         # DECLARED family's ctl (R9: never a family name in code). The booking question is
         # the declaration's: the family names the ctl, the tier says whether it carries
-        # verbs. A family with no ctl `up` (OMLX until SU6b) is refused by name, and a
+        # verbs. A tier-0 row, or a family with no ctl `up`, is refused by name, and a
         # REFUSED port is never this case — something IS there and its key is not ours
         # (SU3) — and neither is a wrong id; both refusals stand.
         local ed_cold_out

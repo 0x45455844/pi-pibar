@@ -6,9 +6,10 @@
     "read by the same rule (engines.json beside models.json, the same `PIBAR_` seam as an override).",
     "",
     "The rows mirror tests/fixtures/models.json — the same providers a leg here can be pointed",
-    "at, with the SAME tiers docs/engines.md's example table gives this box: this box's Splash is",
-    "tier 3 (restart + persistent cache — the cache decides the arms, R3), the remote Splash2 is tier 0 (HTTP-only),",
-    "Strata is tier 1 (a sibling ctl), and OMLX is tier 0 (no ctl verbs at all). MTPLX is",
+    "at, at the tiers this box declares: Splash is tier 3 (restart + persistent cache — the",
+    "cache decides the arms, R3), the remote Splash2 is tier 0 (HTTP-only), Strata is tier 1",
+    "(a sibling ctl), and OMLX is tier 1 (SU6c: the census measured the restart switch and",
+    "refused the family from the dynamic rung, SU6a — the shim earns the tier, R8). MTPLX is",
     "deliberately ABSENT: the :8000 split is EP1 and the leg fixture's own rule for that pair —",
     "see tests/fixtures/models.json's _comment. A provider absent from the file is refused by",
     "name at the ask, never silently tiered.",
@@ -32,7 +33,7 @@
     },
     "OMLX": {
       "family": "omlx",
-      "tier": 0
+      "tier": 1
     }
   }
 }

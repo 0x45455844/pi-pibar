@@ -56,7 +56,7 @@ export const ED_REMOTE = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL";
 export let emServer, emPort;
 export let edLocalServer, edLocalPort;
 export let edRemoteServer, edRemotePort;
-export let edOmlxServer, edOmlxPort;
+export let edHttpServer, edHttpPort;
 export let edNowhereServer, edNowherePort;
 export let root, stateDir, home, calls, bodyFile, modelsFile, enginesFile, tick = 0;
 
@@ -88,11 +88,15 @@ before(async () => {
   edLocalPort = await bind(edLocalServer);
   edRemoteServer = startFakeEngine(stateDir);
   edRemotePort = await bind(edRemoteServer);
-  // The two refusal arms of SU11: a tier-0 row (OMLX, no ctl verbs until SU6b) and a
-  // tier-1 row whose family ships no ctl at all. Both ports stay dead — the booking
-  // branch asks the declaration, and the refusal must name the missing verb or ctl.
-  edOmlxServer = startFakeEngine(stateDir);
-  edOmlxPort = await bind(edOmlxServer);
+  // The two refusal arms of SU11: a tier-0 row and a tier-1 row whose family ships no
+  // ctl at all. Both ports stay dead — the booking branch asks the declaration, and
+  // the refusal must name the missing verb or ctl. The tier-0 arm is synthetic since
+  // SU6c: OMLX stepped up to the tier its shim earns, and the fixture's only tier-0
+  // row (Splash2) is remote — a remote ED derives `none` before the booking gate, so
+  // no real provider reaches this refusal on this box. The row is a declaration, not
+  // a box: it pins the rule (tier 0 answers nothing pibar could start).
+  edHttpServer = startFakeEngine(stateDir);
+  edHttpPort = await bind(edHttpServer);
   edNowhereServer = startFakeEngine(stateDir);
   edNowherePort = await bind(edNowhereServer);
 
@@ -121,11 +125,11 @@ before(async () => {
         apiKey: "!$PIBAR_CTL/splash-ctl key --show m2-8100",
         models: [{ id: ED_REMOTE, reasoning: true, input: ["image", "text"] }],
       },
-      OMLX: {
-        baseUrl: `http://127.0.0.1:${edOmlxPort}/v1`,
+      HttpOnly27B: {
+        baseUrl: `http://127.0.0.1:${edHttpPort}/v1`,
         api: "openai-completions",
-        apiKey: "!$PIBAR_CTL/omlx-ctl key --show 8000",
-        models: [{ id: "omlx-27b-dead", reasoning: true, input: ["text"] }],
+        apiKey: "!$PIBAR_CTL/splash-ctl key --show 8100",
+        models: [{ id: "httponly-27b-dead", reasoning: true, input: ["text"] }],
       },
       Local57B: {
         baseUrl: `http://127.0.0.1:${edNowherePort}/v1`,
@@ -146,7 +150,7 @@ before(async () => {
       Splash: { family: "splash", tier: 3 },
       Local27B: { family: "mlx-vlm", tier: 1 },
       Remote27B: { family: "splash", tier: 0 },
-      OMLX: { family: "omlx", tier: 0 },
+      HttpOnly27B: { family: "httponly", tier: 0 },
       Local57B: { family: "nowhere", tier: 1 },
     },
   }));
@@ -156,7 +160,7 @@ after(() => {
   emServer.close();
   edLocalServer.close();
   edRemoteServer.close();
-  edOmlxServer.close();
+  edHttpServer.close();
   edNowhereServer.close();
   rmSync(root, { recursive: true, force: true });
 });
@@ -173,7 +177,7 @@ beforeEach(() => {
   resetHome();
   for (const junk of ["busy", "pane-seq", "pane-line"])
     rmSync(join(stateDir, junk), { force: true });
-  for (const p of [emPort, edLocalPort, edRemotePort, edOmlxPort, edNowherePort]) {
+  for (const p of [emPort, edLocalPort, edRemotePort, edHttpPort, edNowherePort]) {
     for (const junk of ["busy", "dies", "foreign-key", "no-status", "flagged", "loading"])
       rmSync(join(stateDir, `${junk}-${p}`), { force: true });
   }
