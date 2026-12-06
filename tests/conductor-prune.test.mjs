@@ -7,7 +7,7 @@ import { test } from "node:test";
 import {
   assert, spawn, spawnSync, existsSync, readFileSync, readdirSync, rmSync, utimesSync,
   writeFileSync, join, resolve,
-  REPO, PIBAR, FAKE_BIN, EM, ED, home, root, stateDir, port, calls, taskFile,
+  REPO, PIBAR, FAKE_BIN, EM, ED, LABEL_PREFIX, home, root, stateDir, port, calls, taskFile,
   paneSeq, sdEnv, piArgv, expectArgv, engineFile, serve, served, callsText, verbs,
   env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
   waitFor, phaseIs, resetHome, re, stateRun, deadPid, initRepo, bodyAt, withBrief,
@@ -28,7 +28,7 @@ const bootouts = (text) =>
 test("a finished run boots out no label, and the next ask prunes the finished ones", async () => {
   const submit = { PIBAR_SUBMIT: "launchctl" };
   const id = requestId((await pibar(["ask"], { env: submit })).stdout);
-  const label = `com.dykzei.pibar.${id}`;
+  const label = `${LABEL_PREFIX}.${id}`;
   const esc = label.replace(/\./g, "\\.");
 
   // The seam is live before anything is asserted, and it names the SANDBOX plist: with a
@@ -65,7 +65,7 @@ test("a prune never boots a label whose lease is held by a live process", async 
   // kills the guard and its process group — the engine it just brought back goes with it.
   const submit = { PIBAR_SUBMIT: "launchctl" };
   const id = requestId((await pibar(["ask"], { env: submit })).stdout);
-  const label = `com.dykzei.pibar.${id}`;
+  const label = `${LABEL_PREFIX}.${id}`;
   assert.equal((await pibar(["run", id], { env: submit })).status, 0);
 
   // A REAL lease file, not a lease patched into the base: the holder the prune has to
@@ -95,7 +95,7 @@ test("a prune never boots a label whose lease is held by a live process", async 
 // next `ask` and the labels it booted out.
 async function pruneSweep(id, patch) {
   const submit = { PIBAR_SUBMIT: "launchctl" };
-  const label = `com.dykzei.pibar.${id}`;
+  const label = `${LABEL_PREFIX}.${id}`;
   writeState(id, await patch(readState(id)));
   const list = `-\t0\t${label}\n-\t0\t${label}.guard\n`;
   const mark = callsText().length;
@@ -212,7 +212,7 @@ test("a PATH with XML metacharacters still yields a plist launchd can parse", as
   const r = await pibar(["ask"], { env: { PIBAR_SUBMIT: "plist", PIBAR_PATH: `/opt/&<x>:/bin:${FAKE_BIN}:/bin:/usr/bin` } });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const id = requestId(r.stdout);
-  const plist = join(home, "launchd", `com.dykzei.pibar.${id}.plist`);
+  const plist = join(home, "launchd", `${LABEL_PREFIX}.${id}.plist`);
   const lint = spawnSync("/usr/bin/plutil", ["-lint", plist], { encoding: "utf8" });
   assert.equal(lint.status, 0, lint.stdout + lint.stderr);
   assert.match(readFileSync(plist, "utf8"), /\/opt\/&amp;&lt;x&gt;:\/bin/);

@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 130 / 9.3 KB → ok: a new ruling or a new
+     anyone changing how a leg is asked or ended. At 137 / 9.9 KB → ok: a new ruling or a new
      number pays in the same edit, and the number's home is `results.tsv`, not this file.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -100,6 +100,13 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     the exit rule stand untouched; what falls is the protection. The principle generalizes past
     the floor: a gate that guards a number the box can answer for itself is insecurity — let the
     engine speak, observe repeatedly, pin what the observation teaches. (dykzei, SU17.)
+21. **Box facts are the box's, not the code's.** Code defaults are what every box shares; a
+    box's own values — RAM floor, label prefix, socket, timeouts — live in
+    `$PIBAR_HOME/tune.local`, optional, read at run time by every verb (SU8). Precedence is
+    env > file > code default; the seam invites values and never refuses — a malformed line is
+    reported and skipped, a missing file is silent. This box's floor is tuned to 64 (healthy
+    settles ~105 GB reclaimable, `docs/results.tsv`), and a username is a box fact:
+    `LABEL_PREFIX`'s default is generic, the box tunes its own. (dykzei, SU8.)
 
 ## What the trial proved, and what it did not
 

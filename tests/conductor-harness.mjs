@@ -44,6 +44,10 @@ export const FAKE_BIN = join(REPO, "tests", "fake-bin");
 
 export const EM = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
 export const ED = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL";
+// SU8: the code default for the label prefix is now generic (com.pibar), so the suite
+// declares its own identity through the same seam a box does — no case writes a plist
+// under an identity it did not declare.
+export const LABEL_PREFIX = "com.pibar.suite";
 
 export let server;
 export let port;
@@ -176,6 +180,7 @@ export function env(over = {}) {
     PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
+    PIBAR_LABEL_PREFIX: LABEL_PREFIX,
     PI_PROVIDER: "Splash",
     PI_MODEL: EM,
     PIBAR_ED_MODEL: ED,

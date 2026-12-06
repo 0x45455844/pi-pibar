@@ -7,7 +7,7 @@ import { test } from "node:test";
 import {
   assert, spawn, spawnSync, existsSync, readFileSync, readdirSync, rmSync, utimesSync,
   writeFileSync, join, resolve,
-  REPO, PIBAR, FAKE_BIN, EM, ED, home, root, stateDir, port, calls, taskFile,
+  REPO, PIBAR, FAKE_BIN, EM, ED, LABEL_PREFIX, home, root, stateDir, port, calls, taskFile,
   paneSeq, sdEnv, piArgv, expectArgv, engineFile, serve, served, callsText, verbs,
   env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
   waitFor, phaseIs, resetHome, re, stateRun, deadPid, initRepo, bodyAt, withBrief,
@@ -34,7 +34,7 @@ test("the job spec is RunAtLoad with no KeepAlive, and carries the PATH", async 
   const id = requestId(r.stdout);
   const dir = join(home, "launchd");
   for (const suffix of ["", ".guard"]) {
-    const plist = readFileSync(join(dir, `com.dykzei.pibar.${id}${suffix}.plist`), "utf8");
+    const plist = readFileSync(join(dir, `${LABEL_PREFIX}.${id}${suffix}.plist`), "utf8");
     assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
     // `launchctl submit` is implicitly keep-alive: a job that EXITS 0 came back every
     // 10 s, and a guard that stands down by exiting 0 came back forever.

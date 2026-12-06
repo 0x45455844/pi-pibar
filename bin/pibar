@@ -88,7 +88,8 @@
 # Schema B (docs/decisions.md rulings 11/13): the DEFAULT leg is BOTH legs on the session's
 # provider — one server, weights swapped. EM is the SM session's engine (whatever weights
 # serve it — never a constant), ED the delegate leg. There is no second engine to drive: two
-# do not fit on 128 GB, so the record may now NAME another provider (PM1.b), and the PAIR
+# do not fit on a box that keeps one engine resident (ruling 2, docs/schema-a-b.md), so the
+# record may now NAME another provider (PM1.b), and the PAIR
 # decides which transition drives it (PM1.c): the verbs still stop and start this box's
 # engine only when the transition is `restart` or `stop` — `stop` stops EM on the same
 # box for the same reason.
@@ -96,13 +97,13 @@
 # The one non-negotiable (Decided 9): on EVERY exit path — success, ED never
 # ready, deadline, SIGKILL — EM is up again and SM is reopened (the return line, typed and Entered). TWO
 # processes make that true, because no trap catches SIGKILL and launchd does not
-# respawn a killed `submit` job (measured on this box, macOS 27.2: the label
-# lingered at status -9 and no new pid appeared). So `run` advances the machine
+# respawn a killed `submit` job (measured: the label lingered at status -9 and no new
+# pid appeared). So `run` advances the machine
 # and `guard` runs the exit rule when `run`'s pid is gone or its lease expired.
 #
 # Neither one-shot removes its OWN launchd label, because booting a label out kills a
-# RUNNING job and its process group (measured twice on this box: the second live swap's
-# engine died exactly there). So `run` removes nothing at all — by the time it finishes,
+# RUNNING job and its process group (measured twice: the second live swap's engine died
+# exactly there). So `run` removes nothing at all — by the time it finishes,
 # its own label is a finished registration, and the guard's label must stay registered so
 # the guard can outlive `run` and verify the port. `guard` boots out `run`'s label only
 # where `run` is provably dead (takeover, deadline); `ask` prunes the labels of FINISHED
@@ -147,6 +148,17 @@
 #   PIBAR_LAUNCHCTL   the launchd client          default launchctl
 #   PIBAR_PI          the pi client `pibar main` execs   default pi
 #
+# Tune file (SU8). $PIBAR_HOME/tune.local is the box's own standing values: optional,
+# outside git, read at run time by EVERY verb, launchd one-shots included. One NAME=value
+# per line, NAME a tuning knob — `pibar help` prints the list; the wiring seams above are
+# env-only, they say what a process is, not what a box runs. Blank and '#' lines skipped,
+# last line wins. Precedence is env > file > code default: an export is one call's
+# decision, the file is the box's, the default is what every box shares. The seam INVITES
+# values and never refuses: a malformed or unknown line is reported and skipped, a missing
+# file is the normal state and is silent. PORT/HOST set the process's starting socket; the
+# EM declaration still answers for the EM's own socket in `ask` (PM1.c), and the file is
+# the fallback for everything the declaration does not name.
+#
 # State lives OUTSIDE the working tree on purpose: `git clean -fdx` deletes
 # ignored files, and a clean during a swap would erase the only record that the
 # box is standing with no engine.
@@ -184,13 +196,6 @@ EM_MODEL="${PI_MODEL:-}"
 EM_FAMILY=""
 EM_TIER=""
 ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
-# The env defaults, captured before any loop can mutate the globals: the readers
-# move the legs, and a per-record reset reads the env value at the top of a
-# record, not whatever the previous record happened to write.
-ENV_EM_MODEL="$EM_MODEL"
-ENV_ED_MODEL="$ED_MODEL"
-ENV_HOST="$HOST"
-ENV_PORT="$PORT"
 # The declaration file a leg is resolved from (PM1.a). The same two names
 # `<family>-ctl` resolve, restated here so `pibar help` prints the
 # default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
@@ -217,21 +222,23 @@ ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engi
 # verb asks `$HOST:$PORT` — the box's own socket, which is what the family's ctl drives.
 EM_PROVIDER="$PROVIDER"
 ED_PROVIDER="$PROVIDER"
-DEADLINE_S="${PIBAR_DEADLINE_S:-3600}"
+DEADLINE_DEFAULT=3600
+DEADLINE_S="${PIBAR_DEADLINE_S:-$DEADLINE_DEFAULT}"
 # The cap on every BUDGET field (SU14): a leg's deadline or a grace wider than 48 h is not
 # a budget anyone meant — refused at the reader, falling to the declared default like any
 # other garbage. `is_num` checks shape, not width, and the sums are floats: past ~2^53 µs
 # awk loses low digits and bash 3.2 wraps, so the budget is garbage either way.
 MAX_BUDGET_S=172800
-# Measured on this box (docs/schema-a-b.md): main leg to Ready 21.7 s
-# (15-25 s), delegate leg 7 s, weights read 2-12 s. The launcher's own 30-minute
-# `up` cap is for a download or a build, not for a load, so it is not the yardstick.
+# Sized against measured leg loads (docs/schema-a-b.md); a box that loads differently
+# retunes it in its tune file (SU8). The launcher's own 30-minute `up` cap is for a
+# download or a build, not for a load, so it is not the yardstick.
 LEASE_S="${PIBAR_LEASE_S:-90}"
 POLL_S="${PIBAR_POLL_S:-2}"
 SETTLE_MAX="${PIBAR_SETTLE_MAX:-90}"
 # The settle answers a VALUE, never a verdict: free RAM that stops climbing at 6 GB is a
 # settled answer and a box that cannot hold a second engine. This is the verdict. `0` disables.
-# Measured healthy settles on this box (128 GB): 104.8 and 105.5 GB (docs/results.tsv).
+# Healthy settles are measured per box (docs/results.tsv); the floor is the first value
+# a box tunes — its tune file sets what its own settle deserves (SU8).
 RAM_FLOOR_GB="${PIBAR_RAM_FLOOR_GB:-48}"
 READY_S="${PIBAR_READY_S:-120}"
 # `restored` is a claim about the port a few seconds LATER, not about the verb that just
@@ -253,16 +260,28 @@ SD_WARN_S="${PIBAR_SD_WARN_S:-120}"
 SD_WINDOW="${PIBAR_SD_WINDOW:-pibar}"
 DELEGATOR="${PIBAR_DELEGATOR:-$HERE/../profiles/sd.json}"
 FINISH_EXT="${PIBAR_FINISH_EXT:-$HERE/../extensions/pibar-finish.js}"
-# How long a LIVE pid may hold an expired lease before the guard calls it wedged.
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged,
-# when the engine gives no loading evidence. 180 s is ~5x the slowest load this box has
-# measured (33.8 s, `docs/results.tsv`).
+# when the engine gives no loading evidence: ~5x the slowest load measured on the
+# tuning box (`docs/results.tsv`) — retune per box in its tune file (SU8).
 WEDGE_S="${PIBAR_WEDGE_S:-180}"
 # The longest step that cannot renew from inside itself (`splash-ctl up`).
 UNATTENDED_S="${PIBAR_UNATTENDED_S:-$WEDGE_S}"
 STARTUP_S="${PIBAR_STARTUP_S:-120}"
 GRACE_S="${PIBAR_GRACE_S:-900}"
-LABEL_PREFIX="${PIBAR_LABEL_PREFIX:-com.dykzei.pibar}"
+# The guard's poll interval. Was inline `${PIBAR_GUARD_POLL_S:-2}` at its one sleep, so
+# no default reader and no tune file could reach it (SU8).
+GUARD_POLL_S="${PIBAR_GUARD_POLL_S:-2}"
+# The comeback's two clocks (SU8: moved up with the other tuning values so one tune-file
+# read covers them). SM_CLOSE_S is how long SM may take to close before the leg refuses.
+SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
+# How long the reopen may wait for the window to come back to a shell. `finish` writes the
+# RESULT and the delegate's process exits some time later, and the exit rule runs the moment
+# the file lands — so the pane is routinely still the delegate when the reopen asks.
+SM_REOPEN_S="${PIBAR_SM_REOPEN_S:-30}"
+# A generic prefix: a launchd label carries the box's identity, and a username is a box
+# fact, never a code default — a box that wants its operator's name in its labels tunes
+# it in its tune file (SU8).
+LABEL_PREFIX="${PIBAR_LABEL_PREFIX:-com.pibar}"
 SUBMIT="${PIBAR_SUBMIT:-launchctl}"
 # The launchd client, as a seam: the suite points it at tests/fake-bin/launchctl so a case
 # on the real submit path cannot reach the operator's own gui domain even if PATH resolves
@@ -325,6 +344,117 @@ log() {
   [ -n "$LOG" ] && printf '%s\n' "$line" >>"$LOG"
   printf '%s\n' "$line"
 }
+
+# ---------------------------------------------------------------- the tune file
+
+# tune.local — the box's own standing values (SU8), read at run time, optional, outside
+# git. The shape is splash-ctl's twin (NAME=value, blanks and '#' skipped, last line
+# wins, a value is data and never a script); the verdict differs on purpose: splash-ctl's
+# `up` refuses a half-read tuning file, this seam never refuses — it INVITES values and
+# falls back politely, because "missing port" is a bootstrap fiction, not an everyday-use
+# failure (dykzei). Precedence is env > file > code default: an exported PIBAR_<name> is
+# one call's decision and keeps it; the file is the box's standing answer; the code
+# default is what every box shares. The wiring seams are not knobs at all — they say what
+# a process is, not what a box runs.
+TUNE_FILE="$HOME_DIR/tune.local"
+TUNE_NAMES='PORT HOST RAM_FLOOR_GB DEADLINE_S LEASE_S POLL_S SETTLE_MAX READY_S
+            SETTLE_S VERIFY_S SD_START_S SD_WARN_S WEDGE_S UNATTENDED_S STARTUP_S
+            GRACE_S GUARD_POLL_S SM_CLOSE_S SM_REOPEN_S LABEL_PREFIX'
+TUNE_CONTRIBUTED=""
+TUNE_CONFLICTS=0
+
+# The seam's notes go to STDERR, never to stdout: stdout carries the call's answer (the
+# handoff bytes, the status lines), and a value file's commentary belongs beside the
+# diagnostics — where a launchd one-shot's job log catches it too. The per-request LOG is
+# not their home: these fire at startup, before a request exists.
+tune_note() { printf 'pibar: %s\n' "$*" >&2; }
+
+apply_tune_file() {
+  [ -e "$TUNE_FILE" ] || return 0
+  if [ ! -f "$TUNE_FILE" ] || [ ! -r "$TUNE_FILE" ]; then
+    # Present but unreadable looks exactly like an empty file when the read yields
+    # nothing: the box would run on defaults while the file claims values, and which
+    # of the two it is changes what you go fix.
+    tune_note "tune file: $TUNE_FILE exists but cannot be read (permissions, or not a regular file) — its values are NOT in effect; the defaults stand"
+    return 0
+  fi
+  local n=0 line name value known k envname
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line=${line#"${line%%[![:space:]]*}"}     # leading blanks
+    line=${line%"${line##*[![:space:]]}"}     # trailing blanks, and a CR
+    case "$line" in ''|'#'*) continue ;; esac
+    name=${line%%=*}
+    value=${line#*=}
+    if [ "$name" = "$line" ]; then
+      tune_note "tune file: $TUNE_FILE:$n: '$line' is not NAME=value; ignored"
+      continue
+    fi
+    name=${name%"${name##*[![:space:]]}"}      # blanks before the '='
+    value=${value#"${value%%[![:space:]]*}"}   # and after it: `K = v` means v
+    case "$name" in
+      ''|*[!A-Za-z0-9_]*)
+        tune_note "tune file: $TUNE_FILE:$n: '$name' is not a knob name; ignored"
+        continue ;;
+    esac
+    known=0
+    for k in $TUNE_NAMES; do
+      [ "$k" = "$name" ] && known=1 && break
+    done
+    if [ "$known" -eq 0 ]; then
+      tune_note "tune file: $TUNE_FILE:$n: '$name' is not a tuning knob (the wiring seams are env-only); ignored"
+      continue
+    fi
+    if [ -z "$value" ]; then
+      tune_note "tune file: $TUNE_FILE:$n: $name= is empty; ignored — every knob has a code default to fall to"
+      continue
+    fi
+    envname="PIBAR_$name"
+    if [ -n "${!envname:-}" ]; then
+      TUNE_CONFLICTS=$((TUNE_CONFLICTS + 1))
+      tune_note "tune file: $TUNE_FILE:$n: $envname is exported; the file's $name='$value' does not apply (env > file)"
+      continue
+    fi
+    # The value is DATA: it is assigned, never evaluated, so a `$(cmd)` in a value is
+    # stored as those characters and runs nothing.
+    printf -v "$name" '%s' "$value"
+    TUNE_CONTRIBUTED="$TUNE_CONTRIBUTED $name='$value'"
+  done < "$TUNE_FILE"
+  if [ -n "$TUNE_CONTRIBUTED" ]; then
+    tune_note "tune file $TUNE_FILE contributes:$TUNE_CONTRIBUTED"
+  fi
+  if [ "$TUNE_CONFLICTS" -gt 0 ]; then
+    tune_note "tune file $TUNE_FILE: $TUNE_CONFLICTS value(s) not applied — an exported env wins over the file"
+  fi
+}
+
+apply_tune_file
+
+# UNATTENDED_S follows WEDGE_S unless someone declared it — env or file (SU8: a file-tuned
+# WEDGE_S must not leave the unattended window on the old value).
+unattended_declared=0
+[ -n "${PIBAR_UNATTENDED_S:-}" ] && unattended_declared=1
+case "$TUNE_CONTRIBUTED" in *UNATTENDED_S*) unattended_declared=1 ;; esac
+if [ "$unattended_declared" -eq 0 ]; then
+  UNATTENDED_S="$WEDGE_S"
+fi
+
+# The env defaults, captured AFTER the tune file and before any loop can mutate the
+# globals: the readers move the legs, and a per-record reset reads the process's starting
+# value — env over file over default — at the top of a record, not whatever the previous
+# record happened to write.
+ENV_EM_MODEL="$EM_MODEL"
+ENV_ED_MODEL="$ED_MODEL"
+ENV_HOST="$HOST"
+ENV_PORT="$PORT"
+
+# SU14's residual, at the declaration itself: a deadline wider than MAX_BUDGET_S is not a
+# budget anyone meant, from an export or from the tune file alike — it falls to the
+# declared default, with the line that says so (the seam invites, it never refuses).
+if ! is_budget_s "$DEADLINE_S"; then
+  tune_note "DEADLINE_S='$DEADLINE_S' is not a budget (wider than MAX_BUDGET_S=${MAX_BUDGET_S}s, or not a number) — falling back to the declared default ${DEADLINE_DEFAULT}s"
+  DEADLINE_S="$DEADLINE_DEFAULT"
+fi
 
 st()      { "$PY" "$LIB/state.py" get "$STATE_FILE" "$1" "${2:-}"; }
 # PB5: a write appends one fact to THIS writer's log; it never rewrites the record.
@@ -829,7 +959,7 @@ wait_settle() { # -> GB free when it stops climbing
 
 # A live pi session shows up as a bare `pi` in ps. `pgrep -x pi` does NOT find
 # it: the process title carries a trailing space, so -x never matches and the
-# gate would pass with ten sessions running. Measured on this box.
+# gate would pass with ten sessions running. Measured.
 live_sessions() { ps -axo pid=,args= | awk '$2=="pi"{print $1}'; }
 
 # The BOX gates: everything that is true of the machine rather than of the leg, and therefore
@@ -972,12 +1102,6 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
 # be delivered to a window where SM is dead (a live SM cannot take it — Enter on a
 # live SM forks a second pi on one session file), so multi-window never gets there.
 # Single window, SM restarts from the shell.
-
-SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
-# How long the reopen may wait for the window to come back to a shell. `finish` writes the
-# RESULT and the delegate's process exits some time later, and the exit rule runs the moment
-# the file lands — so the pane is routinely still the delegate when the reopen asks.
-SM_REOPEN_S="${PIBAR_SM_REOPEN_S:-30}"
 
 # The reopen's mutex, and the filesystem is the only lock this file takes: `set -C`
 # (noclobber) makes `: > file` an O_CREAT|O_EXCL, so of several processes inside the wait
@@ -1267,7 +1391,7 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   SD_LINE="$SD_LINE $(q "Read $brief and do the job it describes. Call finish with the RESULT when it is done.")"
 
   # THE LINE IS NOT TYPED; A PATH IS. A pane's pty drops the tail of a single typed line past
-  # about a kilobyte — measured on this box, 1020 bytes lands and 1070 does not — and a dropped
+  # about a kilobyte — measured, 1020 bytes lands and 1070 does not — and a dropped
   # tail leaves the shell sitting on a half-line that never runs, with the pane looking exactly
   # like a launch that is slow. r-2026-11-30-134243 lost its leg at 1044 bytes (987 before a
   # 57-byte TMPDIR was added to the line), and the only trace was a truncated command at a
@@ -1531,7 +1655,7 @@ exit_rule() { # reason, terminal phase (done|failed)
   # died` EXIT trap all come through here, while a detach after `sd_watch` is skipped by a
   # run that is interrupted or booted mid-leg. `pipe-pane` hands its command to the tmux
   # SERVER and nothing else closes it: the next leg replaces the writer, so the LAST leg of
-  # the day leaves a `cat` appending forever. Measured on this box — a finished leg's `cat`,
+  # the day leaves a `cat` appending forever. Measured — a finished leg's `cat`,
   # a child of the server, still writing a transcript `pibar prune` had already deleted: 20
   # MB held on an unlinked inode `du` cannot see, and the bytes it was writing were the
   # parent session's own output. Measured on tmux 3.8: `pipe-pane -t <target>` with NO
@@ -1783,7 +1907,7 @@ cmd_run() {
   job_path_from_state
   # A respawned job must not re-run a finished swap. `launchctl submit` relaunches a job
   # that exits 0, and the respawned `run` did `stop EM` as its FIRST verb — that is what
-  # kept killing the engine dykzei had started by hand. The plist fixes the respawn; this
+  # kept killing an engine the operator had started by hand. The plist fixes the respawn; this
   # makes a duplicate run harmless whatever the launcher does.
   # Field 5 of the snapshot: `state.py` owns the terminal set, this file keeps no list.
   case "$("$PY" "$LIB/state.py" snapshot "$STATE_FILE" 2>/dev/null | cut -d$'\x1f' -f5)" in
@@ -2351,9 +2475,9 @@ cmd_guard() {
     # request has eaten its whole budget, so whether the conductor lives is no longer
     # the question — the swap is over and EM has to come back. But the stopwatch runs
     # from the LEG, because `req_dl` is the budget the LEG was given and the swap in
-    # front of it (EM stop, RAM settle, ED load) is ~35 s of measured wall the leg
-    # never spent — `docs/results.tsv` `swap_total_s`: 32.6-38.6 s over every swap this
-    # box has logged, and it is `leg_s` that runs to minutes. Off the guard's own start
+    # front of it (EM stop, RAM settle, ED load) is measured wall the leg never spent —
+    # `docs/results.tsv` `swap_total_s` owns the range — and it is `leg_s` that runs to
+    # minutes. Off the guard's own start
     # the backstop lands a swap's length BEFORE the deadline the leg is still working
     # to, and the guard cuts a healthy review off the front. Before the leg has a start, the guard's t0 is the base, and a dead `run` is
     # caught by the pid rule anyway — this stopwatch is a backstop, not the takeover.
@@ -2377,7 +2501,7 @@ cmd_guard() {
       job_remove "$(label_for "$ID")"
       return 1
     }
-    sleep "${PIBAR_GUARD_POLL_S:-2}"
+    sleep "$GUARD_POLL_S"
   done
 }
 
@@ -2385,7 +2509,7 @@ cmd_guard() {
 
 label_for() { printf '%s.%s' "$LABEL_PREFIX" "$1"; }
 
-# A `launchctl submit` job is IMPLICITLY KEEP-ALIVE. Measured on this box (macOS 27.2): a
+# A `launchctl submit` job is IMPLICITLY KEEP-ALIVE. Measured: a
 # submit job running `/bin/sh -c \'date >> f; exit 0\'` ran 4 times in 35 s on the ~10 s
 # throttle, and only `launchctl remove` stopped it. Both pibar jobs exit 0 on purpose — the
 # guard stands down that way, so does a finished run — so submit turned every swap into a
@@ -3957,7 +4081,7 @@ handoff_commit() {
   # RESOLVED path, so `held != file` was true for every relative, `~`, or `..` --out, which
   # made "is this the handoff I already wrote?" dead — one file collected two receipts and
   # the stale-receipt branch could never be reached. Python and not a $PWD splice because
-  # abspath resolves against the cwd as the KERNEL sees it (under $TMPDIR on this box that
+  # abspath resolves against the cwd as the KERNEL sees it (under macOS $TMPDIR that
   # is /private/var/... where $PWD says /var/...), which is the same value publish.py uses.
   file=$("$PY" -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$file")
   local receipt="$HOME_DIR/handoff/$(basename -- "${file%.md}").json" held
@@ -4083,6 +4207,8 @@ Escape hatches, in the order you reach for them:
 
 Seams and defaults:
   PIBAR_HOME=$HOME_DIR
+  tune file: $TUNE_FILE — this box's standing values (SU8), optional;
+    env > file > code default; knobs it may set: $TUNE_NAMES
   PIBAR_CTL=$CTL
   PI_PROVIDER=$PROVIDER  PI_MODEL=$EM_MODEL   the SM session's own declaration — the ONLY EM source;
                            empty in a launchd one-shot, where the record wins

@@ -99,7 +99,9 @@ suite shadows `ps`, `tmux`, `lsof`, `vm_stat` and the engine launcher at once, a
 
 State and log live in `$PIBAR_HOME`, default `~/Library/Application Support/pibar`,
 **outside the working tree**: `git clean -fdx` deletes ignored files, and a clean during a
-swap would erase the only record that the box is standing with no engine.
+swap would erase the only record that the box is standing with no engine. The box's own
+tuning values live beside them — `$PIBAR_HOME/tune.local` (SU8: env > file > code default;
+`pibar help` names the file and the knobs it may set).
 
 ## Gates
 
