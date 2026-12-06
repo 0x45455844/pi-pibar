@@ -46,7 +46,7 @@ function trailingBackslashes(line) {
  *
  * Heredocs are detected here, mid-walk, because this is the only place we know the `<<`
  * sat outside every quote and outside a comment. `<<<WORD` is a HERE-STRING: reading the
- * last two `<` of `<<<"$snap"` (bin/pibar:2235) as `<<"$snap"` is what made the first
+ * last two `<` of `<<<"$snap"` (bin/pibar:2237) as `<<"$snap"` is what made the first
  * version of this scanner blind from that line to EOF, and `sed -n "/<<'PYEOF'/…"` is a
  * STRING that mentions a heredoc, which did the same thing to a splash-tel test.
  */
@@ -243,7 +243,7 @@ test("the scanner catches the two shapes that shipped, and stays quiet about the
     { want: ["command-substitution"], src: 'x=`date`\n' },
     // a backtick buried in a string inside $( ) is still expanded, and still found.
     { want: ["double-quoted-string"], src: 'x=$(echo "run `pibar main` now")\n' },
-    // A here-string is not a heredoc. `<<<"$snap"` (bin/pibar:2235, verbatim) is the line
+    // A here-string is not a heredoc. `<<<"$snap"` (bin/pibar:2237, verbatim) is the line
     // that defeated the first version of this scanner: read as `<<"$snap"` it opened a
     // phantom quoted heredoc that swallowed the file to EOF and reported nothing at all.
     { want: ["double-quoted-string"],
