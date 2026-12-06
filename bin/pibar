@@ -218,6 +218,11 @@ ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engi
 EM_PROVIDER="$PROVIDER"
 ED_PROVIDER="$PROVIDER"
 DEADLINE_S="${PIBAR_DEADLINE_S:-3600}"
+# The cap on every BUDGET field (SU14): a leg's deadline or a grace wider than 48 h is not
+# a budget anyone meant — refused at the reader, falling to the declared default like any
+# other garbage. `is_num` checks shape, not width, and the sums are floats: past ~2^53 µs
+# awk loses low digits and bash 3.2 wraps, so the budget is garbage either way.
+MAX_BUDGET_S=172800
 # Measured on this box (docs/schema-a-b.md): main leg to Ready 21.7 s
 # (15-25 s), delegate leg 7 s, weights read 2-12 s. The launcher's own 30-minute
 # `up` cap is for a download or a build, not for a load, so it is not the yardstick.
@@ -305,6 +310,9 @@ fge() { "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])>=float(sys.argv[2]
 # (SU7: the backstop window has to be expressible under a second), and garbage must be
 # REFUSED here, because awk reads "abc" as 0 and a zero backstop takes the box over at once.
 is_num() { case "$1" in "" | "." | *.*.* | *[!0-9.]*) return 1 ;; *) return 0 ;; esac; }
+# A budget, not a shape: seconds of a leg's life, capped at MAX_BUDGET_S. Epoch fields
+# (sd.started_at) ride is_num alone — they are instants, not budgets (SU14).
+is_budget_s() { is_num "$1" || return 1; awk -v v="$1" -v m="$MAX_BUDGET_S" 'BEGIN{exit !(v+0 <= m)}'; }
 
 log() {
   local line
@@ -1422,9 +1430,9 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
   local id="$1" deadline rc=0
   SD_T0=$(now)
   SD_DEADLINE_S=$(st request.deadline_s)
-  # The guard's own validation of the same field (SU13): fractions are budget, garbage
-  # falls to the declared default — one answer for both readers.
-  is_num "$SD_DEADLINE_S" || SD_DEADLINE_S="$DEADLINE_S"
+  # The guard's own validation of the same field (SU13, SU14): fractions are budget;
+  # garbage — and budgets wider than MAX_BUDGET_S — fall to the declared default.
+  is_budget_s "$SD_DEADLINE_S" || SD_DEADLINE_S="$DEADLINE_S"
   # The sum in MICROSECONDS like the guard's backstop: `$(( ))` is integer, so the
   # fraction rides awk. `deadline` is the µs epoch `sd_watch` counts down from.
   deadline=$(awk -v t0="$SD_T0" -v d="$SD_DEADLINE_S" 'BEGIN{printf "%.0f", (t0+d)*1000000}')
@@ -2221,11 +2229,11 @@ cmd_guard() {
   # backstop came from a different environment could not take a swap over before the leg
   # still working had reached the deadline it was given. The grace is the guard's, on
   # top. The leg timer (sd_leg) reads the same field through this same validation
-  # (SU13) — one answer for both readers.
+  # (SU13) — one answer for both readers, cap included (SU14).
   req_dl=$(st request.deadline_s)
-  is_num "$req_dl" || req_dl="$DEADLINE_S"
+  is_budget_s "$req_dl" || req_dl="$DEADLINE_S"
   grace_s="$GRACE_S"
-  is_num "$grace_s" || grace_s=900 # the declared default, as at PIBAR_GRACE_S's own :-
+  is_budget_s "$grace_s" || grace_s=900 # the declared default, as at PIBAR_GRACE_S's own :-
   # The sum is computed in MICROSECONDS, once: `$(( ))` is integer, so a fractional
   # deadline or grace cannot go through it (SU7), and `$deadline` stays the decimal
   # display string the log lines quote.
