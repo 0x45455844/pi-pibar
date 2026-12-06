@@ -1,11 +1,14 @@
 #!/bin/sh
-# Fake omlx-ctl for the pibar suite — the tier-1 twin (SU6c), shaped exactly
-# like fake-bin/strata-ctl. Nothing here opens a port: the "engine" is
+# Fake omlx-ctl for the pibar suite — the tier-1 twin (SU6c), shaped like
+# fake-bin/strata-ctl. Nothing here opens a port: the "engine" is
 # tests/fake-engine.mjs, and what it serves is the file <FAKE_STATE>/<port>,
 # so the ctl verb and the served id can never disagree. Tier 1 is
 # restart-capable: the stop/up/restart verbs are the whole contract. The real
 # twin (~/.tools/omlx-tel, R9) sits over native `omlx start|stop|restart`;
-# this one moves state files, and the suite reads the recorded argv.
+# this one moves state files, and the suite reads the recorded argv. The
+# twin's `model` verb is omitted on purpose: pibar reads the served id over
+# /v1/models and the real shim's read is `served_model` — parity would invent
+# a verb neither side shells.
 #
 # SU6c stepped the OMLX row up from tier 0 to the tier the shim earns: before
 # this fake answered `key` alone, and no round could drive the row's engine.
