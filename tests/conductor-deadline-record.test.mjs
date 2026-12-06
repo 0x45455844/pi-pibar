@@ -1,0 +1,144 @@
+/**
+ * the request's deadline and the record it writes: launch line, pane log, the process's env.
+ *
+ * A shard of the conductor suite — see conductor-harness.mjs for the setup and the seams.
+ */
+import { test } from "node:test";
+import {
+  assert, spawn, spawnSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync,
+  writeFileSync, join, resolve,
+  REPO, PIBAR, FAKE_BIN, EM, ED, home, root, stateDir, port, calls, taskFile,
+  paneSeq, sdEnv, piArgv, expectArgv, engineFile, serve, served, callsText, verbs,
+  env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
+  waitFor, phaseIs, resetHome, re, stateRun, deadPid, initRepo, bodyAt, withBrief, bumpTick,
+} from "./conductor-harness.mjs";
+
+
+
+test("the leg's deadline is the REQUEST's: the profile declares it, the call may override it", async () => {
+  // The bound is declared on the request, like the attempt bound: `run`'s leg timer and
+  // the guard's backstop read the SAME field, so a guard can never overtake a leg that
+  // is still inside the deadline it was given.
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  assert.equal(readState(id).request.deadline_s, 9000,
+    "the reviewer profile's deadlineMs is the leg's budget");
+
+  resetHome();
+  serve(EM);
+  const over = requestId((await pibar(["ask", "--deadline", "300"])).stdout);
+  assert.equal(readState(over).request.deadline_s, 300, "the call may override the profile");
+
+  resetHome();
+  serve(EM);
+  const worker = requestId((await pibar(["ask", "--role", "worker"])).stdout);
+  assert.equal(readState(worker).request.deadline_s, 60, "each role brings its own budget");
+
+  // The guard's backstop is that number plus its grace, off the record — not its own env.
+  resetHome();
+  serve(EM);
+  const askedAgain = requestId((await pibar(["ask"])).stdout);
+  const guard = await pibar(["guard", askedAgain], {
+    env: { PIBAR_DEADLINE_S: "5", PIBAR_GRACE_S: "900" }, timeout: 2500,
+  });
+  assert.match(guard.stdout, /guard up \(lease ttl \d+s, backstop 9900s from the leg start; from here until it has one\)/);
+});
+
+test("only the reviewer may go forward, and an unconfigured role is refused before anything stops", async () => {
+  const worker = await pibar(["ask", "--role", "worker", "--mode", "forward"]);
+  assert.equal(worker.status, 2, worker.stdout + worker.stderr);
+  assert.match(worker.stderr, /only the reviewer may go forward/);
+
+  const ghost = await pibar(["ask", "--role", "ghost"]);
+  assert.equal(ghost.status, 8, ghost.stdout + ghost.stderr);
+  assert.match(ghost.stdout, /PRECHECK FAIL  profile\.py: no profile for role 'ghost'/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "a refused ask issues no MUTATING engine verb — EM is still standing");
+  assert.equal(served(), EM);
+});
+
+test("the leg's record names the window, the launch line, and how the pane ended", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
+  const state = readState(id);
+
+  assert.equal(String(state.sd.window), `@1`);
+  assert.equal(state.sd.target, `pi:@1`);
+  assert.equal(state.sd.end, "finished");
+  assert.match(state.sd.launch, /^env PIBAR_RESULT=.* --no-extensions/);
+  assert.match(state.sd.log, new RegExp(`${id}\\.sd\.log$`), "the pane is logged to a file the operator can tail");
+  assert.equal(state.result.path, join(home, "result", `${id}.md`));
+
+  // WHAT IS TYPED IS A PATH, NOT THE COMMAND. A pane's pty drops the tail of a single typed
+  // line past about a kilobyte (measured on this box: 1020 lands, 1070 does not), and a dropped
+  // tail is a leg that never starts while the pane looks merely slow — r-2026-11-30-134243 at
+  // 1044 bytes. The record keeps the FULL command; the typing keeps the margin.
+  const typed = readLog(id).split("\n").find((line) => line.includes("send-keys") && line.includes(" -l ")) || "";
+  assert.ok(typed.includes("-l sh"), `the pane was not typed a script path:\n${typed}`);
+  assert.ok(typed.includes(join(home, "launch", `${id}.sh`)),
+    `the typed line does not name the launch script:\n${typed}`);
+  assert.ok(!typed.includes("--provider"), "the whole command is still being typed into the pane");
+  assert.ok(typed.length < 512, `the typed line is ${typed.length} bytes; the cliff is ~1024`);
+
+  const script = readFileSync(join(home, "launch", `${id}.sh`), "utf8");
+  assert.match(script, /^#!\/bin\/sh/, "the launch file is not a script");
+  assert.match(script, new RegExp(`^exec env PIBAR_RESULT=`, "m"), "the script does not exec the leg command");
+  assert.match(script, /--provider Splash --model unsloth\/Qwen3\.8-27B-GGUF/,
+    "the script lost the leg's surface");
+  assert.match(state.sd.launch, /--append-system-prompt/, "the record no longer carries the full command");
+});
+
+// THE PANE'S ENVIRONMENT AND ITS LOG FILE, both proven by what lands on disk.
+//
+// The pane's shell is the TMUX SERVER's child, and a server started by launchd hands it no
+// TMPDIR, so every scrap of environment a leg needs has to ride on the launch line — and the
+// proof is what the leg's own process was given, not what the log claims was typed. The
+// reviewer of r-2026-11-30-120632 spent a turn discovering it had no scratch directory
+// ("TMPDIR might not be set in this shell").
+
+test("the leg's process has a TMPDIR even when the conductor's environment has none", async () => {
+  // The suite's env carries no TMPDIR at all, which is the pane's situation exactly: the
+  // conductor resolves one where a real answer exists, and the fake `pi` reports what the
+  // child was actually handed.
+  const envFile = join(stateDir, "pi-env");
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv({ FAKE_PI_ENV: envFile }) })).status, 0);
+
+  assert.match(readState(id).sd.launch, /TMPDIR=/, "the launch line carries no TMPDIR at all");
+  const given = readFileSync(envFile, "utf8").trim();
+  assert.ok(/^TMPDIR=\S/.test(given), `the leg's process got no TMPDIR: ${given}`);
+});
+
+test("an operator's TMPDIR is the one the leg gets", async () => {
+  const scratch = join(root, `tmp-${bumpTick()}`);
+  mkdirSync(scratch);
+  const envFile = join(stateDir, "pi-env-asked");
+  const id = requestId((await pibar(["ask"])).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id],
+    { env: sdEnv({ FAKE_PI_ENV: envFile, TMPDIR: scratch }) })).status, 0);
+  assert.ok(readFileSync(envFile, "utf8").split("\n").includes(`TMPDIR=${scratch}`),
+    `the conductor overrode the operator's scratch directory: ${readFileSync(envFile, "utf8")}`);
+});
+
+test("the pane log lands at the path the record names, when that path has a space in it", async () => {
+  // `pipe-pane` hands its command to `sh -c`, so the pane-log path is parsed TWICE: once by the
+  // `eval` that runs the conductor's command string, once by tmux's own shell. On the box the
+  // home is `~/Library/Application Support/pibar`, and the second parse cut it at the space — a
+  // month of pane logs appended to `~/Library/Application` while `pibar status` printed the
+  // real name, and `|| true` swallowed the only evidence.
+  resetHome();
+  const spaced = join(root, "home with space");
+  for (const d of ["state", "log", "result"]) mkdirSync(join(spaced, d), { recursive: true });
+  const id = requestId((await pibar(["ask"], { env: { PIBAR_HOME: spaced } })).stdout);
+  paneSeq("pi", "zsh");
+  assert.equal((await pibar(["run", id], { env: sdEnv({ PIBAR_HOME: spaced }) })).status, 0);
+
+  const paneLog = join(spaced, "result", `${id}.sd.log`);
+  assert.ok(existsSync(paneLog), `no pane log at ${paneLog}`);
+  assert.match(readFileSync(paneLog, "utf8"), /pane output/);
+  assert.equal(existsSync(join(root, "home")), false,
+    "the piped command was re-parsed and the log landed at the truncated path");
+});

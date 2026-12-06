@@ -15,11 +15,18 @@
  * a locked-out session, so it is run for real — a real child, a real SIGKILL, a
  * real guard that notices.
  *
- * The suite runs as SEVEN shards (conductor-swap / -legs / -deadline / -box /
- * -guard / -launchd / -prune / -main): `node --test` gives one process per FILE and
+ * The suite runs as one shard per topic (conductor-swap / -legs / -box / -guard /
+ * -launchd / -prune / -transcripts / -main, and -deadline split into five: -leg /
+ * -fallback / -guard / -pane / -record): `node --test` gives one process per FILE and
  * runs files in parallel, so a single 3000-line file is serial while its sections are
  * not. This module holds the setup, the seams, and the helpers; each shard holds the
  * cases of its sections, unchanged.
+ *
+ * SU16's refinements: shards balance by MEASURED time, not test count, and the wall
+ * follows the slowest FILE under load — after a split the wall moves to the next-
+ * slowest file, so measure per file before calling the lever done. This doctrine is
+ * pibar's (dykzei): another repo adopts it when its own suite feels the pain, never
+ * before — pibar is the citadel, not the missionary.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
