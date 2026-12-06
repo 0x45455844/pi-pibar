@@ -47,7 +47,7 @@ that owns the swap — the shell's `$$`, because this python is only its child):
 Reads (no writer, no lock, no wait):
   state.py get     FILE key[.sub] [default] one value off the merged view
   state.py view    FILE                     the whole merged record, as JSON
-  state.py snapshot FILE                     phase, holder, expires, unattended_max_s, terminal
+  state.py snapshot FILE                     phase, holder, expires, unattended_max_s, terminal, now_us
   state.py pids    FILE                     every pid the request names, one per line
   state.py stale   FILE                     exit 0 unless the phase is terminal
 
@@ -673,10 +673,14 @@ def cmd_snapshot(rec):
     # The terminal flag travels with the phase so no reader keeps its own enum of
     # terminal phases: `abandoned` was added later and a hand-written `done | failed)` in
     # bash would have kept a guard polling a finished request.
+    # Field 6 is the READ's own clock in integer microseconds: the guard's deadline
+    # backstop compares sub-second bounds, and a second clock asked for apart would be
+    # a second read — the straddle `snapshot` exists to remove (SU7).
     print("\x1f".join([str(rec.get("phase") or ""), str(lease.get("holder") or ""),
                         str(lease.get("expires_at") or 0),
                         str(lease.get("unattended_max_s") or ""),
-                        "1" if rec.get("phase") in TERMINAL else "0"]))
+                        "1" if rec.get("phase") in TERMINAL else "0",
+                        str(int(time.time() * 1000000))]))
     return 0
 
 

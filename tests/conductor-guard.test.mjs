@@ -221,7 +221,7 @@ test("no lease always means a terminal phase, and a finished swap gets one exit 
         // keeps "no lease => terminal" true across the two files.
         const snap = spawnSync(PY, [STATE_PY, "snapshot", stateFile], { encoding: "utf8" }).stdout;
         const fields = snap.replace(/\n$/, "").split("\x1f");
-        if (fields.length === 5) {
+        if (fields.length === 6) {
           const [ph, holder, , , term] = fields;
           if (holder.startsWith("run/")) started = true;
           if (started && term !== "1" && holder === "") violations.push(`${ph} with no lease holder`);
@@ -336,15 +336,16 @@ test("state.py refuses to rewrite a terminal phase and to steal a live lease", (
   assert.equal(stateRun(["renew", f, "run/111", "60"]).status, 3,
     "the conductor whose lease was taken cannot renew it back");
 
-  // The snapshot is the single read the guard decides from: all five fields, one call.
+  // The snapshot is the single read the guard decides from: all six fields, one call.
   const snap = stateRun(["snapshot", f]);
   assert.equal(snap.status, 0, snap.stderr);
   const fields = snap.stdout.replace(/\n$/, "").split("\x1f");
-  assert.equal(fields.length, 5, JSON.stringify(fields));
+  assert.equal(fields.length, 6, JSON.stringify(fields));
   assert.deepEqual(fields.slice(0, 2), ["done", "guard/222"]);
   assert.match(fields[2], /^\d+$/, "expires_at is a number, not a blank");
   assert.equal(fields[3], "", "unattended_max_s is empty until the conductor declares it");
   assert.equal(fields[4], "1", "`done` is terminal, and the reader does not keep the enum");
+  assert.match(fields[5], /^\d{16}$/, "the read's own clock, integer microseconds (SU7)");
 });
 
 test("one field, one writer: a write names who is writing, and the record refuses the rest", () => {

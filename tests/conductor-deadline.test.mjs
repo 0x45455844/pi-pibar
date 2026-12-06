@@ -87,6 +87,44 @@ test("the guard's backstop runs from the LEG's start, not from the guard's", asy
   assert.equal(served(), EM, "and the box still comes back with EM on the main leg");
 });
 
+test("the backstop is a sum of fractions, in microseconds, off the snapshot's own clock", async () => {
+  // SU7: `deadline=$((req_dl + GRACE_S))` was integer bash, so 1 s was the finest window
+  // the guard tests could express — which is what pinned the 7.5 s absence wait above.
+  // The bound now travels in microseconds and the snapshot carries its own fractional
+  // clock, so the window is expressed as what it is: a fraction of a second. A fractional
+  // `request.deadline_s` rides the same seam: the request's field, not the env's, is the
+  // leg's budget, decimal or not.
+  const id = requestId((await pibar(["ask"])).stdout);
+  const record = readState(id);
+  record.phase = "running";
+  record.request = { ...(record.request || {}), deadline_s: "1.5" };
+  record.sd = { ...(record.sd || {}), started_at: String(Date.now() / 1000 + 0.2) };
+  writeState(id, record);
+
+  const guard = spawnPibar(["guard", id], {
+    env: { PIBAR_GRACE_S: "0.3", PIBAR_GUARD_POLL_S: "0.05" },
+  });
+  await waitFor("the guard to take over on the fractional backstop",
+    () => readState(id).phase !== "running", 10000);
+  await waitFor("the guard to exit", () => guard.exitCode !== null, 10000);
+  // 1.5 + 0.3 = 1.8 FROM THE LEG START — and the display string keeps the decimal: an
+  // integer printf would have said "2 s" and hidden the seam this test exists for.
+  assert.match(readLog(id), /guard: deadline \(1\.8 s from the leg start\) reached/);
+  assert.equal(served(), EM, "and the box still comes back with EM on the main leg");
+  if (guard.exitCode === null) guard.kill("SIGKILL");
+});
+
+test("a garbage GRACE_S falls back to the declared default, never to zero", async () => {
+  // awk reads "abc" as 0, and a zero backstop would take the box over at once — so the
+  // validation refuses before the arithmetic, and the fallback is the default the env
+  // would have brought anyway.
+  const id = requestId((await pibar(["ask", "--deadline", "1"])).stdout);
+  const guard = await pibar(["guard", id], {
+    env: { PIBAR_GRACE_S: "1.2.3" }, timeout: 2500,
+  });
+  assert.match(guard.stdout, /guard up \(lease ttl \d+s, backstop 901s from the leg start/);
+});
+
 test("the leg's deadline is the REQUEST's: the profile declares it, the call may override it", async () => {
   // The bound is declared on the request, like the attempt bound: `run`'s leg timer and
   // the guard's backstop read the SAME field, so a guard can never overtake a leg that

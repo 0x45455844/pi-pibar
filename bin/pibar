@@ -301,6 +301,10 @@ WRITER=""
 now() { date +%s; }
 dur() { "$PY" -c 'import time,sys;print(f"{time.time()-float(sys.argv[1]):.1f}")' "$1"; }
 fge() { "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])>=float(sys.argv[2]) else 1)' "$1" "$2"; }
+# A number with at most one dot and no exponent. The deadline fields take fractions
+# (SU7: the backstop window has to be expressible under a second), and garbage must be
+# REFUSED here, because awk reads "abc" as 0 and a zero backstop takes the box over at once.
+is_num() { case "$1" in "" | "." | *.*.* | *[!0-9.]*) return 1 ;; *) return 0 ;; esac; }
 
 log() {
   local line
@@ -2202,16 +2206,22 @@ cmd_guard() {
   # every pid that ever appended a fact, so the first observer stays named (PB3, now
   # structural: a fact cannot be appended without one).
   st_set "guard.pid=$$"
-  local t0 deadline holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0 req_dl
-  local leg_start="" base base_name
+  local t0 deadline deadline_us holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0 req_dl grace_s
+  local leg_start="" base_us base_name
   t0=$(now)
   # The bound is DECLARED on the request, like the attempt bound: the leg's own deadline
   # comes out of the same field, so a guard whose backstop came from a different
   # environment could take a swap over before the leg still working had reached the
   # deadline it was given. The grace is the guard's, on top.
   req_dl=$(st request.deadline_s)
-  case "$req_dl" in "" | *[!0-9]*) req_dl="$DEADLINE_S" ;; esac
-  deadline=$((req_dl + GRACE_S))
+  is_num "$req_dl" || req_dl="$DEADLINE_S"
+  grace_s="$GRACE_S"
+  is_num "$grace_s" || grace_s=900 # the declared default, as at PIBAR_GRACE_S's own :-
+  # The sum is computed in MICROSECONDS, once: `$(( ))` is integer, so a fractional
+  # deadline or grace cannot go through it (SU7), and `$deadline` stays the decimal
+  # display string the log lines quote.
+  deadline_us=$(awk -v a="$req_dl" -v b="$grace_s" 'BEGIN{printf "%.0f", (a+b)*1000000}')
+  deadline=$(awk -v a="$req_dl" -v b="$grace_s" 'BEGIN{d=a+b; if (d==int(d)) printf "%d", d; else printf "%g", d}')
   log "guard up (lease ttl ${LEASE_S}s, backstop ${deadline}s from the leg start; from here until it has one)"
 
   while :; do
@@ -2222,7 +2232,10 @@ cmd_guard() {
     # fields survive the read.
     snap=$("$PY" "$LIB/state.py" snapshot "$STATE_FILE" 2>/dev/null) ||
       die "guard: cannot read $STATE_FILE"
-    IFS=$'\x1f' read -r ph holder expires grace term <<<"$snap"
+    IFS=$'\x1f' read -r ph holder expires grace term now_us <<<"$snap"
+    # Field 6 is the snapshot's own µs clock. Empty would read as 0 in arithmetic and
+    # never fire the backstop, so it falls back to the integer clock, never to zero.
+    [ -n "$now_us" ] || now_us=$(( $(now) * 1000000 ))
     # `state.py` says whether the phase is terminal; this file does not keep its own list.
     case "$term" in
       # The exit rule already ran: EM is up, the line is printed. Nothing to do, and
@@ -2313,12 +2326,19 @@ cmd_guard() {
     # the backstop lands a swap's length BEFORE the deadline the leg is still working
     # to, and the guard cuts a healthy review off the front. Before the leg has a start, the guard's t0 is the base, and a dead `run` is
     # caught by the pid rule anyway — this stopwatch is a backstop, not the takeover.
-    [ -n "$leg_start" ] || leg_start=$(st sd.started_at)
-    case "$leg_start" in
-      "" | *[!0-9]*) base="$t0"; base_name="guard start" ;;
-      *) base="$leg_start"; base_name="leg start" ;;
-    esac
-    [ "$(( $(now) - base ))" -ge "$deadline" ] && {
+    # An empty field is re-read next poll (the leg may not have started); a numeric one
+    # latches; a garbage one latches the guard's own start, as before.
+    if [ -z "$leg_start" ]; then
+      leg_start=$(st sd.started_at)
+      if is_num "$leg_start"; then
+        base_us=$(awk -v a="$leg_start" 'BEGIN{printf "%.0f", a*1000000}')
+        base_name="leg start"
+      else
+        base_us=$(( t0 * 1000000 ))
+        base_name="guard start"
+      fi
+    fi
+    [ "$(( now_us - base_us ))" -ge "$deadline_us" ] && {
       log "guard: deadline ($deadline s from the $base_name) reached with phase=$ph"
       lease_force "$RUNNER"
       EXIT_DONE=0
