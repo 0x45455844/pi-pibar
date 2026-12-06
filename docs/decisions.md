@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 137 / 9.9 KB → ok: a new ruling or a new
+     anyone changing how a leg is asked or ended. At 139 / 10.3 KB → ok: a new ruling or a new
      number pays in the same edit, and the number's home is `results.tsv`, not this file.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -107,8 +107,15 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     reported and skipped, a missing file is silent. This box's floor is tuned to 64 (healthy
     settles ~105 GB reclaimable, `docs/results.tsv`), and a username is a box fact:
     `LABEL_PREFIX`'s default is generic, the box tunes its own. (dykzei, SU8.)
+22. **The exit rule is rude by contract: `start` reads the liveness column and never waits on
+    it.** The read happens — the log names who was mid-turn — but the decision stands down or
+    waits nowhere: pibar does not cater for the concurrency ED gets into while SD runs, and the
+    exit rule restores EM on EVERY exit path (ruling 9). A session mid-turn on the delegate
+    weights at restore time is out of contract or an aim pibar was not asked to protect — the
+    turn is dropped, and the line that says why names this ruling. A stranger still stands
+    down, busy or not: the ruling is about the weights pibar loaded. (dykzei, SU10.)
 
-## What the trial proved, and what it did not
+## What the trial proved
 
 Proved, with rows in `docs/results.tsv`: the swap lands the box back on every exit path — success,
 ED never ready, deadline, and a `kill -9` on the conductor with the guard finishing the job; a real
@@ -116,9 +123,6 @@ review round came back with two findings that survived a second review; forward 
 on a 48.6:1 handoff (2 re-derivations, no compaction) and the cold child caught a defect in its own
 brief; the leg's identity is the conductor's to name, not the probe's; and the resume bill is a
 race whose one winnable behaviour is asking the engine for nothing during the lockout.
-
-Not proved: that a **second model family** earns its keep — one arm ran on one diff, and the
-comparison against the remote arm was never made on the same object.
 
 ## Measured (re-run the command before quoting any of these)
 
@@ -130,8 +134,6 @@ comparison against the remote arm was never made on the same object.
 | delta review, remote | ~2400 s | `delegates/NOTES.md` run-1 row |
 
 **A return is not the engine's tax.** The swap is seconds; the session's own bill is whether
-the index still holds its states: 184k
-re-prefilled, 69.9k came back in 0.6 s, 163.8k in 1.1 s. Fullness is not the
-discriminator — the largest warm return beat the cold one — and the one
-behaviour that measurably helped is asking the engine for nothing during the
-lockout: block through it, do not poll.
+the index still holds its states — fullness is not the discriminator, the largest warm return
+beat the cold one (`results.tsv` M4), and the one behaviour that measurably helped is asking
+the engine for nothing during the lockout: block through it, do not poll.

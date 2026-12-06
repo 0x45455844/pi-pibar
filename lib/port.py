@@ -14,7 +14,8 @@ This file owns the whole question, in this order:
   2. the read — `lib/engine.py`, which answers `id` / `refused` / `unanswered`;
   3. the identity — is the served id the asked id (VERBATIM, then the declared-row
      rule, then the family/quant signature; the matcher lives HERE, not in the shell);
-  4. the liveness — is anyone mid-turn, for the verbs that would drop them;
+  4. the liveness — is anyone mid-turn: the verbs that would drop them stand down or
+     wait, and `start` reads it to NAME the turn it is about to drop (ruling 22);
   5. THE DECISION — the table below, keyed by the verb being resolved.
 
 A call site states WHICH VERB it is resolving and what to do with the answer. It
@@ -32,7 +33,7 @@ harm of starting by hand.
 | plan       | proceed    | stand-down | stand-down  | stand-down     | wait     |
 | restart    | proceed    | stand-down | stand-down  | proceed-start  | wait     |
 | stop       | proceed    | stand-down | stand-down  | proceed-start  | wait     |
-| start      | already-up | see below  | stand-down  | proceed-start  | skipped  |
+| start      | already-up | see below  | stand-down  | proceed-start  | ignored  |
 | leg        | proceed    | stand-down | stand-down  | stand-down     | warn     |
 | main-leg   | proceed    | stand-down | stand-down  | stand-down     | skipped  |
 | report     | report     | report     | report      | report         | skipped  |
@@ -51,9 +52,13 @@ or a warning asks.
 them — `plan`, `restart`, `stop`, and nowhere else. On `leg` it is normal
 concurrency: `admission.waiting` and `scheduler.queued` count requests that are
 WAITING, so a busy ED means the leg queues and answers later, and that is a
-warning, not a refusal. A `refused` liveness read is a fact for the log and never
-a second refusal — the read that resolves the switch is the ID read, and a refused
-id already stood the switch down.
+warning, not a refusal. On `start` — the exit rule — the read happens and the
+decision never stands down or waits for it (ruling 22): pibar does not cater for
+the concurrency ED gets into while SD runs, the exit rule restores EM on EVERY
+exit path, and a mid-turn session on the delegate weights at restore time is
+logged and dropped, not avoided. A `refused` liveness read is a fact for the log
+and never a second refusal — the read that resolves the switch is the ID read,
+and a refused id already stood the switch down.
 
 Usage:
   port.py check --for plan|restart|stop|start|leg|main-leg|report --provider P
@@ -226,7 +231,12 @@ def decide(verb, verdict, match, idle, replacing_served, single_model):
     if verb in LENIENT and single_model:
         return PROCEED, "single-model provider: the served row IS the model"
     if verb == "start" and replacing_served:
-        return PROCEED_START, "the port serves the delegate weights this exit rule replaces"
+        # Ruling 22: busy here is read, named, and dropped — the exit rule is rude by
+        # contract, because it restores EM on EVERY exit path and ED's weights are
+        # pibar's exclusive while the leg holds them. The turn is logged, not avoided.
+        return PROCEED_START, ("the port serves the delegate weights this exit rule replaces"
+            + (" — and someone is mid-turn on them: proceeding by ruling 22, the turn is dropped"
+               if idle == "no" else ""))
     return STAND_DOWN, "the port serves other weights than the ones this verb was asked for"
 
 
@@ -255,7 +265,7 @@ def check(args):
         if verdict == engine.ID:
             fields["match"] = identity(args.asked or "", served, leg.all_declared_ids(providers))
             fields["match_strict"] = "yes" if fields["match"] in ACCEPTS_STRICT else "no"
-    if args.forr in DROP_WEIGHTS or args.forr == "leg":
+    if args.forr in DROP_WEIGHTS or args.forr == "leg" or args.forr == "start":
         idle, detail = engine.read_idle(host, port, key, timeout=args.timeout) if key else \
             (engine.REFUSED, "no credential to ask with")
         fields["idle"] = {"idle": "yes", "busy": "no"}.get(idle, idle)

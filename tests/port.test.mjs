@@ -21,7 +21,9 @@
  * A busy port is the other ruling pinned here, and it is asymmetric on purpose:
  * `busy` refuses the verbs that DROP the resident weights (`plan`, `restart`,
  * `stop`) and only WARNS on a leg, where `waiting`/`queued` mean the request
- * waits and the answer is slower.
+ * waits and the answer is slower. `start` — the exit rule — READS the column and
+ * never acts on it (ruling 22): it restores EM on every exit path, so a mid-turn
+ * session on the delegate weights is logged and dropped, not waited on.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -183,6 +185,33 @@ test("`start` replaces THE DELEGATE WEIGHTS and only those", async () => {
   const stranger = await check("start");
   assert.equal(stranger.decision, "stand-down", JSON.stringify(stranger));
   assert.match(stranger.reason, /other weights/);
+});
+
+test("`start` reads the liveness column, and busy stands it down NOWHERE — ruling 22", async () => {
+  // The exit rule is rude by contract: pibar does not cater for the concurrency ED gets
+  // into while SD runs, and the exit rule restores EM on EVERY exit path, so it cannot
+  // take `wait`. The read happens anyway — the log names who was there — and the decision
+  // never stands down or slows for it. The main leg up and busy is still already-up: the
+  // rule drops nothing to restore what is already home.
+  knob("busy");
+  const up = await check("start");
+  assert.equal(up.decision, "already-up", JSON.stringify(up));
+  assert.equal(up.idle, "no", "start answers `idle=`, not `skipped` — the column is read");
+
+  // The delegate weights standing, busy: the turn is dropped, and the line that says why
+  // names the ruling — the gate's words, in the reason the shell logs.
+  serve(OTHER);
+  const mine = await check("start", { replacing: OTHER });
+  assert.equal(mine.code, 0, JSON.stringify(mine));
+  assert.equal(mine.idle, "no");
+  assert.equal(mine.decision, "proceed-start");
+  assert.match(mine.reason, /mid-turn/);
+  assert.match(mine.reason, /ruling 22/);
+
+  // The ruling does not leak: a stranger stands down busy or not — it is about the weights
+  // pibar loaded, not anyone else's.
+  const stranger = await check("start");
+  assert.equal(stranger.decision, "stand-down", JSON.stringify(stranger));
 });
 
 test("a refusal is not a stranger: `start` stands down rather than `up` over it", async () => {

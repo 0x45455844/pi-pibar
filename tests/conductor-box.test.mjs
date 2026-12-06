@@ -182,6 +182,34 @@ test("restore from a box left on the delegate weights uses restart, not up", asy
   assert.match(readLog(id), /ACCEPT  leg=EM .*restored/);
 });
 
+test("restore over a BUSY delegate port proceeds by ruling 22 — the rude stop runs, the drop is logged", async () => {
+  // The gate fixture: the engine reports busy at restore time. The exit rule is rude by
+  // contract — pibar does not cater for the concurrency ED gets into while SD runs, and
+  // ruling 9 makes the restore non-negotiable — so the verb runs (restart, no wait) and
+  // the line that says why names the ruling. Both are pinned here.
+  serve(ED);
+  writeFileSync(join(stateDir, "busy"), "x");
+  const id = requestId((await pibar(["ask"])).stdout);
+  // `ask` refuses to swap away from a wrong-model EM, so pin the state by hand (the case
+  // above does the same):
+  writeState(id, {
+    phase: "ed_ready", phase_at: 0, history: [], lease: {}, timing: {}, log: "",
+    request: { id, role: "reviewer", repo: REPO, deadline_s: 60 },
+    parent: { session_id: "sess-parent-1", cwd: REPO, tmux: "" },
+    engine: { em: { provider: "Splash", port: port, model: EM }, ed: { provider: "Splash", port: port, model: ED } },
+  });
+
+  const r = await pibar(["restore"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(verbs().includes("restart"),
+    "the exit rule waited on or stood down from a busy port — ruling 22 says it is rude by contract");
+  assert.equal(served(), EM);
+  const log = readLog(id);
+  assert.match(log, /idle=no/, "restore must answer `idle=` — the liveness column is read, not `skipped`");
+  assert.match(log, /mid-turn/);
+  assert.match(log, /ruling 22/);
+});
+
 test("restore reads the recorded EM back, not the session default", async () => {
   // A record whose main leg is not the session's — the box whose EM is not the
   // session's declaration, which is exactly what a submitter that named one leaves
