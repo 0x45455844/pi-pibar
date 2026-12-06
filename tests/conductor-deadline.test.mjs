@@ -71,12 +71,23 @@ test("the guard's backstop runs from the LEG's start, not from the guard's", asy
   // `started_at`, so a flat "sd.started_at" key here is a field the guard cannot see.
   record.sd = { ...(record.sd || {}), started_at: String(Math.floor(Date.now() / 1000) + 4) };
   writeState(id, record);
+  // A live holder with an expired lease turns every guard poll into a port probe —
+  // the observation clock. The engine answers `down` here, which keeps the wedge
+  // branch at its 180 s grace, far outside this window.
+  const stateFile = join(home, "state", `${id}.json`);
+  const lease = spawnSync(PY, [STATE_PY, "lease", stateFile, `run/${process.pid}`, "0"], { encoding: "utf8" });
+  assert.equal(lease.status, 0, lease.stderr);
 
   const guard = spawnPibar(["guard", id], { env: { PIBAR_GRACE_S: "2", PIBAR_GUARD_POLL_S: "1" } });
   // Backstop = 4 (the leg's own) + 2 (the grace) = 6 s FROM THE LEG START, i.e. t0+10.
-  // From the guard's start it would fire at t0+6, and this wait is what that defect
-  // fails on: at 7.5 s a correct guard is still watching a leg with 0.5 s left.
-  await new Promise((resolve) => setTimeout(resolve, 7500));
+  // From the guard's start it would fire at t0+6. The wait is seven probes, not a
+  // sleep: probes begin within a second of the guard's start (the lease expires at
+  // the take), and seven 1 s poll sleeps floor the window at seven seconds — past
+  // the defect's six, well before the correct guard's ten. (SU7: this replaces a
+  // bare 7.5 s sleep that proved the same absence by sitting still.)
+  const probes = () => callsText().split("\n").filter((l) => l.startsWith("cmd=status port=")).length;
+  const n0 = probes();
+  await waitFor("the guard to probe the port while it watches the leg", () => probes() >= n0 + 7, 15000);
   assert.equal(readState(id).phase, "running",
     `the guard took over a leg still inside its own deadline plus grace\n${readLog(id)}`);
 

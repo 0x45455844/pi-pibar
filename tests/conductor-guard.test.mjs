@@ -121,8 +121,16 @@ test("a load in progress is evidence, not a wedge: the guard holds off while the
 
   await waitFor("the guard to see the load",
     () => readFileSync(join(home, "log", `${id}.log`), "utf8").includes("engine is LOADING"), 20000);
-  // Wait well past the grace: the clock must never have started.
-  await new Promise((r) => setTimeout(r, 3500));
+  // The wait is an observation, not a sleep: every guard poll that finds the lease
+  // expired probes the port, and every fake-ctl invocation lands a line in FAKE_CALLS.
+  // Each poll also sleeps PIBAR_GUARD_POLL_S, so four more probes put a FLOOR of four
+  // seconds on the window — the sleep term alone guarantees it, rate-independent, and
+  // overhead only adds. The wedge grace is two seconds, so a guard without the evidence
+  // rule would have taken over inside the floor at any poll speed. (SU7: this replaces
+  // a bare 3.5 s sleep that proved the same absence by sitting still.)
+  const probes = () => callsText().split("\n").filter((l) => l.startsWith("cmd=status port=")).length;
+  const n0 = probes();
+  await waitFor("the guard to keep probing the loading port", () => probes() >= n0 + 4, 15000);
   const mid = readLog(id);
   assert.ok(!mid.includes("guard: takeover"), "a loading engine must not be called wedged");
   assert.ok(!mid.includes("wedged, grace"), "the grace clock must not run while the engine is loading");
