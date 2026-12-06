@@ -1302,8 +1302,12 @@ sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has 
   return 0
 }
 
-sd_watch() { # the pane target, the epoch the leg must end by
-  local target="$1" deadline="$2" pane seen=0 warned="" left gone=0
+sd_watch() { # the pane target, the µs epoch the leg must end by
+  local target="$1" deadline="$2" pane seen=0 warned="" left gone=0 warn_us
+  # The warn threshold rides the same µs seam as the deadline (SU13): awk reads the
+  # fraction `$(( ))` cannot. Garbage reads as 0 and the warning never fires — the
+  # answer a non-integer threshold got from `[ -le ]` all along.
+  warn_us=$(awk -v w="$SD_WARN_S" 'BEGIN{printf "%.0f", w*1000000}')
   while :; do
     # Before EVERY poll. A healthy leg can sit in this loop for the whole review, and
     # a lease that ages out behind a delegate that is reading files is the guard
@@ -1357,7 +1361,7 @@ sd_watch() { # the pane target, the epoch the leg must end by
       "") ;;   # the target answered nothing on the first confirmation: poll again
       *) seen=1 ;;
     esac
-    left=$(( deadline - $(now) ))
+    left=$(( deadline - $(now) * 1000000 ))
     if [ "$left" -le 0 ]; then
       log "  the leg's deadline (${SD_DEADLINE_S}s) passed with the pane on '${pane:-?}'"
       # The PANE, never the engine: pi is the pane's child, the server is nobody's
@@ -1380,14 +1384,14 @@ sd_watch() { # the pane target, the epoch the leg must end by
       SD_END=deadline
       return 1
     fi
-    if [ -z "$warned" ] && [ "$gone" = 0 ] && [ "$left" -le "$SD_WARN_S" ]; then
+    if [ -z "$warned" ] && [ "$gone" = 0 ] && [ "$left" -le "$warn_us" ]; then
       # `[ "$gone" = 0 ]` because `display-message` has the same target fallback the pane
       # query has: on a confirmation poll the warning would surface in SM's OWN pane —
       # "call finish now" in front of a human who closed that window minutes ago — and the
       # log would say it was warned in-pane when it was not (R2-F2).
       warned=1
-      tmux display-message -t "$target" "pibar: ${left}s left on this leg — call finish now, or the pane is closed and nothing is handed back" 2>/dev/null
-      log "  warned in-pane: ${left}s left"
+      tmux display-message -t "$target" "pibar: $(( left / 1000000 ))s left on this leg — call finish now, or the pane is closed and nothing is handed back" 2>/dev/null
+      log "  warned in-pane: $(( left / 1000000 ))s left"
     fi
     sleep "$POLL_S"
   done
@@ -1418,8 +1422,12 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
   local id="$1" deadline rc=0
   SD_T0=$(now)
   SD_DEADLINE_S=$(st request.deadline_s)
-  case "$SD_DEADLINE_S" in "" | *[!0-9]*) SD_DEADLINE_S="$DEADLINE_S" ;; esac
-  deadline=$(( SD_T0 + SD_DEADLINE_S ))
+  # The guard's own validation of the same field (SU13): fractions are budget, garbage
+  # falls to the declared default — one answer for both readers.
+  is_num "$SD_DEADLINE_S" || SD_DEADLINE_S="$DEADLINE_S"
+  # The sum in MICROSECONDS like the guard's backstop: `$(( ))` is integer, so the
+  # fraction rides awk. `deadline` is the µs epoch `sd_watch` counts down from.
+  deadline=$(awk -v t0="$SD_T0" -v d="$SD_DEADLINE_S" 'BEGIN{printf "%.0f", (t0+d)*1000000}')
   SD_LOG="${RESULT_FILE%/*}/$ID.sd.log"
   local win=""
   win=$(sm_target); win="${win#*:}"
@@ -2212,9 +2220,8 @@ cmd_guard() {
   # The bound is DECLARED on the request, like the attempt bound, so a guard whose
   # backstop came from a different environment could not take a swap over before the leg
   # still working had reached the deadline it was given. The grace is the guard's, on
-  # top. This reader takes fractions; the leg timer (sd_leg) still reads the field
-  # integer-only until it joins this seam — ask writes integer deadlines, so the split is
-  # latent, but a fractional field must not be declared budget for both readers at once.
+  # top. The leg timer (sd_leg) reads the same field through this same validation
+  # (SU13) — one answer for both readers.
   req_dl=$(st request.deadline_s)
   is_num "$req_dl" || req_dl="$DEADLINE_S"
   grace_s="$GRACE_S"
