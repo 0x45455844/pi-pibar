@@ -150,6 +150,35 @@ test("a fractional deadline_s is the LEG timer's budget too, not only the guard'
   assert.equal(served(), EM, "and the box still comes back with EM");
 });
 
+test("a fractional deadline fires within one POLL_S of the declared instant, off the leg's own µs clock", async () => {
+  // SU15: SU13 pinned the BUDGET the leg used; this pins WHEN it fires. The leg timer now
+  // counts down its own µs clock (`sd.t0_us`, the same `time.time()*1e6` definition the
+  // guard's snapshot rides), so a fractional deadline bites at t0 + deadline, not quantized
+  // to the whole-second `date +%s` grid. `sd.fired_us` is the instant the deadline bit, off
+  // that same clock — the leg's own record, so the delay is measured without the harness's
+  // wall clock. The whole-second countdown this replaces could not express a sub-second
+  // fire at all; the bound below is one POLL_S plus slack for the per-poll spawns the loop
+  // does before it reads the clock.
+  const id = requestId((await pibar(["ask", "--deadline", "300"])).stdout);
+  const record = readState(id);
+  record.request = { ...(record.request || {}), deadline_s: "1.5" };
+  writeState(id, record);
+  paneSeq("pi", "zsh", "pi");
+  const ran = await pibar(["run", id], {
+    env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_POLL_S: "0.2", PIBAR_SD_WARN_S: "0" }),
+  });
+  const sd = readState(id).sd;
+
+  assert.equal(ran.status, 1, "the leg ate its budget");
+  assert.match(readLog(id), /the leg's deadline \(1\.5s\) passed/);
+  const delay_us = Number(sd.fired_us) - Number(sd.t0_us);
+  assert.ok(delay_us >= 1_500_000,
+    `the leg fired before its 1.5 s budget: ${delay_us} µs`);
+  assert.ok(delay_us <= 1_500_000 + 200_000 + 150_000,
+    `the leg fired more than one POLL_S (+ spawn slack) past its deadline: ${delay_us} µs`);
+  assert.equal(served(), EM, "and the box still comes back with EM");
+});
+
 test("a garbage deadline_s falls to the declared default in the leg timer too", async () => {
   // The other half of one validation: garbage is not budget, it is absence — the same
   // answer the guard gives the same field, and the fallback is the declared default

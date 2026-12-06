@@ -304,6 +304,11 @@ WRITER=""
 # --------------------------------------------------------------- small helpers
 
 now() { date +%s; }
+# The leg timer's own clock, in integer microseconds — the same definition the guard's
+# snapshot clock rides (`state.py` field 6, SU7), so both deadline readers count against
+# one clock instead of two (SU15). A python one-liner like `dur`/`fge`: bash 3.2 has no
+# sub-second clock of its own.
+now_us() { "$PY" -c 'import time;print(int(time.time()*1e6))'; }
 dur() { "$PY" -c 'import time,sys;print(f"{time.time()-float(sys.argv[1]):.1f}")' "$1"; }
 fge() { "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])>=float(sys.argv[2]) else 1)' "$1" "$2"; }
 # A number with at most one dot and no exponent. The deadline fields take fractions
@@ -1311,7 +1316,7 @@ sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has 
 }
 
 sd_watch() { # the pane target, the µs epoch the leg must end by
-  local target="$1" deadline="$2" pane seen=0 warned="" left gone=0 warn_us
+  local target="$1" deadline="$2" pane seen=0 warned="" left gone=0 warn_us now_us_val
   # The warn threshold rides the same µs seam as the deadline (SU13): awk reads the
   # fraction `$(( ))` cannot. Garbage reads as 0 and the warning never fires — the
   # answer a non-integer threshold got from `[ -le ]` all along.
@@ -1352,7 +1357,7 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
         # The pane walking back to a shell is the leg ending. It has to have been
         # something else first, or a launch that never woke up reads as a finished one.
         if [ "$seen" = 1 ]; then SD_END=exited; return 0; fi
-        if [ "$(( $(now) - SD_T0 ))" -ge "$SD_START_S" ]; then
+        if [ "$(( $(now_us) - SD_T0 ))" -ge "$(( SD_START_S * 1000000 ))" ]; then
           # A leg that never woke is the failure this file could not see for a month: the line
           # was typed, the shell never ran it, and the log said only `never_started`. The pane
           # log is the artifact that says WHY — a half-line sitting at a prompt is a launch that
@@ -1369,8 +1374,15 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
       "") ;;   # the target answered nothing on the first confirmation: poll again
       *) seen=1 ;;
     esac
-    left=$(( deadline - $(now) * 1000000 ))
+    # The countdown rides the leg's own µs clock (SU15), the same definition the guard's
+    # snapshot clock uses — `$(( ))` stays integer and exact: both operands are integers,
+    # so no awk is needed here (unlike the sums, where the fraction is the point).
+    now_us_val=$(now_us)
+    left=$(( deadline - now_us_val ))
     if [ "$left" -le 0 ]; then
+      # The instant the deadline bit, off the leg's own clock — the record field the
+      # firing-instant test reads (SU15).
+      st_set "sd.fired_us=$now_us_val"
       log "  the leg's deadline (${SD_DEADLINE_S}s) passed with the pane on '${pane:-?}'"
       # The PANE, never the engine: pi is the pane's child, the server is nobody's
       # child here, and Decided 9 outranks any delegate still thinking.
@@ -1428,20 +1440,23 @@ sd_fork() { # what the leg left behind, into the record, and the mode the exit r
 
 sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the deadline
   local id="$1" deadline rc=0
-  SD_T0=$(now)
+  # The leg's own t0 in µs, off the same clock the guard's backstop counts against (SU15):
+  # the whole-second `date +%s` quantized a fractional deadline's fire to the second.
+  SD_T0=$(now_us)
   SD_DEADLINE_S=$(st request.deadline_s)
   # The guard's own validation of the same field (SU13, SU14): fractions are budget;
   # garbage — and budgets wider than MAX_BUDGET_S — fall to the declared default.
   is_budget_s "$SD_DEADLINE_S" || SD_DEADLINE_S="$DEADLINE_S"
   # The sum in MICROSECONDS like the guard's backstop: `$(( ))` is integer, so the
-  # fraction rides awk. `deadline` is the µs epoch `sd_watch` counts down from.
-  deadline=$(awk -v t0="$SD_T0" -v d="$SD_DEADLINE_S" 'BEGIN{printf "%.0f", (t0+d)*1000000}')
+  # fraction rides awk. `deadline` is the µs epoch `sd_watch` counts down from — the µs t0
+  # plus the budget converted to µs (SU15: SD_T0 is already µs, so it is not scaled again).
+  deadline=$(awk -v t0="$SD_T0" -v d="$SD_DEADLINE_S" 'BEGIN{printf "%.0f", t0 + d*1000000}')
   SD_LOG="${RESULT_FILE%/*}/$ID.sd.log"
   local win=""
   win=$(sm_target); win="${win#*:}"
   st_set "sd.window=$win" "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
   if sd_open "$id"; then
-    st_set "sd.target=$SD_TARGET" "sd.launch=$SD_LINE" "sd.started_at=$SD_T0"
+    st_set "sd.target=$SD_TARGET" "sd.launch=$SD_LINE" "sd.started_at=$(( SD_T0 / 1000000 ))" "sd.t0_us=$SD_T0"
     # The window's line names ED's RECORDED triple, not `$HOST:$PORT`: on a non-swap leg the box's
     # socket is a different engine, and a log line that printed it named the wrong machine as
     # the place the leg ran.
