@@ -165,8 +165,11 @@ test("a busy ED is a logged wait, not a refusal — and still no engine verb at 
   writeFileSync(join(stateDir, `busy-${edLocalPort}`), "one request in service");
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, `a busy ED was refused: ${asked.stdout}${asked.stderr}`);
-  assert.match(readLog(requestId(asked.stdout)),
-               new RegExp(`LEG-GATE  127\\.0\\.0\\.1:${edLocalPort} is mid-turn`));
+  const log = readLog(requestId(asked.stdout));
+  assert.match(log, new RegExp(`LEG-GATE  127\\.0\\.0\\.1:${edLocalPort} is mid-turn`));
+  // The wording the leg's own log carries, merged from the quirks case this replaces: a
+  // busy ED is a queue, and the log says so in those words.
+  assert.match(log, /queues behind it/);
   assert.deepEqual(ctlCalls(), []);
 });
 

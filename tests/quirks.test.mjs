@@ -1,8 +1,10 @@
 /**
- * PM1.d — the quirks: the matcher is per-provider, `busy` refuses only the verbs that drop
- * and the bystander refusal is gone — a live unrelated port is never a refusal.
+ * PM1.d — the quirks: the matcher is per-provider, and the `no-status` door is allowed.
+ * The row's other two halves live where their verdict lives now: a busy ED is a warning,
+ * pinned in `transition-refusals.test.mjs`, and the bystander refusal is gone, pinned in
+ * `conductor-box.test.mjs` — both subsume the cases this file used to carry (R1-F7).
  *
- * The gate is the PM1.d row's own four cases, plus one half the row leaves lying in the seat:
+ * The gate is the matcher's own cases, plus one half the row leaves lying in the seat:
  * the multi-model refusal path must stay UNCHANGED while the single-model path is added —
  * a matcher that "fixes" one case by widening the other is the failure mode that matters.
  *
@@ -239,31 +241,4 @@ test("an engine with no status door is allowed, with the unanswered logged", asy
                new RegExp(`LEG-GATE  127\\.0\\.0\\.1:${edLocalPort} cannot say whether it is idle \\(unanswered\\)`));
 });
 
-test("a busy ED is a warning, not a refusal: the leg queues behind the turn", async () => {
-  // `admission.waiting` and `scheduler.queued` count requests that are WAITING, so a busy
-  // ED is normal concurrency on a shared engine: this leg waits its turn and answers later.
-  // The asymmetry is deliberate and pinned the other way in `transition-pairs.test.mjs`: the
-  // SWAP refuses a busy EM, because `stop` does not make a mid-turn session wait — it drops
-  // the weights under it.
-  writeFileSync(join(stateDir, `busy-${edLocalPort}`), "one request in service");
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
-  assert.equal(asked.status, 0, `a busy ED was refused: ${asked.stdout}${asked.stderr}`);
-  const log = readLog(requestId(asked.stdout));
-  assert.match(log, new RegExp(`LEG-GATE  127\\.0\\.0\\.1:${edLocalPort} is mid-turn`),
-               `the busy ED did not say so in the log:\n${log}`);
-  assert.match(log, /queues behind it/);
-});
 
-// ---------------------------------------------------------------- needs, not bystanders
-
-test("a live unrelated port never refuses the leg — the gates read the needs", async () => {
-  // The bystander refusal answered the wrong question: a restart leg was refused because
-  // an unrelated engine was resident on a port the leg does not own — oMLX on :8000 is
-  // not a reason to stop a swap whose EM and ED both fit. 8080 is a port the legs declare none of (the leg's own port is 8100), and it is live
-  // in this case.
-  const asked = await pibar(["ask"], {
-    env: { FAKE_BYSTANDERS: "8080" },
-  });
-  assert.equal(asked.status, 0, asked.stderr);
-  assert.doesNotMatch(readLog(requestId(asked.stdout)), /second engine is resident/);
-});
