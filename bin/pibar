@@ -2139,8 +2139,8 @@ run_quiet_leg() { # stop | none
     run_cmd "stop EM" "$(cmd_stop)" || { exit_rule "EM stop failed"; return 1; }
     st_set "timing.em_stop_s=$(dur "$t0")"
     if [ -n "$ed_contract" ]; then
-      # SU11's leg, shaped like the restart leg's: settle the RAM the EM stop freed, hold
-      # the floor, then load ED through its family's ctl. The wait is READY_S on the
+      # SU11's leg, shaped like the restart leg's: settle the RAM the EM stop freed, watch
+      # the floor (it warns, it does not gate — ruling 20), then load ED through its family's ctl. The wait is READY_S on the
       # RECORDED id — declared, never guessed (SU8's rule) — and the unattended window is
       # declared for the load: `up` blocks until the server answers, and nothing in this
       # process renews while the box works.

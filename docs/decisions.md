@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 130 / 9.2 KB → ok: a new ruling or a new
+     anyone changing how a leg is asked or ended. At 130 / 9.3 KB → ok: a new ruling or a new
      number pays in the same edit, and the number's home is `results.tsv`, not this file.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -21,8 +21,8 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
    role (reviewer), one repo, one direction.
 2. **No second engine, ever, resident** — co-residency measured out: `docs/schema-a-b.md`.
    Ordering: stop → RAM actually free → load. The settle answers a value, not a verdict, so its
-   answer is checked: below `PIBAR_RAM_FLOOR_GB` (default 48 GB; `0` disables) the swap aborts
-   and EM is restored.
+   answer is checked: below `PIBAR_RAM_FLOOR_GB` (default 48 GB; `0` disables) the swap warns
+   and proceeds (ruling 20); the exit rule restores EM on every path regardless.
 3. **The mode is chosen per call, not by a dial.** Return resumes the parent,
    forward opens a fresh session from the handoff; dykzei pre-chooses, and
    **only the reviewer may go forward — every other role returns.** Detail and

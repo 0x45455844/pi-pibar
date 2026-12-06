@@ -1,5 +1,5 @@
 /**
- * the leg's failure modes, first half: dead ED, wrong weights, RAM floor, forwards and returns.
+ * the leg's failure modes, first half: dead ED, wrong weights, forwards and returns — and the RAM floor, now an observation.
  *
  * A shard of the conductor suite — see conductor-harness.mjs for the setup and the seams.
  */
