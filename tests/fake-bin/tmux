@@ -22,16 +22,30 @@
 #                     window-id handle exists for: the pane's command renames the window,
 #                     so the name recorded while pi was alive names nothing after the close.
 #   FAKE_PANE_CMD     the constant answer to `#{pane_current_command}` (zsh)
-#   FAKE_PANE_IN_MODE the answer to `#{pane_in_mode}` when FAKE_MODE_FILE is unset (0).
-#                     1 is a pane tmux owns: copy-mode, which is what a wheel scroll
-#                     leaves behind with `mouse on`. The measured fact it models is
-#                     that `send-keys` then feeds the MODE's key table and the program
-#                     under the pane gets nothing — while `pane_current_command` keeps
-#                     answering `node`, which is why the close could not see it.
+#   FAKE_PANE_IN_MODE the answer to `#{pane_in_mode}` when neither FAKE_MODE_SEQ nor
+#                     FAKE_MODE_FILE is set (0). 1 is a pane tmux owns: copy-mode,
+#                     which is what a wheel scroll leaves behind with `mouse on`. The
+#                     measured fact it models is that `send-keys` then feeds the MODE's
+#                     key table and the program under the pane gets nothing — while
+#                     `pane_current_command` keeps answering `node`, which is why the
+#                     close could not see it.
 #   FAKE_MODE_FILE    PATH holding the mode answer, so `send-keys -X cancel` can CLEAR
 #                     it: the conductor's cancel is then answered by the same fact tmux
 #                     answers it with. Unset, the mode is a constant and no cancel can
 #                     clear it — which is the other case: a pane that will not listen.
+#   FAKE_MODE_REENTER  when 1, a cancel leaves the mode HELD (the answer after `-X
+#                     cancel` is 1, not 0): a person who scrolls again immediately.
+#                     Compose it with FAKE_MODE_SEQ — the walk makes the mode ARRIVE
+#                     after the gesture, this makes the cancel fail to clear it. That
+#                     pair is how a case reaches the refusal which reports a mode STILL
+#                     held at the timeout: the branch that must say the keystroke
+#                     landed and the mode came after it, and must not blame the mode.
+#   FAKE_MODE_SEQ     PATH whose LINES are the mode answers, one consumed per query and
+#                     the last sticking (the same walk shape FAKE_PANE_SEQ uses). This
+#                     is how a case models a mode that arrives MID-window: `0 1` is a
+#                     pane listening at the gesture and scrolled out of listening after
+#                     it — the sequence the refusal message must not misread as a
+#                     keystroke that never landed. A cancel collapses the walk to `0`.
 #   FAKE_PANE_SEQ     PATH to a file whose LINES are the sequence the SD pane walks:
 #                     each query consumes the first line and drops it, and the
 #                     LAST line sticks. A file, not an env var, because the
@@ -120,13 +134,26 @@ name_gone() {
 # The line a `send-keys -l` typed, kept until the Enter that would run it.
 typed() { [ -n "${FAKE_PANE_LINE:-}" ] && cat "$FAKE_PANE_LINE" 2>/dev/null; }
 
-# Is tmux holding the keystrokes for this pane? With a mode file the answer is the
-# file, so a cancel changes it; without one the answer is the constant.
-mode_answer() {
+# Is tmux holding the keystrokes for this pane? Three shapes, cheapest first: a WALK
+# (`FAKE_MODE_SEQ`: lines consumed one per query, the last sticks — the mode a scroll
+# enters MID-window, after the gesture), a FILE whose contents a cancel rewrites
+# (`FAKE_MODE_FILE`), and a constant (`FAKE_PANE_IN_MODE`) for a mode nothing clears.
+mode_peek() {
+  if [ -n "${FAKE_MODE_SEQ:-}" ] && [ -s "${FAKE_MODE_SEQ}" ]; then
+    head -1 "$FAKE_MODE_SEQ"; return 0
+  fi
   if [ -n "${FAKE_MODE_FILE:-}" ] && [ -f "${FAKE_MODE_FILE}" ]; then
     cat "$FAKE_MODE_FILE"; return 0
   fi
   printf '%s\n' "${FAKE_PANE_IN_MODE:-0}"
+}
+mode_answer() { # the QUERY: unlike the peek, it advances the walk
+  mode_peek
+  if [ -n "${FAKE_MODE_SEQ:-}" ] && [ -s "${FAKE_MODE_SEQ}" ] &&
+     [ "$(wc -l < "$FAKE_MODE_SEQ" | tr -d ' ')" -gt 1 ]; then
+    tail -n +2 "$FAKE_MODE_SEQ" > "${FAKE_MODE_SEQ}.next" &&
+      mv "${FAKE_MODE_SEQ}.next" "$FAKE_MODE_SEQ"
+  fi
 }
 
 case "$cmd" in
@@ -152,10 +179,14 @@ case "$cmd" in
     name_gone && exit 1
     # `-X cancel` is how a program (here: the conductor) leaves a mode. tmux honours it
     # only through the mode's own key table, so the fake moves the mode state and nothing
-    # else — no keystroke reaches the program under the pane, which is the fact under test.
+    # else — no keystroke reaches the program under the pane, which is the fact under
+    # test. And tmux FAILS it when the pane is in no mode (`not in a mode`, exit 1): the
+    # fake says the same, so it can never be friendlier than the server (R1-F7).
     case "$*" in
       *-X\ cancel*)
-        [ -n "${FAKE_MODE_FILE:-}" ] && printf '0\n' > "$FAKE_MODE_FILE"
+        [ "$(mode_peek)" = 1 ] || { printf 'not in a mode\n' >&2; exit 1; }
+        [ -n "${FAKE_MODE_FILE:-}" ] && printf '%s\n' "${FAKE_MODE_REENTER:-0}" > "$FAKE_MODE_FILE"
+        [ -n "${FAKE_MODE_SEQ:-}" ] && printf '%s\n' "${FAKE_MODE_REENTER:-0}" > "$FAKE_MODE_SEQ"
         exit 0 ;;
     esac
     # A named payload only: see FAKE_SEND_KEYS_FAIL in the header.

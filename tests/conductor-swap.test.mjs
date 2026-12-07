@@ -151,7 +151,11 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
 // the keystroke — vi copy-mode binds `C-d` to `halfpage-down`, so the pane scrolls and
 // pi receives nothing. tmux says the state out loud twice over (`#{pane_in_mode}`, and
 // the window name, which it renames `[tmux]` for the duration) and the refused legs
-// recorded `parent.tmux = pi:[tmux]`, which was read as noise.
+// recorded `parent.tmux = pi:[tmux]`, which was read as noise. The name is tmux's own
+// `automatic-rename-format` rendering a mode pane (`tmux -f /dev/null -L <fresh-socket>
+// start-server ; show-options -g automatic-rename-format` prints
+// `#{?pane_in_mode,[tmux],…}` with no config file anywhere), but the code reads only
+// `pane_in_mode` and so never depends on how a box renders a name.
 test("a pane parked in a tmux mode is cancelled out of it BEFORE the gesture, and the close lands", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   const mode = join(root, "mode");
@@ -182,7 +186,7 @@ test("a pane that will not leave the mode is refused with the mode NAMED, before
   });
   assert.equal(ran.status, 1);
   const log = readLog(id);
-  assert.match(log, /the pane will not leave the mode/);
+  assert.match(log, /the pane will not leave its mode/);
   assert.match(log, /SM would not close/);
   assert.doesNotMatch(callsText(), /send-keys -t pi:@1 C-d/,
     "a keystroke that cannot arrive is not sent — the refusal is the answer");
@@ -198,9 +202,63 @@ test("a pi that saw ctrl+D and stayed is refused with the OTHER owner named — 
   const log = readLog(id);
   // The two states have different owners, so the line names which one: a mode is a
   // scroll this side can clear; text in pi's editor is only the typist's to give up.
-  assert.match(log, /pi saw ctrl\+D and stayed/);
-  assert.doesNotMatch(log, /in a tmux MODE/);
+  assert.match(log, /pi stayed: its editor holds text/);
+  assert.doesNotMatch(log, /in a mode NOW/);
   assert.doesNotMatch(log, /SM closed/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+});
+
+// A mode seen at the TIMEOUT is not a mode that ATE the gesture: the ctrl+D goes out
+// only after the mode is confirmed clear, so a mode present at the end arrived after
+// the keystroke, and pi did receive it. The message used to blame the mode and say pi
+// "never saw it" — which is not a wording slip: it tells the operator the draft is
+// intact and the leg is safe to fire again, and firing again is the second ctrl+D that
+// eats a draft one character at a time. This case walks the mode in AFTER the gesture.
+test("a mode that arrives AFTER the gesture is named as after it — the log never claims pi missed the keystroke", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const seq = join(root, "mode-seq");
+  writeFileSync(seq, "0\n1\n"); // listening at the gesture, scrolled into a mode after it
+  paneSeq("node");               // a shell never arrives: the leg is refused
+  const ran = await pibar(["run", id], {
+    env: { FAKE_MODE_SEQ: seq, FAKE_PANE_CMD: "node", PIBAR_SM_CLOSE_S: "2", PIBAR_SM_REOPEN_S: "1" },
+  });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+  const at = callsText();
+  assert.equal((at.match(/send-keys -t pi:@1 C-d/g) || []).length, 1,
+    "one ctrl+D, and a mode appearing mid-window does not earn a second");
+  assert.ok(at.indexOf("send-keys -t pi:@1 C-d") < at.indexOf("-X cancel"),
+    "the cancel here follows the gesture — the pane was listening when the keystroke went out");
+  assert.match(log, /pi stayed: its editor holds text/);
+  assert.doesNotMatch(log, /eaten|never saw|never received/,
+    "the refusal may not tell the operator the keystroke was lost: it was not");
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+});
+
+// And the branch that fires when the mode is STILL held at the timeout — a person who
+// scrolls again, so the cancel does not stick. Two things must be true of its line: it
+// says the ctrl+D landed and pi stayed, and it says the wait ended early because the
+// pane stopped listening. It must not say the keystroke was lost, because it was not:
+// the gesture went out while the pane was confirmed clear, or the leg would have
+// refused before it.
+test("a mode that comes back and will not clear ends the wait early, and the refusal still says pi saw the keystroke", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const seq = join(root, "mode-reenter");
+  writeFileSync(seq, "0\n1\n"); // listening when the gesture goes out, scrolled after it
+  paneSeq("node");
+  const ran = await pibar(["run", id], {
+    env: { FAKE_MODE_SEQ: seq, FAKE_MODE_REENTER: "1", FAKE_PANE_CMD: "node",
+           PIBAR_SM_CLOSE_S: "3", PIBAR_SM_REOPEN_S: "1" },
+  });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+  const at = callsText();
+  assert.match(log, /went back into a mode mid-window and will not leave it/);
+  assert.match(log, /in a mode NOW, which is a scroll AFTER the gesture/);
+  assert.match(log, /pi stayed: its editor holds text/);
+  assert.doesNotMatch(log, /eaten|never saw|never received/);
+  assert.equal((at.match(/send-keys -t pi:@1 C-d/g) || []).length, 1,
+    "the early end sends no extra gesture");
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
 });
 

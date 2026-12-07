@@ -1156,16 +1156,23 @@ log_windows() { # $1 the header line; then one line per window of the recorded s
 #       a `cat` pane — keys typed while in copy-mode never reached it, the same keys
 #       reached it the moment the mode was off. A human watching a stuck session
 #       gets there by accident: `mouse on` plus one wheel or touchpad scroll IS
-#       copy-mode. tmux says so two ways: `#{pane_in_mode}`, and `#{window_name}`,
-#       which it renames to `[tmux]` for the duration — that name is what
-#       `parent.tmux` recorded on the refused legs, and it was read as noise.
+#       copy-mode. tmux says so two ways: `#{pane_in_mode}`, and the window NAME,
+#       which `automatic-rename-format` renders as `[tmux]` while a mode holds the
+#       pane — and that format is tmux's SHIPPED default, not a box setting
+#       (`tmux -f /dev/null -L <fresh-socket> start-server ; show-options -g
+#       automatic-rename-format` prints `#{?pane_in_mode,[tmux],…}` with no config
+#       file anywhere). `[tmux]` is what `parent.tmux` recorded on the refused legs,
+#       and it was read as noise. The CODE reads only `pane_in_mode`, so it does not
+#       depend on how a box renders its window name.
 #   (2) PI'S EDITOR HOLDS TEXT, where ctrl+d is `deleteCharForward` and not exit.
 #       Invisible from outside, so it is NAMED at the refusal, never worked around.
 #
-# Cancelling a mode is not a guess about pi: it discards a tmux selection, never a
-# keystroke or an editor, and the window is about to be typed into anyway. The
-# gesture itself stays ONE ctrl+d: a second one would delete a person's draft one
-# character at a time, which is the guessing this function exists to refuse.
+# Cancelling a mode is not a guess about pi: it never touches pi's editor, and the
+# window is about to be typed into anyway. The one bounded loss is tmux's own: a
+# command-prompt or choose-tree mode cancelled mid-line discards that half-typed
+# tmux line. The gesture itself stays ONE ctrl+d: a second one would delete a
+# person's draft one character at a time, which is the guessing this function
+# exists to refuse.
 sm_close() { # the window this request owns — the SM window
   local target pane t0
   target=$(sm_target)
@@ -1189,7 +1196,9 @@ sm_close() { # the window this request owns — the SM window
       log "  SM is already at a shell in $target"
       return 0 ;;
   esac
-  cancel_mode "$target" || { log_windows "  windows at the refusal"; return 1; }
+  cancel_mode "$target" || {
+    log "  the pane will not leave its mode — refusing: a ctrl+D sent now feeds tmux, not pi"
+    log_windows "  windows at the refusal"; return 1; }
   t0=$(now)
   tmux send-keys -t "$target" C-d 2>/dev/null
   while :; do
@@ -1201,18 +1210,26 @@ sm_close() { # the window this request owns — the SM window
     esac
     if [ "$(( $(now) - t0 ))" -ge "$SM_CLOSE_S" ]; then break; fi
     # A scroll between the gesture and this poll parks the pane in a mode again. Clear
-    # it — the window is still owed a listener — but do NOT send a second ctrl+d: the
-    # one already went out, and repeating it is how a draft gets eaten.
-    [ "$(pane_in_mode "$target")" = 1 ] && cancel_mode "$target"
+    # it — the window is still owed a listener for whatever pi does next — but send no
+    # second ctrl+d: the one already went out, and repeating it is how a draft is eaten.
+    # A mode that will NOT clear here ends the wait: the pane has stopped listening, and
+    # polling it for the rest of the window would only re-ask a question tmux answered.
+    if [ "$(pane_in_mode "$target")" = 1 ]; then
+      cancel_mode "$target" || { log "  the pane went back into a mode mid-window and will not leave it — no further keystroke is sent"; break; }
+    fi
     sleep "$POLL_S"
   done
-  # Name which of the two states the pane was in, because the two have different
-  # owners: a mode is the operator's scroll (this side fixes it), a held editor is
-  # pi's own state and only the person typing can let the leg through.
+  # What the control flow GUARANTEES, and so what this line may say: the ctrl+D went
+  # out only after the mode was confirmed clear (a mode that would not clear refused
+  # above, before any keystroke), so a pi still standing is a pi that SAW it and
+  # stayed — text in its editor, where ctrl+d deletes and does not exit, or a
+  # generation in flight. A mode seen now arrived AFTER the gesture: it explains why
+  # the person's own keys did nothing, and it is not a lost keystroke and not a
+  # licence to send a second one.
   if [ "$(pane_in_mode "$target")" = 1 ]; then
-    log "  SM did not exit within ${SM_CLOSE_S}s — the pane is in a tmux MODE again: the keystroke was eaten by the mode, pi never saw it (nothing was typed at it twice)"
+    log "  SM did not exit within ${SM_CLOSE_S}s — ctrl+D went out while the pane was confirmed listening and pi stayed: its editor holds text (there ctrl+d deletes, it does not exit) or a generation is in flight; the pane is in a mode NOW, which is a scroll AFTER the gesture, not a lost keystroke"
   else
-    log "  SM did not exit within ${SM_CLOSE_S}s — pi saw ctrl+D and stayed: its editor holds text (there ctrl+d deletes, it does not exit) or a generation is in flight"
+    log "  SM did not exit within ${SM_CLOSE_S}s — ctrl+D went out while the pane was confirmed listening and pi stayed: its editor holds text (there ctrl+d deletes, it does not exit) or a generation is in flight"
   fi
   log "  refusing the leg rather than closing a session mid-thought"
   log_windows "  windows at the close timeout"
@@ -1376,13 +1393,15 @@ pane_in_mode() { # 1 when tmux owns the keystrokes for this pane (copy-mode, a p
 }
 
 cancel_mode() { # leave the mode so a keystroke can reach the program under it
+  # Logs only what it DID. Whether a refusal follows is the caller's sentence to say:
+  # before the gesture it is a refusal, mid-poll it is an end-of-wait, and a helper
+  # that pronounces both would be wrong in one of them and repeat in the other.
   local target="$1"
   [ "$(pane_in_mode "$target")" = 1 ] || return 0
-  log "  the SM pane is in a tmux mode (a scroll does that) — cancelling it: send-keys would feed the mode, not pi"
+  log "  the SM pane is in a tmux mode (a scroll or a half-typed tmux prompt does that) — cancelling it: send-keys would feed the mode, not pi"
   tmux send-keys -t "$target" -X cancel 2>/dev/null
   sleep "$POLL_S"
   [ "$(pane_in_mode "$target")" = 1 ] || return 0
-  log "  the pane will not leave the mode — refusing rather than typing at a pane that is not listening"
   return 1
 }
 
