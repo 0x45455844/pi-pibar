@@ -143,6 +143,67 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   assert.doesNotMatch(callsText(), /Read the delegate RESULT/);
 });
 
+// THE GESTURE ONLY LANDS ON A PANE THAT IS LISTENING (PM3). Two states stop a
+// `send-keys` from reaching pi, and `pane_current_command` — the only thing the close
+// watched — answers `node` in both (measured: a copy-mode pane reports the command of
+// the program under it, unchanged). The one that bit the box is tmux copy-mode: with
+// `mouse on`, one wheel or touchpad scroll puts the pane in a mode, and the mode eats
+// the keystroke — vi copy-mode binds `C-d` to `halfpage-down`, so the pane scrolls and
+// pi receives nothing. tmux says the state out loud twice over (`#{pane_in_mode}`, and
+// the window name, which it renames `[tmux]` for the duration) and the refused legs
+// recorded `parent.tmux = pi:[tmux]`, which was read as noise.
+test("a pane parked in a tmux mode is cancelled out of it BEFORE the gesture, and the close lands", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const mode = join(root, "mode");
+  writeFileSync(mode, "1\n");
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: { FAKE_MODE_FILE: mode, PIBAR_SM_CLOSE_S: "5" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  const at = callsText();
+  assert.match(log, /the SM pane is in a tmux mode/);
+  assert.match(at, /tmux send-keys -t pi:@1 -X cancel/);
+  assert.match(log, /SM closed in pi:@1/);
+  // ORDER is the whole fix: a cancel after the failed gesture would only explain the
+  // refusal, and the leg would still be dead.
+  assert.ok(at.indexOf("-X cancel") < at.indexOf("send-keys -t pi:@1 C-d"),
+    "the mode is cleared before the keystroke, not after it fails");
+  assert.equal((at.match(/send-keys -t pi:@1 C-d/g) || []).length, 1,
+    "still exactly one ctrl+D — a second deletes a person's draft one character at a time");
+});
+
+test("a pane that will not leave the mode is refused with the mode NAMED, before any engine verb", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  // No FAKE_MODE_FILE: the mode is a constant, so no cancel can clear it — a pane that
+  // is simply not listening. Typing at it would feed the mode, and dropping the weights
+  // under a session that cannot be closed is the state the close exists to refuse.
+  const ran = await pibar(["run", id], {
+    env: { FAKE_PANE_CMD: "node", FAKE_PANE_IN_MODE: "1", PIBAR_SM_CLOSE_S: "2", PIBAR_SM_REOPEN_S: "1" },
+  });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+  assert.match(log, /the pane will not leave the mode/);
+  assert.match(log, /SM would not close/);
+  assert.doesNotMatch(callsText(), /send-keys -t pi:@1 C-d/,
+    "a keystroke that cannot arrive is not sent — the refusal is the answer");
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), [],
+    "no engine verb runs for a pane that is not listening");
+  assert.equal(readState(id).phase, "failed");
+});
+
+test("a pi that saw ctrl+D and stayed is refused with the OTHER owner named — the editor, not the mode", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const ran = await pibar(["run", id], { env: { FAKE_PANE_CMD: "node", PIBAR_SM_CLOSE_S: "2", PIBAR_SM_REOPEN_S: "1" } });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+  // The two states have different owners, so the line names which one: a mode is a
+  // scroll this side can clear; text in pi's editor is only the typist's to give up.
+  assert.match(log, /pi saw ctrl\+D and stayed/);
+  assert.doesNotMatch(log, /in a tmux MODE/);
+  assert.doesNotMatch(log, /SM closed/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+});
+
 // THE REOPEN WAITS FOR THE PANE. `finish` writes the RESULT and the delegate's process
 // exits some seconds later, and the exit rule runs the moment the FILE lands — so at the
 // reopen the window is routinely still running the delegate. Measured on
