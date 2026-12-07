@@ -1174,7 +1174,7 @@ log_windows() { # $1 the header line; then one line per window of the recorded s
 # person's draft one character at a time, which is the guessing this function
 # exists to refuse.
 sm_close() { # the window this request owns — the SM window
-  local target pane t0
+  local target pane t0 early=0
   target=$(sm_target)
   if [ -z "$target" ]; then
     # Two different nothings. A record with no tmux at all (a leg asked from outside a
@@ -1215,7 +1215,7 @@ sm_close() { # the window this request owns — the SM window
     # A mode that will NOT clear here ends the wait: the pane has stopped listening, and
     # polling it for the rest of the window would only re-ask a question tmux answered.
     if [ "$(pane_in_mode "$target")" = 1 ]; then
-      cancel_mode "$target" || { log "  the pane went back into a mode mid-window and will not leave it — no further keystroke is sent"; break; }
+      cancel_mode "$target" || { log "  the pane went back into a mode mid-window and will not leave it — no further keystroke is sent"; early=1; break; }
     fi
     sleep "$POLL_S"
   done
@@ -1226,7 +1226,13 @@ sm_close() { # the window this request owns — the SM window
   # generation in flight. A mode seen now arrived AFTER the gesture: it explains why
   # the person's own keys did nothing, and it is not a lost keystroke and not a
   # licence to send a second one.
-  if [ "$(pane_in_mode "$target")" = 1 ]; then
+  if [ "$early" = 1 ]; then
+    # The wait stopped on the mode, not on the bound, so this line claims neither
+    # "within ${SM_CLOSE_S}s" (a window the code never watched out) nor "pi stayed" as a
+    # present fact: the last pane check is up to one POLL_S old at the break, and what a
+    # stale check licenses is "still there when last checked".
+    log "  the wait ended early ($(dur "$t0")s) — the pane would not leave its mode; the ctrl+D went out while the pane was confirmed listening, and pi was still running there when last checked"
+  elif [ "$(pane_in_mode "$target")" = 1 ]; then
     log "  SM did not exit within ${SM_CLOSE_S}s — ctrl+D went out while the pane was confirmed listening and pi stayed: its editor holds text (there ctrl+d deletes, it does not exit) or a generation is in flight; the pane is in a mode NOW, which is a scroll AFTER the gesture, not a lost keystroke"
   else
     log "  SM did not exit within ${SM_CLOSE_S}s — ctrl+D went out while the pane was confirmed listening and pi stayed: its editor holds text (there ctrl+d deletes, it does not exit) or a generation is in flight"

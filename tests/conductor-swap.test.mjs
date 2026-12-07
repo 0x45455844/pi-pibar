@@ -241,7 +241,7 @@ test("a mode that arrives AFTER the gesture is named as after it — the log nev
 // pane stopped listening. It must not say the keystroke was lost, because it was not:
 // the gesture went out while the pane was confirmed clear, or the leg would have
 // refused before it.
-test("a mode that comes back and will not clear ends the wait early, and the refusal still says pi saw the keystroke", async () => {
+test("a mode that comes back and will not clear ends the wait EARLY, and the line says so instead of naming the bound", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   const seq = join(root, "mode-reenter");
   writeFileSync(seq, "0\n1\n"); // listening when the gesture goes out, scrolled after it
@@ -253,12 +253,43 @@ test("a mode that comes back and will not clear ends the wait early, and the ref
   assert.equal(ran.status, 1);
   const log = readLog(id);
   const at = callsText();
-  assert.match(log, /went back into a mode mid-window and will not leave it/);
-  assert.match(log, /in a mode NOW, which is a scroll AFTER the gesture/);
-  assert.match(log, /pi stayed: its editor holds text/);
-  assert.doesNotMatch(log, /eaten|never saw|never received/);
+  assert.match(log, /the wait ended early \(/);
+  assert.match(log, /pi was still running there when last checked/);
+  // The bound was never watched out, and the last pane check is stale at the break — so
+  // neither may be claimed.
+  assert.doesNotMatch(log, /SM did not exit within/);
+  assert.doesNotMatch(log, /pi stayed: its editor holds text/);
+  // THE BREAK IS THE THING THIS CASE IS ABOUT. Without it the loop re-logs the same
+  // sentence every ~2*POLL_S for the rest of the window — R1-F3's repetition, back.
+  assert.equal((log.match(/went back into a mode mid-window/g) || []).length, 1,
+    "the mid-window line is said once, because the wait ends there");
+  assert.equal((at.match(/-X cancel/g) || []).length, 1,
+    "one cancel: the loop does not keep asking a pane that answered");
   assert.equal((at.match(/send-keys -t pi:@1 C-d/g) || []).length, 1,
     "the early end sends no extra gesture");
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+});
+
+// The other end of the same line: the bound IS watched out, and the mode is there at
+// the final read because it arrived in the gap after the last poll. `SM_CLOSE_S=0`
+// makes that gap the whole window — the loop breaks on the bound at its first pass, so
+// the timeout's mode read is the first one taken after the gesture. Deterministic, no
+// timing race, and it pins the branch the early-break case can no longer reach.
+test("a mode found at the timeout, after the bound ran out, is named as a scroll after the gesture", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const seq = join(root, "mode-at-timeout");
+  writeFileSync(seq, "0\n1\n"); // listening at the gesture; in a mode at the final read
+  paneSeq("node");
+  const ran = await pibar(["run", id], {
+    env: { FAKE_MODE_SEQ: seq, FAKE_PANE_CMD: "node", PIBAR_SM_CLOSE_S: "0", PIBAR_SM_REOPEN_S: "1" },
+  });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+  assert.match(log, /SM did not exit within 0s/);
+  assert.match(log, /in a mode NOW, which is a scroll AFTER the gesture/);
+  assert.match(log, /pi stayed: its editor holds text/);
+  assert.doesNotMatch(log, /the wait ended early/);
+  assert.doesNotMatch(log, /eaten|never saw|never received/);
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
 });
 
