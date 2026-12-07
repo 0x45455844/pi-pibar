@@ -1227,11 +1227,14 @@ sm_close() { # the window this request owns — the SM window
   # the person's own keys did nothing, and it is not a lost keystroke and not a
   # licence to send a second one.
   if [ "$early" = 1 ]; then
-    # The wait stopped on the mode, not on the bound, so this line claims neither
-    # "within ${SM_CLOSE_S}s" (a window the code never watched out) nor "pi stayed" as a
-    # present fact: the last pane check is up to one POLL_S old at the break, and what a
-    # stale check licenses is "still there when last checked".
-    log "  the wait ended early ($(dur "$t0")s) — the pane would not leave its mode; the ctrl+D went out while the pane was confirmed listening, and pi was still running there when last checked"
+    # The wait stopped on the mode, not on the bound — that is a control-flow fact, and
+    # it is all this line may claim about time. "Early" would be a TIME comparison, and
+    # the code cannot win it every time: the bound check runs before the mode check in
+    # the same pass, and `cancel_mode` sleeps a POLL_S before its recheck, so a mode
+    # arriving in the last POLL_S of the window breaks the loop AFTER the bound has
+    # passed. And no present tense about pi either: the last pane check is up to one
+    # POLL_S old here, and what a stale check licenses is "still there when last checked".
+    log "  the wait stopped on the mode ($(dur "$t0")s) — the pane would not leave its mode; the ctrl+D went out while the pane was confirmed listening, and pi was still running there when last checked"
   elif [ "$(pane_in_mode "$target")" = 1 ]; then
     log "  SM did not exit within ${SM_CLOSE_S}s — ctrl+D went out while the pane was confirmed listening and pi stayed: its editor holds text (there ctrl+d deletes, it does not exit) or a generation is in flight; the pane is in a mode NOW, which is a scroll AFTER the gesture, not a lost keystroke"
   else

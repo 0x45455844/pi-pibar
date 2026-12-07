@@ -241,7 +241,7 @@ test("a mode that arrives AFTER the gesture is named as after it — the log nev
 // pane stopped listening. It must not say the keystroke was lost, because it was not:
 // the gesture went out while the pane was confirmed clear, or the leg would have
 // refused before it.
-test("a mode that comes back and will not clear ends the wait EARLY, and the line says so instead of naming the bound", async () => {
+test("a mode that comes back and will not clear stops the wait, and the line names the mode instead of the bound", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   const seq = join(root, "mode-reenter");
   writeFileSync(seq, "0\n1\n"); // listening when the gesture goes out, scrolled after it
@@ -253,11 +253,17 @@ test("a mode that comes back and will not clear ends the wait EARLY, and the lin
   assert.equal(ran.status, 1);
   const log = readLog(id);
   const at = callsText();
-  assert.match(log, /the wait ended early \(/);
+  assert.match(log, /the wait stopped on the mode \(/);
   assert.match(log, /pi was still running there when last checked/);
   // The bound was never watched out, and the last pane check is stale at the break — so
-  // neither may be claimed.
+  // neither may be claimed. Nor may the line call itself EARLY: that is a time
+  // comparison, and a mode arriving in the window's last POLL_S breaks the loop AFTER
+  // the bound has passed (the bound check runs before the mode check, and the cancel
+  // sleeps a POLL_S before its recheck), which would print "early" over a number past
+  // the bound the operator can see for themselves.
   assert.doesNotMatch(log, /SM did not exit within/);
+  assert.doesNotMatch(log, /ended early|too early|within \d/);
+  // and no present tense about pi: the last pane check is stale at the break
   assert.doesNotMatch(log, /pi stayed: its editor holds text/);
   // THE BREAK IS THE THING THIS CASE IS ABOUT. Without it the loop re-logs the same
   // sentence every ~2*POLL_S for the rest of the window — R1-F3's repetition, back.
@@ -288,7 +294,7 @@ test("a mode found at the timeout, after the bound ran out, is named as a scroll
   assert.match(log, /SM did not exit within 0s/);
   assert.match(log, /in a mode NOW, which is a scroll AFTER the gesture/);
   assert.match(log, /pi stayed: its editor holds text/);
-  assert.doesNotMatch(log, /the wait ended early/);
+  assert.doesNotMatch(log, /the wait stopped on the mode/);
   assert.doesNotMatch(log, /eaten|never saw|never received/);
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
 });
