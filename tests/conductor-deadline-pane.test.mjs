@@ -40,7 +40,8 @@ test("a deadline that lands on a window the human already closed says the window
   // The other half of the same branch: the deadline fires on the ONE poll where the
   // target has just been seen missing, and the line must not claim a window is left
   // standing when the human closed it. No kill is attempted either way now — the
-  // two facts are told apart by the poll's own `$gone` read, not by a failed write.
+  // two facts are told apart by the fresh `list-panes` at the fire instant, not by a
+  // failed write.
   // Timing is the shape of the case: 2 s polls against a 2 s budget, so poll 1 sees
   // the delegate alive and poll 2 is the one that is both gone and out of time.
   paneSeq("pi", "zsh", "pi", "gone");
@@ -55,6 +56,25 @@ test("a deadline that lands on a window the human already closed says the window
   assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
   assert.equal(readState(id).phase, "failed");
   assert.equal(served(), EM, "and the box still comes back with EM on the main leg");
+});
+
+test("the fire-instant read, not the poll's, decides gone vs standing", async () => {
+  // R2-F1's pin (R2's major): the walk flips the head to `gone` BETWEEN the poll's
+  // own list-panes and the deadline's fresh re-read — the poll saw the window, the
+  // fire instant did not — so the stale `$gone` fact would log "left standing" and
+  // the fresh read logs "already gone". The log must carry the fresh one: a
+  // regression to the poll's read fails HERE, and the full suite alone did not.
+  paneSeq("pi", "zsh", "pi", "pi", "gone");
+  const id = requestId((await pibar(["ask", "--deadline", "2"])).stdout);
+  const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_POLL_S: "2" }) });
+  const log = readLog(id);
+
+  assert.equal(ran.status, 1, "a leg that ate its budget is failed, whatever the window did");
+  assert.match(log, /the window is already gone — nothing left standing/);
+  assert.ok(!/left standing for the operator/.test(log), "the fire instant is the fresher fact — it wins");
+  assert.ok(!callsText().includes("kill-pane"), "nothing to kill — and nothing killed either");
+  assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
+  assert.equal(readState(id).phase, "failed");
 });
 
 test("a leg that never starts says so and quotes what the pane printed", async () => {
