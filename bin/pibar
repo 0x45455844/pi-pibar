@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M]
+#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--temp N] [--session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M]
 #   THREE DIFFERENT CALLS, not three ways of the same one — pick one:
 #     a live call, e.g. `pibar ask --task BRIEF.md --role reviewer --mode return --repo DIR`:
 #       composes §1/§2/§3/§5/§6 (§0/§4/§7 are composed by ask, never typed) into the
@@ -1446,9 +1446,27 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # holding a browser tool or an MCP server is a reviewer with a wider surface than the
   # role was given (docs/trial-machinery.md). Sessions stay SAVED: SD's session file is
   # the artifact a later session does archaeology on.
-  SD_LINE=$(printf 'env %s %s %s %s %s --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s' \
-    "$(q "PIBAR_RESULT=$RESULT_FILE")" "$(q "PIBAR_RESULT_CHECK=$LIB/result.py")" \
-    "$(q "PIBAR_PY=$PY")" "$(q "TMPDIR=$sd_tmp")" "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
+  #
+  # The invocation's number rides the line when THIS call declared one (--temp): the
+  # profile's role-temperature shim — already loaded into the leg — reads it off the
+  # child's env and it beats the map and the card, dying with the pane. An undeclared
+  # temp adds no slot: the format and the arguments are the same ones they always were,
+  # byte for byte (bash 3.2: the guarded-array form, the file's own idiom).
+  local req_temp
+  req_temp=$(st request.temp)
+  local env_fmt='env %s %s %s %s %s'
+  local env_args=(
+    "$(q "PIBAR_RESULT=$RESULT_FILE")"
+    "$(q "PIBAR_RESULT_CHECK=$LIB/result.py")"
+    "$(q "PIBAR_PY=$PY")"
+    "$(q "TMPDIR=$sd_tmp")"
+  )
+  if [ -n "$req_temp" ]; then
+    env_fmt="$env_fmt %s"
+    env_args+=("$(q "DELEGATE_TEMPERATURE=$req_temp")")
+  fi
+  SD_LINE=$(printf "$env_fmt --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s" \
+    ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
     "$prof")
   # THE BRIEF IS THE ARTIFACT THAT WAS CHECKED. `run` asks the linter about
   # `request.handoff_file` at the boundary and refuses the swap when that file fails, so the
@@ -2843,7 +2861,7 @@ cmd_unhold() {
 
 cmd_ask() {
   WHO="ask"
-  local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" session="${PI_SESSION_ID:-}" ed_contract="" ed_ctl=""
+  local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" temp="" session="${PI_SESSION_ID:-}" ed_contract="" ed_ctl=""
   local mode=return handoff="" no_measure="" arg spec
   # The two legs and what each is ASKED of (PM1.b). The defaults are today's box: both legs
   # are `$PROVIDER` (Decided 13) and the delegate model is `$ED_MODEL`. A flag moves the LEG,
@@ -2881,7 +2899,7 @@ cmd_ask() {
       # The pattern is ONE line: bash 3.2 will not read a case pattern continued past a
       # newline after `|` (measured: `syntax error near unexpected token newline`), so the
       # width here is the shell's rule, not a style choice — wrapping it breaks the verb.
-      --role | --task | --handoff | --repo | --deadline | --mode | --session | --em-provider | --ed-provider | --ed-model)
+      --role | --task | --handoff | --repo | --deadline | --temp | --mode | --session | --em-provider | --ed-provider | --ed-model)
         [ $# -gt 0 ] || { echo "pibar ask: $arg wants a value" >&2; return 2; }
         case "$arg" in
           --role) role="$1" ;;
@@ -2889,6 +2907,7 @@ cmd_ask() {
           --handoff) handoff="$1" ;;
           --repo) repo="$1" ;;
           --deadline) deadline="$1" ;;
+          --temp) temp="$1" ;;
           --mode) mode="$1" ;;
           --session) session="$1" ;;
           # PM1.b: the provider each leg resolves its declaration through, and the id the
@@ -2997,6 +3016,16 @@ cmd_ask() {
   esac
   if [ -n "$deadline" ]; then
     case "$deadline" in *[!0-9]*) echo "pibar ask: --deadline wants seconds" >&2; return 2 ;; esac
+  fi
+  # The invocation's number for THIS leg: shape first — digits and at most one dot — then
+  # the provider's bounds, the same [0, 2] the child's reader enforces. Refused here,
+  # before anything is written or probed, like every other bad call.
+  if [ -n "$temp" ]; then
+    case "$temp" in
+      *[!0-9.]* | *.*.* | *.) echo "pibar ask: --temp wants a number in [0, 2]" >&2; return 2 ;;
+    esac
+    "$PY" -c 'import sys; sys.exit(0 if 0 <= float(sys.argv[1]) <= 2 else 1)' "$temp" || {
+      echo "pibar ask: --temp wants a number in [0, 2]" >&2; return 2; }
   fi
   # Decided 3: the mode is chosen per call, and only the reviewer may go forward. A
   # worker's RESULT is a report the parent has to triage; a forward SM would open as a
@@ -3522,7 +3551,7 @@ cmd_ask() {
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
     "request.handoff_file=$handoff" \
-    "request.deadline_s=$deadline" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
+    "request.deadline_s=$deadline" "request.temp=$temp" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
     ${no_measure:+request.no_measure=1} \
     ${mrecord[@]+"${mrecord[@]}"} \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \

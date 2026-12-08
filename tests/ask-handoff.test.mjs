@@ -460,7 +460,7 @@ test("a flag with no value is a bad call, not a crash from `set -u`", async () =
   // pen (`pibar handoff`) already answers this way — same words, pinned in
   // handoff-write.test.mjs — so this is one rule for the verb that had ten unguarded flags,
   // three of them new in PM1.b. Nothing is written and no engine is asked, either.
-  for (const flag of ["--role", "--task", "--handoff", "--repo", "--deadline", "--mode",
+  for (const flag of ["--role", "--task", "--handoff", "--repo", "--deadline", "--temp", "--mode",
                       "--session", "--em-provider", "--ed-provider", "--ed-model"]) {
     const r = await pibar(["ask", flag], { brief: false });
     assert.equal(r.status, 2, `${flag} at the end did not answer 2: ${r.stdout}${r.stderr}`);
