@@ -41,7 +41,8 @@
 #   pibar handoff [--repo DIR] FILE|-|example   lint a handoff: shape only, no engine
 #   pibar handoff --body FILE|- [--measure L::CMD]... [--no-measure] [--scope SHA] [--role R] [--repo DIR]
 #                 [--deadline S] [--timeout S] [--out FILE]   write one: measures, §0+§4,
-#                 self-lint, write, record — the measures run HERE, pre-swap, no engine verb
+#                 self-lint, write, record — the measures run HERE, pre-swap, no engine
+#                 verb; refused while held (the measures are the repo's commands)
 #   §4's content is ONE ladder both verbs call: --measure, else the repo's gate file
 #   (.gate, else package.json scripts.test → §4 stamps `inherited: <path>` and the send
 #   checks the file exists), else nothing. --no-measure says the emptiness is MEANT: it
@@ -4028,7 +4029,7 @@ handoff_write() {
   # shared HELD line says no engine and no job; THIS line says the other half, because
   # "runs nothing of yours" is the ruling and the gate is the yours it names.
   if held; then
-    log "  the pen runs your repo's gate — held means it runs nothing of yours; the linter still answers"
+    log "  the pen runs your measures — held means it runs nothing of yours; the linter still answers"
     return 7
   fi
   local id="h-$(date +%Y-%m-%d-%H%M%S)"
@@ -4324,11 +4325,11 @@ usage() {
   # THE RANGE IS THE HEADER. A line added to the block above moves the last line of the verb
   # list, and `pibar help` then stops mid-sentence with no error anywhere — the cut is what
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
-  sed -n '4,74p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,75p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:
-  pibar hold "why"     every verb refuses; the files are the switch, not a daemon
+  pibar hold "why"     every verb that runs your commands refuses; the files are the switch, not a daemon
   pibar stop-jobs      bootout every pibar job; touches no engine
   pibar restore        bring EM back, in this shell, no launchd
 
