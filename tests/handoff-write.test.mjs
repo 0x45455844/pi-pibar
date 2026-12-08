@@ -348,9 +348,13 @@ test("a taken path is refused, not overwritten: one handoff, one receipt", () =>
   const before = readFileSync(out, "utf8");
   const second = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
                               "--out", out]);
-  assert.equal(second.status, 1, `the second write replaced ${out}`);
+  // CS1: the taken name answers its OWN code (6), not the linter's 1 — the body is fine
+  // and the call is well-formed, and a caller that branches on the code must not read
+  // "fix your brief" out of a collision.
+  assert.equal(second.status, 6, `the second write replaced ${out}`);
   assert.match(second.stderr, /already receipts/);
   assert.match(second.stderr, /which is still there — one/);
+  assert.match(second.stderr, /NAME is taken, not the body/);
   assert.match(second.stderr, new RegExp(receipt2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
     "the refusal names the RECEIPT that is taken — it is the ask that happens before the gate");
   assert.equal(readFileSync(out, "utf8"), before, "the first handoff is the bytes it was written as");
@@ -577,7 +581,9 @@ test("a stale receipt is named as one, and clearing it unblocks the write", () =
   assert.equal(penIn(home, args).status, 0);
   rmSync(out);
   const again = penIn(home, args);
-  assert.equal(again.status, 1, `a deleted handoff was rewritten over: ${again.stdout}`);
+  // The taken-name block answers its own code 6 (CS1), not the linter's 1: the body is
+  // fine, the NAME is what is held.
+  assert.equal(again.status, 6, `a deleted handoff was rewritten over: ${again.stdout}`);
   assert.match(again.stderr, /that file is gone: a/);
   assert.match(again.stderr, /stale receipt/);
   assert.doesNotMatch(again.stderr, /still there/,
@@ -628,7 +634,7 @@ test("a relative --out is the same handoff as its absolute spelling", () => {
 
   // The same file spelled through a `..`: recognised as the handoff it already wrote.
   const again = penIn(home, [...base, "--out", "rel/sub/../review.md"], { cwd: root });
-  assert.equal(again.status, 1, `a re-write of the same file was allowed: ${again.stdout}`);
+  assert.equal(again.status, 6, `a re-write of the same file was allowed: ${again.stdout}`);
   assert.match(again.stderr, /which is still there — one/);
   assert.deepEqual(receipts(), ["review.json"], "and no second receipt was minted for it");
 
@@ -636,7 +642,7 @@ test("a relative --out is the same handoff as its absolute spelling", () => {
   // unreachable for exactly this spelling.
   rmSync(target);
   const stale = penIn(home, [...base, "--out", "rel/./review.md"], { cwd: root });
-  assert.equal(stale.status, 1, `a stale receipt was not caught: ${stale.stdout}`);
+  assert.equal(stale.status, 6, `a stale receipt was not caught: ${stale.stdout}`);
   assert.match(stale.stderr, /that file is gone: a/);
   assert.match(stale.stderr, /stale receipt/);
   assert.deepEqual(receipts(), ["review.json"], "still one receipt for one handoff");

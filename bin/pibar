@@ -24,7 +24,10 @@
 #   at the end of the dry log. IT CHANGES NOTHING: no preview, no stop, no skip — a leg launched
 #   with --print runs and the box swaps exactly as without it.
 #   A refused compose writes NOTHING (no state file, no job) and is ask's exit code:
-#   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt
+#   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt,
+#   6 the NAME is taken, not the body: one handoff, one receipt, and a dry leg that
+#   finished inside its own second collides with the next ask landing in the same one —
+#   clear the taken receipt or ask again; there is nothing wrong with the brief
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
@@ -3462,8 +3465,8 @@ cmd_ask() {
       # The reasons are publish.py's and handoff_commit's, in the BODY's numbering, and they
       # came on stderr: re-logged, so the log file holds the whole story and not just the
       # fact that something refused. The exit code is the write path's, unflattened — 1 says
-      # "fix the brief", 2 says "fix the call" — and folding them would cost the operator
-      # exactly the sentence they need.
+      # "fix the brief", 2 says "fix the call", 6 says "fix nothing: the NAME is taken" —
+      # and folding them would cost the operator exactly the sentence they need.
       #
       # WHICH half-state a 3 is cannot be answered by the code, because 3 has two sources:
       # `handoff_commit` returns it when the write succeeded and only the receipt failed (the
@@ -4228,8 +4231,11 @@ handoff_commit() {
         echo "$who $receipt already receipts $file, and that file is gone: a" >&2
         echo "  stale receipt. Delete it to write again." >&2
       fi
-      echo "  Nothing was written." >&2
-      return 1
+      # The block answers 6, not the linter's 1 (CS1): the body is fine and the call is
+      # well-formed — what is wrong is the NAME the clock handed the call, and a caller
+      # that branches on the code must not read "fix your brief" out of a collision.
+      echo "  The NAME is taken, not the body — nothing was written (exit 6)." >&2
+      return 6
     fi
   fi
   local summary rc
@@ -4311,7 +4317,7 @@ usage() {
   # THE RANGE IS THE HEADER. A line added to the block above moves the last line of the verb
   # list, and `pibar help` then stops mid-sentence with no error anywhere — the cut is what
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
-  sed -n '4,71p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,74p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

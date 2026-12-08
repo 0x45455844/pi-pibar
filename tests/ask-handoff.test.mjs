@@ -21,8 +21,8 @@
  *     task-file fallback is deleted, so an empty `request.handoff_file` is a record `ask` did
  *     not write, not a leg to launch;
  *   * a refusal with no address: the exit code is the write path's, unflattened — 1 says the
- *     linter refused the BODY, 2 says the call is bad, and folding them would cost the
- *     operator the sentence that says which one to fix.
+ *     linter refused the BODY, 2 says the call is bad, 6 says the NAME is taken, and
+ *     folding them would cost the operator the sentence that says which one to fix.
  *
  * The ask line that reports the write is `wrote <path> (<n> bytes)`, NOT `HANDOFF  …`:
  * `run`'s boundary logs `HANDOFF  ok sections=…` into the SAME log file and the suites grep
@@ -515,6 +515,40 @@ test("a dry run WITH a brief emits the handoff, and the frozen checker accepts t
   assert.deepEqual(recorded(), [], "a dry run wrote a state file");
   assert.deepEqual(swapVerbs(), [], "a dry run stopped or started the engine");
   assert.equal(served(), EM, "the box still serves the main leg");
+});
+
+test("a taken dry name answers its own code — 6, and the line names the NAME, not the body", async () => {
+  // CS1: two asks in one clock second are one handoff. The first dry run writes
+  // dry-<id>.md and its receipt; an ask that lands in the SAME second computes the id
+  // that handoff already took, and the pen refuses to overwrite — a correct refusal,
+  // since §0's `id:`, the `.md` and the `.json` are one thing named thrice. But the
+  // refusal used to answer 1, the linter's code, and a caller that branches on the code
+  // read "fix your brief" out of a collision the brief never caused. The taken name
+  // answers 6, and the line says so: the body is fine, the call is well-formed, the
+  // NAME is not free.
+  const repo = mkRepo();
+  const first = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile],
+                            { brief: false });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const id = requestId(first.stdout);
+  const md = join(home, "handoff", `dry-${id}.md`);
+  const before = readFileSync(md, "utf8");
+  const receiptBefore = readFileSync(join(home, "handoff", `dry-${id}.json`), "utf8");
+
+  // The clock seam answers the request-id format with the SAME second — the planted value
+  // is the id minus its `r-` prefix, which `ask` adds itself — so this ask computes the
+  // name the handoff above already carries.
+  const second = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile],
+                             { brief: false, env: { FAKE_CLOCK_ID: id.slice(2) } });
+  assert.equal(second.status, 6,
+    `a taken name answered ${second.status}, not its own code:\n${second.stdout}${second.stderr}`);
+  assert.match(second.stdout, /REFUSED  the handoff was refused \(exit 6\)/);
+  assert.match(second.stdout, /already receipts/);
+  assert.match(second.stdout, /NAME is taken, not the body — nothing was written \(exit 6\)/);
+  assert.equal(readFileSync(md, "utf8"), before, "the taken handoff is the bytes it was written as");
+  assert.equal(readFileSync(join(home, "handoff", `dry-${id}.json`), "utf8"), receiptBefore,
+               "the taken receipt is the record it was written as");
+  assert.deepEqual(recorded(), [], "a dry run wrote a state file");
 });
 
 test("a dry run refuses what the live call would refuse, at the same exit code", async () => {
