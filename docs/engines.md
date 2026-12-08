@@ -57,8 +57,9 @@ differ from it: a family sits on the rung only on a measured line.
   restart (9.6 s).
 - **`Splash` refused**: the `IDLE_RELEASE` knob differs from the restart and earns nothing by
   it — it sits when a measured line says the release beats the restart.
-- **`Strata` refused** until **SC1** measures what survives the settle: a raise to 3 would buy
-  the only tier-3 payer there is, `--mode return`, and resume SM on a cache that is not there.
+- **`Strata` refused**: a raise to 3 would buy the only tier-3 payer there is, `--mode return`,
+  and resume SM on a cache that is not there — the measurement that could have reopened it
+  (SC1) is dropped by dykzei's ruling.
 - **Forbidden where the switch is in-process: `stop`** — it evicts the residency the switch
   rides on, and every other model resident with it.
 
