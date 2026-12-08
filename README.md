@@ -42,7 +42,9 @@ invariants of the record: `state.py`'s docstring and `job_prune` say what each f
 where it is enforced, and the defect class that put it there.
 
 The human keeps the switches: **`pibar hold "why"`** makes every engine verb refuse (`ask
---dry-run` too: it runs the gate), and **`pibar stop-jobs`** boots out every job, and the
+--dry-run` too: it runs the gate — and so does the pen's writer, which runs the repo's
+gate; the linter, which runs none of yours, still answers), and **`pibar stop-jobs`** boots
+out every job, and the
 exit rule spends a **bound declared on the request** (`request.attempts_max`,
 `PIBAR_ATTEMPTS` 3) before it logs `GIVE UP` for good. An engine on neither leg is
 `NOT MINE TO STOP`, reported rather than replaced.

@@ -82,6 +82,24 @@ test("the hold file makes every verb refuse and touch nothing", async () => {
   assert.equal(dry.status, 7, "a dry run ran the gate and wrote a file while the box was held");
   assert.match(dry.stdout, /HELD/);
   assert.equal(verbs().length, before, "and it still did not touch the engine on the way out");
+
+  // HP1 closed the last door: the pen's writer runs the repo's GATE — the repo's commands
+  // are "yours" — so held refuses it too, before the gate or a byte. `ask` was never the
+  // leak (it is refused at its own door); the writer was.
+  const handoffDir = join(home, "handoff");
+  const writtenBefore = existsSync(handoffDir) ? readdirSync(handoffDir).sort() : [];
+  const pen = await pibar(["handoff", "--body", taskFile, "--repo", root]);
+  assert.equal(pen.status, 7, `the pen wrote under a held box: ${pen.stdout}${pen.stderr}`);
+  assert.match(pen.stdout, /HELD/);
+  assert.match(pen.stdout, /runs nothing of yours/,
+    "the shared HELD line says engine and job; the pen's line names the gate");
+  const writtenAfter = existsSync(handoffDir) ? readdirSync(handoffDir).sort() : [];
+  assert.deepEqual(writtenAfter, writtenBefore, "no handoff and no receipt while held");
+
+  // The linter writes nothing and runs none of the repo's commands — it stays available.
+  const lint = await pibar(["handoff", "example"]);
+  assert.equal(lint.status, 0, `lint refused under hold: ${lint.stdout}${lint.stderr}`);
+  assert.equal(verbs().length, before, "and the whole excursion touched no engine");
 });
 
 test("past the restore bound pibar gives up instead of looping", async () => {

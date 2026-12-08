@@ -4018,10 +4018,19 @@ cmd_handoff() {
 # whatever exit code the write path returns. It holds no rule of its own and writes no byte.
 #
 # The measures run pre-swap, in this shell, while EM is still resident — which is the only
-# moment a gate can be run at all. `pibar hold` stops the engine verbs and this runs none:
-# the pen writes two files under $PIBAR_HOME and execs nothing but the runner, which refuses
-# an engine verb before it execs (`measure.engine_verb`).
+# moment a gate can be run at all. `pibar hold` refuses THIS writer too (HP1): the measures
+# are the repo's commands, and held means pibar runs nothing of yours — so the refusal comes
+# before the gate or a byte. The linter (`pibar handoff FILE`) writes nothing and runs none
+# of yours; it stays available.
 handoff_write() {
+  # HP1, at the one door that was left open: the pen runs the repo's gate in this shell,
+  # so a held box refuses the writer here — before the scan, the measures, or a byte. The
+  # shared HELD line says no engine and no job; THIS line says the other half, because
+  # "runs nothing of yours" is the ruling and the gate is the yours it names.
+  if held; then
+    log "  the pen runs your repo's gate — held means it runs nothing of yours; the linter still answers"
+    return 7
+  fi
   local id="h-$(date +%Y-%m-%d-%H%M%S)"
   local role=reviewer repo="$PWD" session="${PI_SESSION_ID:-}" deadline prof_dl out="" body=""
   local key val left=$#
@@ -4154,9 +4163,9 @@ handoff_write() {
 # `id:`, the `.md`, and the `.json` receipt have to be one thing named thrice.
 #
 # The measures run HERE, in this shell, pre-swap, while EM is still resident — which is the
-# only moment a gate can be run at all, and the reason `pibar hold` stops the engine verbs
-# and this runs none: the path writes two files under $PIBAR_HOME and execs nothing but the
-# runner, which refuses an engine verb before it execs (`measure.engine_verb`).
+# only moment a gate can be run at all. The HOLD refusal lives at the pen's door
+# (`handoff_write`, HP1), not here: `ask` is refused at ITS door before it reaches this
+# path, so this writer never runs under a held box from either caller.
 #
 # A refusal from THIS path names the VERB that is writing, not the pen: `ask` is a caller
 # now, and a line that opens `pibar handoff:` while the operator typed `pibar ask` sends them
