@@ -1609,10 +1609,12 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
       # Ruling 14: the window is named for the leg and the OPERATOR closes it — the
       # deadline kills nothing. What the flip keeps is the record: SD's pi session
       # writes its transcript to disk as it runs, named for the leg, and it outlives
-      # the pane. The two facts stay distinct (R2-F3): `$gone` was read at the top of
-      # THIS poll, so the line never claims a window is standing when the human
-      # closed it.
-      if [ "$gone" = 0 ]; then
+      # the pane. The two facts stay distinct (R2-F3) on a FRESH read, not on `$gone`:
+      # the poll's own read is one observation old by now, and the directions are not
+      # symmetric — calling a standing window gone tells the operator not to come close
+      # one that is. `list-panes` has no current-pane fallback (measured on tmux 3.8),
+      # so the re-read answers for THIS target or fails.
+      if tmux list-panes -t "$target" >/dev/null 2>&1; then
         log "  the window is left standing for the operator to close — nothing here kills it, and the engine is untouched"
       else
         log "  the window is already gone — nothing left standing, and the engine is untouched"

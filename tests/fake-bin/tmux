@@ -17,7 +17,8 @@
 #                     created later — the one fact that moves when the id lies.
 #   FAKE_NAME_GONE    when 1, every NAME-shaped `-t` target answers the way tmux 3.8
 #                     answers a window whose auto-name has moved on: `can't find window:
-#                     <name>`, exit 1 — for `select-window`, `send-keys` and `kill-pane`.
+#                     <name>`, exit 1 — for `list-panes`, `select-window`, `send-keys`
+#                     and `pipe-pane`.
 #                     An ID target (`@N`) still works. This is the measured fact the
 #                     window-id handle exists for: the pane's command renames the window,
 #                     so the name recorded while pi was alive names nothing after the close.
