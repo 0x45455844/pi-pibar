@@ -68,7 +68,7 @@ the boundary — a file a hand typed never passed through the tool — and then 
 | finished | valid, and the request asked `--mode forward` | a NEW session: `pibar main "Read the delegate RESULT …"` |
 | finished | valid, mode `return` | the parent: `pi --session <id>` |
 | exited / never started / no window | none or invalid | the parent, with the reason in the record |
-| deadline | whatever | warned in-pane, the **pane** killed (never the engine), then the exit rule |
+| deadline | whatever | warned in-pane, the **window left standing** for the operator (ruling 14), then the exit rule |
 
 Only the reviewer may ask `forward`; every other role returns to the parent, the session
 that knows what it asked for. The leg's budget is `request.deadline_s` — the profile's

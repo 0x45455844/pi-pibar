@@ -173,7 +173,7 @@ test("a pane that goes back to a shell with no RESULT returns the parent", async
   assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
 });
 
-test("a leg that never finishes: warn in-pane, kill the PANE, never the engine, then the exit rule", async () => {
+test("a leg that never finishes: warn in-pane, the window STANDS, never the engine, then the exit rule", async () => {
   paneSeq("pi", "zsh", "pi"); // sticky after the close: the delegate keeps thinking
   const id = requestId((await pibar(["ask", "--deadline", "2"])).stdout);
   const ran = await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none", PIBAR_SD_WARN_S: "2" }) });
@@ -182,11 +182,11 @@ test("a leg that never finishes: warn in-pane, kill the PANE, never the engine, 
 
   assert.match(log, /warned in-pane: \d+s left/);
   assert.match(callsText(), new RegExp(`display-message -t pi:@1 pibar: \\d+s left on this leg`));
-  assert.match(callsText(), new RegExp(`kill-pane -t pi:@1`));
+  assert.ok(!callsText().includes("kill-pane"), "the deadline kills no pane — ruling 14");
   assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
 
   // stop EM, up ED, and then the exit rule's restart — nothing else touched the server.
-  // The pane is what pibar kills; the engine is never in the pane.
+  // The window stands for the operator; the engine is never in the pane.
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)),
     ["stop", "up", "restart"], "the deadline killed a pane, not the engine");
   assert.equal(readState(id).phase, "failed");

@@ -1606,21 +1606,16 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
       # firing-instant test reads (SU15).
       st_set "sd.fired_us=$now_us_val"
       log "  the leg's deadline (${SD_DEADLINE_S}s) passed with the pane on '${pane:-?}'"
-      # The PANE, never the engine: pi is the pane's child, the server is nobody's
-      # child here, and Decided 9 outranks any delegate still thinking.
-      # And targeting a window that is gone cannot kill somebody else's pane: measured on
-      # tmux 3.8, `kill-pane -t <session>:<gone-window>` says `can't find window` and exits
-      # 1, leaving every other window of that session standing — unlike `display-message`,
-      # which answers for the CURRENT pane. That asymmetry is the whole reason a READ needs
-      # `list-panes` in front of it; the WRITE asks only so it can say WHICH fact happened.
-      if ! tmux kill-pane -t "$target" 2>/dev/null; then
-        # Two different facts, and the old single line claimed the wrong one: a pane that
-        # refuses to die is left running, a pane that is already gone is not (R2-F3).
-        if tmux list-panes -t "$target" >/dev/null 2>&1; then
-          log "  ! the pane would not die — it is left running, and the engine is still untouched"
-        else
-          log "  the pane is already gone — nothing to kill, and the engine is untouched"
-        fi
+      # Ruling 14: the window is named for the leg and the OPERATOR closes it — the
+      # deadline kills nothing. What the flip keeps is the record: SD's pi session
+      # writes its transcript to disk as it runs, named for the leg, and it outlives
+      # the pane. The two facts stay distinct (R2-F3): `$gone` was read at the top of
+      # THIS poll, so the line never claims a window is standing when the human
+      # closed it.
+      if [ "$gone" = 0 ]; then
+        log "  the window is left standing for the operator to close — nothing here kills it, and the engine is untouched"
+      else
+        log "  the window is already gone — nothing left standing, and the engine is untouched"
       fi
       [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
       SD_END=deadline
@@ -1632,7 +1627,7 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
       # "call finish now" in front of a human who closed that window minutes ago — and the
       # log would say it was warned in-pane when it was not (R2-F2).
       warned=1
-      tmux display-message -t "$target" "pibar: $(( left / 1000000 ))s left on this leg — call finish now, or the pane is closed and nothing is handed back" 2>/dev/null
+      tmux display-message -t "$target" "pibar: $(( left / 1000000 ))s left on this leg — call finish now, or the deadline hits and nothing is handed back" 2>/dev/null
       log "  warned in-pane: $(( left / 1000000 ))s left"
     fi
     sleep "$POLL_S"
@@ -2278,7 +2273,8 @@ run_restart_leg() {
   st_set "timing.delegate_wall_s=$(dur "$t0")"
   if [ "$leg_rc" != 0 ]; then
     # The leg ate its whole budget with the pane still busy. The deadline is the
-    # conductor's, the pane is what gets killed, and the exit rule is what runs next.
+    # conductor's, the window stands for the operator (ruling 14), and the exit
+    # rule is what runs next.
     exit_rule "delegate leg: SD deadline after $(dur "$t0")s" failed
     return 1
   fi
