@@ -504,6 +504,26 @@ test("the id is the pen's: a caller cannot desync §0, the file and the receipt"
   assert.ok(!existsSync(home));
 });
 
+test("a value slot cannot swallow the one flag the pen refuses", () => {
+  // SW1: `--role --id x` and `--out --id x` read `--id` as the VALUE of the flag before
+  // it, so the refusal above never fired and argparse answered `expected one argument`
+  // instead — exit 2 either way, but the reason that says WHY was gone. `--body` got the
+  // check in the R1-F1 round because its commit introduced the swallow; these four slots
+  // behave exactly as `ecc6b03` does, and a commit whose whole claim is that the pen's
+  // answers do not move may not move one. Every slot, both spellings.
+  const home = freshHome();
+  const tail = ["--body", brief, "--scope", sha, "--measure", "gate::true"];
+  for (const slot of ["--role", "--repo", "--session", "--out", "--body"]) {
+    for (const id of [["--id", "h-x"], ["--id=h-x"]]) {
+      const r = penIn(home, [...tail, slot, ...id]);
+      assert.equal(r.status, 2, `${slot} ${id[0]} was not refused: ${r.stdout}`);
+      assert.match(r.stderr, /the pen owns the id/,
+                   `${slot} swallowed ${id[0]} — argparse answered in the pen's place`);
+    }
+  }
+  assert.ok(!existsSync(home), "a refusal writes nothing — not even the home");
+});
+
 test("a path that would break the receipt line is refused before anything is written", () => {
   // R1-F6: the receipt arrives from the pen as ONE 0x1f-separated line and `read` stops at
   // a newline, so a path carrying either shifts every field after it — a record whose

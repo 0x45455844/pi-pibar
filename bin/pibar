@@ -4051,6 +4051,14 @@ handoff_write() {
         return 2 ;;
       --role | --repo | --session | --out)
         [ "$left" -gt 0 ] || { echo "pibar handoff: $key wants a value" >&2; return 2; }
+        # The value may not be the one flag this verb refuses (SW1): `--role --id x` used
+        # to swallow `--id` as the role's value, so the refusal above never fired and
+        # argparse answered `expected one argument` in the pen's place — the one answer
+        # that says WHY gone. Same check as `--body`'s slot (R1-F1), same reasoning: a
+        # value slot that swallows a refusal moves an answer this commit may not move.
+        case "$1" in
+          --id | --id=*) echo "$id_no" >&2; return 2 ;;
+        esac
         val="$1"; shift; left=$((left - 1))
         set -- "$@" "$key" "$val"
         case "$key" in
