@@ -45,7 +45,7 @@ const harness = (sid, { editor = "" } = {}) => {
     sleep: async (ms) => { t += ms; },
     pollMs: 5,
   }));
-  return { agent, dir, calls, paths: agent._paths, advance: (ms) => { t += ms; }, setEditor: (v) => { editor = v; } };
+  return { agent, dir, calls, paths: agent._paths };
 };
 
 const write = (file, obj) => writeFileSync(file, typeof obj === "string" ? obj : `${JSON.stringify(obj)}\n`);

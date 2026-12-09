@@ -1311,7 +1311,7 @@ sm_close() { # the window this request owns — the SM window
       # POLL_S is a fraction — the same trap SU15's µs clock exists to avoid.
       if [ "$(( $(now) - t0 ))" -ge "$SM_STOP_S" ]; then
         grace=$(( grace + 1 ))
-        [ "$grace" -gt 3 ] && break
+        [ "$grace" -gt 2 ] && break
       fi
       sleep "$POLL_S"
     done
