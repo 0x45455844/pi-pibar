@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import {
   assert, spawn, spawnSync, existsSync, readFileSync, readdirSync, rmSync, utimesSync,
-  writeFileSync, join, resolve,
+  writeFileSync, mkdirSync, join, resolve,
   REPO, PIBAR, FAKE_BIN, EM, ED, home, root, stateDir, port, calls, taskFile, tick,
   paneSeq, sdEnv, piArgv, expectArgv, engineFile, serve, served, callsText, verbs,
   env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
@@ -296,6 +296,99 @@ test("a mode found at the timeout, after the bound ran out, is named as a scroll
   assert.match(log, /pi stayed: its editor holds text/);
   assert.doesNotMatch(log, /the wait stopped on the mode/);
   assert.doesNotMatch(log, /eaten|never saw|never received/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+});
+
+// ---------------------------------------------------------------- the polite stop (PM3.e)
+//
+// The stop is a request TO pi, not a keystroke AT pi: the session's stop agent
+// (extensions/pibar-stop.js, pinned at the factory in pibar-stop-agent.test.mjs) saves
+// any draft, waits for the turn, and calls pi's own exit. The conductor's half is the
+// contract around it: the sentinel goes out for the RECORDED session id only, the
+// agent's answer is read only when it names THIS leg, every terminal path cleans the
+// stop directory — and the agent's absence is the fallback, which is what every case
+// above rides (they register no agent, so they pin the keystroke path's regression).
+
+const stopDirOf = () => join(home, "state", "stop");
+const registerAgent = (sid = "sess-parent-1") => {
+  mkdirSync(stopDirOf(), { recursive: true });
+  writeFileSync(join(stopDirOf(), `agent.${sid}`), `${JSON.stringify({ pid: 4242 })}\n`);
+};
+
+test("a registered stop agent closes SM with no keystroke, and the stop files die with the leg", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  registerAgent();
+  // A stale sentinel from a refused leg: deleted before the fresh one goes out.
+  writeFileSync(join(stopDirOf(), "request.sess-parent-1"), "stale\n");
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: { PIBAR_SM_STOP_S: "2" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /stop agent is registered \(sess-parent-1\)/);
+  assert.match(log, /SM closed via its stop agent/);
+  assert.doesNotMatch(callsText(), /C-d/, "the exit was pi's own — no keystroke at all");
+  assert.equal(readState(id).phase, "done");
+  for (const f of ["request.sess-parent-1", "request.sess-parent-1.consumed", "response.sess-parent-1"]) {
+    assert.ok(!existsSync(join(stopDirOf(), f)), `${f} survived the leg`);
+  }
+});
+
+test("the agent's busy refusal names the turn, sends no keystroke, and runs no engine verb", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  registerAgent();
+  // The agent's answer for THIS leg: it waited the bound and pi was still generating.
+  writeFileSync(join(stopDirOf(), "response.sess-parent-1"),
+    `${JSON.stringify({ state: "busy", request_id: id, waited_s: 2 })}\n`);
+  const ran = await pibar(["run", id], { env: { FAKE_PANE_CMD: "node", PIBAR_SM_STOP_S: "2" } });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+  assert.match(log, /still generating/);
+  assert.match(log, /No keystroke is sent at a session mid-thought/);
+  assert.doesNotMatch(callsText(), /C-d/);
+  assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
+});
+
+test("a stale refusal from another leg never refuses this one", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  registerAgent();
+  // A response left by a leg that died before its cleanup: it names another request,
+  // and the id match is what keeps it from answering this one. The pane stays `node`
+  // for one poll — the response is READ on that pass and must be ignored — before it
+  // walks to the shell. Without the poll the pin would pass on any code at all.
+  writeFileSync(join(stopDirOf(), "response.sess-parent-1"),
+    `${JSON.stringify({ state: "busy", request_id: "r-some-other-leg", waited_s: 2 })}\n`);
+  paneSeq("node", "node", "zsh");
+  const ran = await pibar(["run", id], { env: { PIBAR_SM_STOP_S: "2" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.match(readLog(id), /SM closed via its stop agent/);
+});
+
+test("the stop bound refuses naming the pane and the agent's last answer", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  registerAgent();
+  // The agent never answers (it crashed, or the pane lied): the bound is what refuses,
+  // and the refusal names what the code OBSERVED — the pane and the absent answer.
+  const ran = await pibar(["run", id], { env: { FAKE_PANE_CMD: "node", PIBAR_SM_STOP_S: "0" } });
+  assert.equal(ran.status, 1);
+  const log = readLog(id);
+  assert.match(log, /did not reach a shell within the stop bound/);
+  assert.match(log, /<none>/);
+  assert.doesNotMatch(callsText(), /C-d/);
+});
+
+test("the fallback keystroke path names a ctrl+D send that failed", async () => {
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  // No agent registered under the recorded session id: the keystroke path is the
+  // fallback, and there the send's status is checked — a send that failed is named,
+  // not burned as a bound at a session that never heard.
+  const ran = await pibar(["run", id], { env: { FAKE_PANE_CMD: "node", FAKE_C_D_FAIL: "1", PIBAR_SM_CLOSE_S: "2" } });
+  assert.equal(ran.status, 1);
+  assert.match(readLog(id), /ctrl\+D send itself failed/);
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
 });
 

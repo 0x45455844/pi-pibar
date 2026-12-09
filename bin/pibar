@@ -137,6 +137,8 @@
 #                   called never-started (the line is typed; pi has to wake up)  60
 #   PIBAR_SD_WARN_S how long before the leg's deadline to warn in-pane           120
 #   PIBAR_SM_CLOSE_S how long SM may take to close before the leg refuses        15
+#   PIBAR_SM_STOP_S how long SM's stop agent waits for an in-flight turn to settle
+#                  before it refuses the polite stop (PM3.e)                   120
 #   PIBAR_SM_REOPEN_S how long the reopen may wait for the window to walk back to a
 #                  shell before the resume line is shown instead of typed          30
 #   PIBAR_SD_WINDOW the SD session's name prefix (the session is <prefix>-<id>)  pibar
@@ -278,6 +280,13 @@ GUARD_POLL_S="${PIBAR_GUARD_POLL_S:-2}"
 # The comeback's two clocks (SU8: moved up with the other tuning values so one tune-file
 # read covers them). SM_CLOSE_S is how long SM may take to close before the leg refuses.
 SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
+# The polite stop's settle bound (PM3.e): how long SM's stop agent waits for an
+# in-flight turn to settle before it refuses the stop. pi exits BETWEEN thoughts, so a
+# parent mid-generation needs patience, not a keystroke — the three evidence legs died on
+# SM_CLOSE_S's 15s against exactly that. The agent's wait is the bound; the conductor's
+# own poll adds a grace of a few POLL_S for the exit to land. Same magnitude as READY_S:
+# a turn is bounded work, and a box that turns slower tunes it (SU8).
+SM_STOP_S="${PIBAR_SM_STOP_S:-120}"
 # How long the reopen may wait for the window to come back to a shell. `finish` writes the
 # RESULT and the delegate's process exits some time later, and the exit rule runs the moment
 # the file lands — so the pane is routinely still the delegate when the reopen asks.
@@ -369,7 +378,7 @@ log() {
 TUNE_FILE="$HOME_DIR/tune.local"
 TUNE_NAMES='PORT HOST RAM_FLOOR_GB DEADLINE_S LEASE_S POLL_S SETTLE_MAX READY_S
             SETTLE_S VERIFY_S SD_START_S SD_WARN_S WEDGE_S UNATTENDED_S STARTUP_S
-            GRACE_S GUARD_POLL_S SM_CLOSE_S SM_REOPEN_S BUSY_WAIT_S LABEL_PREFIX'
+            GRACE_S GUARD_POLL_S SM_CLOSE_S SM_REOPEN_S SM_STOP_S BUSY_WAIT_S LABEL_PREFIX'
 TUNE_CONTRIBUTED=""
 TUNE_CONFLICTS=0
 
@@ -1247,8 +1256,81 @@ sm_close() { # the window this request owns — the SM window
   cancel_mode "$target" || {
     log "  the pane will not leave its mode — refusing: a ctrl+D sent now feeds tmux, not pi"
     log_windows "  windows at the refusal"; return 1; }
+
+  # The polite path (PM3.e): the stop is a REQUEST TO pi, not a keystroke AT pi. The
+  # session's stop agent (extensions/pibar-stop.js, registered per session id under
+  # state/stop/) saves any draft to a sidecar, waits for the turn to settle up to
+  # SM_STOP_S, and calls pi's own graceful exit — the states the keystroke could not
+  # see are the states the agent IS. The record's parent session id is the key: a
+  # session acts only on a request written for it, so the fallback below is what an
+  # unregistered parent (no id, or an agent that never loaded) gets — today's
+  # discipline, unchanged, with the send's status now checked instead of assumed.
+  local stop_dir="$HOME_DIR/state/stop" agent_sid="" sent=""
+  agent_sid=$(st parent.session_id)
+  if [ -n "$agent_sid" ] && [ -f "$stop_dir/agent.$agent_sid" ]; then
+    log "  SM's stop agent is registered ($agent_sid) — asking it to close politely: draft-safe, waits for the turn up to ${SM_STOP_S}s"
+    # A stale sentinel from a refused leg is deleted before a fresh one goes out: the
+    # agent claims what it finds, and a request is not a queue. The RESPONSE is not
+    # deleted here: staleness is answered by the request_id match below, and a leg
+    # that dies before its cleanup leaves files the next leg's match simply ignores.
+    rm -f "$stop_dir/request.$agent_sid" "$stop_dir/request.$agent_sid.consumed"
+    if printf '{"id":"%s","wait_s":%s}\n' "$ID" "$SM_STOP_S" > "$stop_dir/request.$agent_sid.tmp" 2>/dev/null &&
+       mv "$stop_dir/request.$agent_sid.tmp" "$stop_dir/request.$agent_sid" 2>/dev/null; then
+      sent=1
+    else
+      log "  the stop request could not be written — falling back to the keystroke path"
+    fi
+  fi
+  if [ -n "$sent" ]; then
+    t0=$(now)
+    local grace=0
+    while :; do
+      pane=$(pane_cmd "$target")
+      case "$pane" in
+        zsh | bash | sh | dash | ksh | login | fish | -zsh)
+          log "  SM closed via its stop agent in $target ($(dur "$t0")s) — the exit was pi's own, and any draft is in the sidecar for the resume"
+          rm -f "$stop_dir/request.$agent_sid" "$stop_dir/request.$agent_sid.consumed" \
+                "$stop_dir/response.$agent_sid"
+          return 0 ;;
+      esac
+      # The agent's answer, and only this leg's: a response from a previous leg
+      # names a different request id and must not refuse this one.
+      if [ -f "$stop_dir/response.$agent_sid" ]; then
+        case "$(cat "$stop_dir/response.$agent_sid" 2>/dev/null)" in
+          *"\"state\":\"busy\""*\"request_id\":\"$ID\"*|*\"request_id\":\"$ID\"*\"state\":\"busy\"*)
+            log "  the stop agent waited ${SM_STOP_S}s for the turn to settle and pi was still generating — refusing the leg. No keystroke is sent at a session mid-thought: a ctrl+D there is the guess PM3.e exists to remove, and it eats a draft a character at a time"
+            log_windows "  windows at the refusal"
+            rm -f "$stop_dir/request.$agent_sid" "$stop_dir/request.$agent_sid.consumed" \
+                  "$stop_dir/response.$agent_sid"
+            return 1 ;;
+        esac
+      fi
+      # "stopped" means the exit is RUNNING; the pane walk to a shell is the proof, and
+      # the bound is the agent's wait plus a counted grace of polls. The grace is a
+      # COUNTER, not arithmetic on POLL_S: bash 3.2's $(( )) is integer-only and a tuned
+      # POLL_S is a fraction — the same trap SU15's µs clock exists to avoid.
+      if [ "$(( $(now) - t0 ))" -ge "$SM_STOP_S" ]; then
+        grace=$(( grace + 1 ))
+        [ "$grace" -gt 3 ] && break
+      fi
+      sleep "$POLL_S"
+    done
+    pane=$(pane_cmd "$target")
+    log "  SM did not reach a shell within the stop bound (${SM_STOP_S}s + grace) — the pane still answers '${pane:-?}', and the agent's last answer was: $(cat "$stop_dir/response.$agent_sid" 2>/dev/null || echo '<none>')"
+    log_windows "  windows at the close timeout"
+    rm -f "$stop_dir/request.$agent_sid" "$stop_dir/request.$agent_sid.consumed" \
+          "$stop_dir/response.$agent_sid"
+    return 1
+  fi
+
   t0=$(now)
-  tmux send-keys -t "$target" C-d 2>/dev/null
+  # The send's status is checked, not assumed: a keystroke that failed to send is a
+  # fact the refusal can name, where an unchecked send burns the bound blaming pi.
+  if ! tmux send-keys -t "$target" C-d 2>/dev/null; then
+    log "  the ctrl+D send itself failed — no keystroke reached the pane; refusing rather than watching a bound burn at a session that never heard"
+    log_windows "  windows at the failed send"
+    return 1
+  fi
   while :; do
     pane=$(pane_cmd "$target")
     case "$pane" in

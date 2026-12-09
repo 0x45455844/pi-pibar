@@ -188,6 +188,10 @@ case "$cmd" in
         [ -n "${FAKE_MODE_SEQ:-}" ] && printf '%s\n' "${FAKE_MODE_REENTER:-0}" > "$FAKE_MODE_SEQ"
         exit 0 ;;
     esac
+    # The close gesture itself: a bare C-d that the server refuses to send (PM3.b).
+    case "$*" in
+      *C-d*) [ "${FAKE_C_D_FAIL:-0}" = 1 ] && exit 1 ;;
+    esac
     # A named payload only: see FAKE_SEND_KEYS_FAIL in the header.
     case "$*" in
       *-l\ *)
