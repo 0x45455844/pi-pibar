@@ -24,6 +24,31 @@ import {
 // and tests/fake-bin/pi records the argv it was handed, so "the line" and "no launcher"
 // are pinned by the same run.
 
+// ------------------------------------------------- the record carries the ask (PM3.c)
+//
+// The env declaration is the ASK's: pi launches with --provider/--model, so a session's
+// env carries it, and an outside ask with no declaration is refused at that door (the
+// refusal half is pinned in leg-resolve.test.mjs). What the ask WRITES is the carrier for
+// everything after it: launchd one-shots carry none of the submitting session's env, so a
+// retry proceeds off the record alone — and the comeback names the RECORDED parent session,
+// which is how a retry outside the session can bring the session back at all.
+
+test("the record carries the declaration: a retry from a bare env proceeds and names the recorded session", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  const state = readState(id);
+  assert.equal(state.engine.em.provider, "Splash", "the ask records the declaration it was given");
+  assert.equal(state.engine.em.model, EM);
+  assert.equal(state.parent.session_id, "sess-parent-1");
+  // The retry: a launcher with NO declaration in its env — launchd's shape — walks the
+  // whole swap off the record, and the resume line it types names the record's session.
+  const ran = await pibar(["run", id], { env: { PI_PROVIDER: "", PI_MODEL: "", PI_SESSION_ID: "" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.match(callsText(), /send-keys -t pi:@1 -l pi --session sess-parent-1/,
+    "the comeback is typed from the record, not from a caller env that no longer exists");
+  assert.doesNotMatch(callsText(), /pi --continue/,
+    "a record that names the session must not fall to --continue");
+});
+
 const piArgs = () => {
   const lines = callsText().split("\n").filter((l) => /^pi( arg=|$)/.test(l));
   assert.ok(lines.length, `pibar execs no pi client. calls:\n${callsText()}`);

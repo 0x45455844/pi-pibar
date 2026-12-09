@@ -691,6 +691,37 @@ test("an undeclared $PI_PROVIDER is refused by name at the leg boundary, before 
     "a key command ran for a provider that is not declared");
 });
 
+test("an ask with NO declaration is refused by name — pibar will not guess the session's engine", () => {
+  // PM3.c, the refusal half: the declaration is the session's SELF-description — pi is
+  // launched --provider/--model, so a session's env CARRIES it, and an outside launcher
+  // (a terminal, a script) must carry it too. The case above pins a name that is wrong;
+  // this one pins the absence — the contract the outside launcher can drift through.
+  const r = rig("shell-nodecl", "!$PIBAR_CTL/marker key --show 8100");
+  const res = askPreview(r, { PI_PROVIDER: "", CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
+  assert.equal(res.status, 2, `an undeclared ask is not a bad call:\n${res.stdout}${res.stderr}`);
+  assert.match(res.stderr, /declares no provider \(\$PI_PROVIDER\)/,
+    `the refusal did not name the seam the caller was supposed to carry:\n${res.stderr}`);
+  assert.match(res.stderr, /will not guess/);
+  assert.match(res.stderr, /Nothing was written/);
+  assert.equal(existsSync(join(r.dir, "home", "state")), false,
+    "a refused ask left a state directory behind");
+  assert.ok(!existsSync(r.markerCalls) || readFileSync(r.markerCalls, "utf8").trim() === "",
+    "a key command ran for an ask that named no provider");
+});
+
+test("a declaration with no EM model is refused by name at the same door", () => {
+  // The provider without the model: one door, two halves — the refusal names WHICH
+  // half of the declaration is missing, because the caller carries both or neither.
+  const r = rig("shell-nomodel", "!$PIBAR_CTL/marker key --show 8100");
+  const res = askPreview(r, { PI_MODEL: "", CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
+  assert.equal(res.status, 2, `a model-less ask is not a bad call:\n${res.stdout}${res.stderr}`);
+  assert.match(res.stderr, /declares no EM model \(\$PI_MODEL\)/,
+    `the refusal did not name the missing half of the declaration:\n${res.stderr}`);
+  assert.match(res.stderr, /Nothing was written/);
+  assert.equal(existsSync(join(r.dir, "home", "state")), false,
+    "a refused ask left a state directory behind");
+});
+
 test("a DECLARED provider whose key command fails: a verdict about the credential, not a new verdict for the verb", () => {
   // The half the case above could no longer reach once PM1.b moved the undeclared-name
   // refusal in front of it: a provider that IS declared, whose own key command says no.
