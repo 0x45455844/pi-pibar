@@ -1453,6 +1453,17 @@ sm_reopen() { # reopen SM after EM is restored
     fi
     case "$pane" in
       zsh | bash | sh | dash | ksh | login | fish | -zsh)
+        # A mode held at the shell takes the resume line into ITSELF (PM3.b): the walk
+        # reads `pane_current_command`, which still answers the shell, while
+        # `send-keys` feeds the mode's key table. The close's discipline again — cancel
+        # first; a mode that will not clear refuses the typing with the state named, and
+        # the line is SHOWN so the human still has it.
+        if ! cancel_mode "$target"; then
+          tmux display-message -t "$target" -p "pibar: $line" 2>/dev/null &&
+            log "  shown in $target (the pane is a shell but held in a tmux mode that will not clear — not typed)"
+          log_windows "  windows at the refused reopen typing"
+          return 1
+        fi
         # CLAIM BEFORE THE KEYSTROKE. The `parent.resume_typed` check above cannot close
         # this: the wait widened the gap between READING that latch and STAMPING it to the
         # whole bound, and `pibar restore` force-takes the lease and runs the exit rule in
@@ -1537,7 +1548,7 @@ cancel_mode() { # leave the mode so a keystroke can reach the program under it
   # that pronounces both would be wrong in one of them and repeat in the other.
   local target="$1"
   [ "$(pane_in_mode "$target")" = 1 ] || return 0
-  log "  the SM pane is in a tmux mode (a scroll or a half-typed tmux prompt does that) — cancelling it: send-keys would feed the mode, not pi"
+  log "  the SM pane is in a tmux mode (a scroll or a half-typed tmux prompt does that) — cancelling it: send-keys would feed the mode, not the program under the pane"
   tmux send-keys -t "$target" -X cancel 2>/dev/null
   sleep "$POLL_S"
   [ "$(pane_in_mode "$target")" = 1 ] || return 0
@@ -1655,6 +1666,17 @@ sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has 
   run_cmd "log the SD pane" "tmux pipe-pane -t $(q "$SD_TARGET") -O $(q "cat >> $(q "$SD_LOG")")" \
     || log "  ! no pane log at $SD_LOG — the leg runs, but nothing will show what the pane printed"
   sd_launch "$id" || return 1
+  # A mode held AFTER the close eats this line exactly the way it ate the close's
+  # ctrl+D (PM3.b): `pane_current_command` still answers the shell under the mode, so
+  # the pane LOOKS ready, and `send-keys` feeds the MODE's key table instead — the
+  # launch path lands in the mode and the leg never starts. The close's discipline,
+  # applied to the next keystroke: cancel first; a mode that will not clear refuses
+  # the typing with the state named — the line lands at a listening pane or not at all.
+  cancel_mode "$SD_TARGET" || {
+    log "  the pane will not leave its mode — refusing to type the launch: send-keys now feeds the mode, not the shell"
+    log_windows "  windows at the refused launch typing"
+    return 1
+  }
   # Typed, then Enter: the `send-keys` form is what makes the window outlive pi, and
   # it is the only way to drive a pane the conductor does not own. WHAT is typed is the short
   # path, not the command — see `sd_launch` for the kilobyte this line used to lose.
