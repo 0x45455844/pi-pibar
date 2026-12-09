@@ -669,7 +669,14 @@ test("a busy port whose mid-turn is the recorded launcher's own gets a wait — 
   // the turn's end and the leg proceeds.
   writeFileSync(join(stateDir, "busy"), "1");
   const child = pibar(["ask"], { env: { PIBAR_BUSY_WAIT_S: "10" } });
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  // SU7's doctrine: the release waits on an OBSERVED quantity, not a fixed sleep. The
+  // log line that names the wait is the proof the pin's premise — the busy read
+  // happened and the wait began — is in the tree before the turn ends, so the case
+  // cannot pass on a machine too slow to have observed the busy at all.
+  const logDir = join(home, "log");
+  await waitFor("the pre-flight to name the wait",
+    () => readdirSync(logDir).some((f) => readFileSync(join(logDir, f), "utf8")
+      .includes("waiting for the turn to end")), 10000);
   rmSync(join(stateDir, "busy"), { force: true }); // the turn ends
   const r = await child;
   assert.equal(r.status, 0, r.stdout + r.stderr);

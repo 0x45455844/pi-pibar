@@ -978,8 +978,11 @@ live_sessions() { ps -axo pid=,args= | awk '$2=="pi"{print $1}'; }
 # refused by `leg_gates` instead. The gates read the needs, not the bystanders: a port the
 # leg does not own is never a refusal, because the box is fit for the swap whenever EM is
 # live and serving the main leg.
-box_preflight() { # read-only; refuses before anything is stopped
-  local sessions eng
+box_preflight() { # read-only; refuses before anything is stopped. $1 is the ask's
+  # session declaration — PM3.a's wait reads it as an ARGUMENT, not by dynamic scope,
+  # so the dependency sits in the signature and a future caller can neither inherit
+  # it by accident nor forget it by silence (R1-F1).
+  local sessions eng decl="${1:-}"
   eng=$(em_engine) || eng=""
   if [ -z "$eng" ] && [ "$EM_FAMILY" = splash ]; then
     log "PRECHECK FAIL  no engine binary on the PATH the job gets: $JOB_PATH"
@@ -1015,7 +1018,7 @@ box_preflight() { # read-only; refuses before anything is stopped
         fi
         break ;;
       wait)
-        if [ -z "${session:-}" ]; then
+        if [ -z "$decl" ]; then
           log "PRECHECK FAIL  the engine is not idle — someone is mid-turn ($PORT_REASON) —"
           log "  and this ask carries no session declaration, so the turn is not the"
           log "  launcher's own to wait through: a stranger stands down (ruling 22)"
@@ -1025,7 +1028,7 @@ box_preflight() { # read-only; refuses before anything is stopped
           waited=1
           wait_t0=$(now)
           log "PRECHECK  mid-turn on the port ($PORT_REASON) — this ask carries the session's"
-          log "  declaration (${session}): the EM serves the launcher, so the mid-turn is the"
+          log "  declaration (${decl}): the EM serves the launcher, so the mid-turn is the"
           log "  launcher's own generation — waiting for the turn to end, up to ${BUSY_WAIT_S}s"
         fi
         if [ "$(( $(now) - wait_t0 ))" -ge "$BUSY_WAIT_S" ]; then
@@ -3280,9 +3283,9 @@ cmd_ask() {
   # that is not `restart` — on `restart` the ED gate is the `run` phase's, after `up`.
   case "$transition" in
     restart)
-      box_preflight || return $? ;;
+      box_preflight "$session" || return $? ;;
     stop)
-      box_preflight || return $?
+      box_preflight "$session" || return $?
       if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model"; then
         :
       elif [ "$PORT_VERDICT" = unanswered ]; then
