@@ -643,7 +643,7 @@ test("pre-flight refuses before touching anything, and says why", async () => {
   const cases = [
     { name: "engine down", env: {}, seed: () => serve(""), code: 3, why: /no engine answers/ },
     { name: "EM on the wrong weights", env: {}, seed: () => serve(ED), code: 3, why: /not the main leg/ },
-    { name: "engine busy", env: {}, seed: () => writeFileSync(join(stateDir, "busy"), "1"), code: 4, why: /not idle/ },
+    { name: "engine busy, stranger", env: { PI_SESSION_ID: "" }, seed: () => writeFileSync(join(stateDir, "busy"), "1"), code: 4, why: /not idle/ },
     { name: "another live session", env: { FAKE_PI_PIDS: "4242 5150" }, seed: () => {}, code: 5, why: /exactly one live pi session/ },
   ];
   for (const row of cases) {
@@ -657,6 +657,50 @@ test("pre-flight refuses before touching anything, and says why", async () => {
     rmSync(join(stateDir, "busy"), { force: true });
     serve(EM);
   }
+});
+
+// ---------------------------------------------------------------- PM3.a: the self-busy wait
+
+test("a busy port whose mid-turn is the recorded launcher's own gets a wait — the leg proceeds when the turn ends", async () => {
+  // The evidence (PM3.a): the launching session calls `ask` mid-turn; the EM serves that
+  // session, so the port reports the launcher's OWN in-flight generation and the precheck
+  // stands down — the swap refusing the session that ordered it. The fix's shape is
+  // patience, not override: the ask carries the session's declaration, so the wait runs to
+  // the turn's end and the leg proceeds.
+  writeFileSync(join(stateDir, "busy"), "1");
+  const child = pibar(["ask"], { env: { PIBAR_BUSY_WAIT_S: "10" } });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  rmSync(join(stateDir, "busy"), { force: true }); // the turn ends
+  const r = await child;
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const id = requestId(r.stdout);
+  const log = readLog(id);
+  assert.match(log, /waiting for the turn to end/);
+  assert.match(log, /turn ended after/);
+  assert.match(log, /PRECHECK  ok/);
+  assert.ok(existsSync(join(home, "state", `${id}.json`)),
+    "the wait must end in an asked-for leg, not a refusal");
+});
+
+test("a stranger's busy turn still stands down — no declaration, no wait (ruling 22)", async () => {
+  // Ruling 22's column: the wait is the launcher's, and the declaration is what makes an
+  // ask the launcher's. No declaration, the turn is not the launcher's own to wait through.
+  writeFileSync(join(stateDir, "busy"), "1");
+  const r = await pibar(["ask"], { env: { PI_SESSION_ID: "", PIBAR_BUSY_WAIT_S: "5" } });
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.match(r.stdout, /not idle/);
+  assert.match(r.stdout, /no session declaration/);
+  assert.match(r.stdout, /ruling 22/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a stood-down ask writes no state");
+});
+
+test("the wait is bounded — a turn that never ends refuses with the bound named", async () => {
+  writeFileSync(join(stateDir, "busy"), "1");
+  const r = await pibar(["ask"], { env: { PIBAR_BUSY_WAIT_S: "1" } });
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.match(r.stdout, /did not end within 1s/);
+  assert.match(r.stdout, /still mid-turn/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused wait writes no state");
 });
 
 test("a live unrelated port does not refuse the leg — the box gates read the needs, not the bystanders", async () => {

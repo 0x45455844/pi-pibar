@@ -110,10 +110,13 @@ test("a `stop` leg stops EM, runs on ED's own triple, and restores EM — verb f
 test("a `stop` leg refuses a busy EM at `ask`, before the box gates let anything through", async () => {
   // The box gate exists to protect the engine stop; a leg that stops EM under a mid-turn
   // clamps the same stop the restart leg refuses. Nothing is stopped, nothing is composed.
+  // PM3.a: the ask carries the session's declaration, so the busy turn gets the WAIT — and
+  // a turn that never ends refuses at the bound, the refusal naming it.
   writeFileSync(join(stateDir, `busy-${emPort}`), "one request in service");
-  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL],
+    { env: { PIBAR_BUSY_WAIT_S: "1" } });
   assert.equal(asked.status, 4, `a busy EM was accepted: ${asked.stdout}${asked.stderr}`);
-  assert.match(readLog(requestId(asked.stdout)), /not idle/);
+  assert.match(readLog(requestId(asked.stdout)), /did not end within 1s/);
   assert.deepEqual(ctlCalls(), [], "a refused stop asked the box for a verb");
   assert.deepEqual(recorded(), [], "a refused stop wrote a state file");
 });

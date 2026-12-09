@@ -186,6 +186,9 @@ export function env(over = {}) {
     PIBAR_ED_MODEL: ED,
     PIBAR_POLL_S: "0.05",
     PIBAR_SM_REOPEN_S: "2",
+    // PM3.a's wait bound, tuned down like the other clocks: a case that plants a busy
+    // port and never releases it must refuse at the bound in a second, not at 300.
+    PIBAR_BUSY_WAIT_S: "2",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
     PIBAR_READY_S: "2",

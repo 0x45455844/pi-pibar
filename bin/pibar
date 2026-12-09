@@ -282,6 +282,12 @@ SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
 # RESULT and the delegate's process exits some time later, and the exit rule runs the moment
 # the file lands — so the pane is routinely still the delegate when the reopen asks.
 SM_REOPEN_S="${PIBAR_SM_REOPEN_S:-30}"
+# How long the pre-flight waits for the recorded launcher's OWN in-flight generation to end
+# (PM3.a): the ask carries the session's declaration, the EM serves that session, so a
+# mid-turn on the port is the launcher's own generation — patience, not override. A
+# stranger's turn still stands down (ruling 22); the wait is bounded, and the refusal names
+# the bound. Code default what every box shares; a box retunes it in its tune file (SU8).
+BUSY_WAIT_S="${PIBAR_BUSY_WAIT_S:-300}"
 # A generic prefix: a launchd label carries the box's identity, and a username is a box
 # fact, never a code default — a box that wants its operator's name in its labels tunes
 # it in its tune file (SU8).
@@ -363,7 +369,7 @@ log() {
 TUNE_FILE="$HOME_DIR/tune.local"
 TUNE_NAMES='PORT HOST RAM_FLOOR_GB DEADLINE_S LEASE_S POLL_S SETTLE_MAX READY_S
             SETTLE_S VERIFY_S SD_START_S SD_WARN_S WEDGE_S UNATTENDED_S STARTUP_S
-            GRACE_S GUARD_POLL_S SM_CLOSE_S SM_REOPEN_S LABEL_PREFIX'
+            GRACE_S GUARD_POLL_S SM_CLOSE_S SM_REOPEN_S BUSY_WAIT_S LABEL_PREFIX'
 TUNE_CONTRIBUTED=""
 TUNE_CONFLICTS=0
 
@@ -988,37 +994,72 @@ box_preflight() { # read-only; refuses before anything is stopped
   # because nothing here is resolved — a pre-flight refuses a swap that cannot be
   # planned, and an empty port is such a refusal ("nothing to swap away from") even
   # though the same empty port is a START at run time.
-  port_check plan "$EM_PROVIDER" "$EM_MODEL"
-  port_log "pre-flight"
-  case "$PORT_DECISION" in
-    proceed) ;;
-    wait)
-      log "PRECHECK FAIL  the engine is not idle — someone is mid-turn ($PORT_REASON)"
-      return 4 ;;
-    stand-down)
-      if [ "$PORT_VERDICT" = refused ]; then
-        # The SU3 case, at the gate that runs BEFORE any verb: a live engine holds this
-        # port and our credential is not its credential. It is not "no engine answers",
-        # and the fix is not `up` — `up` is the verb that would drop it.
-        log "PRECHECK FAIL  :$PORT refuses our API key — something IS there and it is not"
-        log "  ours to switch. Fix provider $EM_PROVIDER's key command, or stop what holds"
-        log "  the port by hand: $(em_ctl) status $PORT names the pid."
-        return 3
-      fi
-      if [ -n "$PORT_ID" ]; then
-        log "PRECHECK FAIL  :$PORT serves $PORT_ID, not the main leg $PORT_ASKED_SIG ($EM_MODEL)"
-        return 3
-      fi
-      log "PRECHECK FAIL  no engine answers on $HOST:$PORT — nothing to swap away from"
-      log "  start it first: $(cmd_up "$EM_MODEL")"
-      return 3 ;;
-    *)
-      # No decision, no plan: the port was never read (a bad provider, no declaration), and a
-      # swap planned against a port nobody asked is the swap that stops the wrong engine.
-      log "PRECHECK FAIL  pibar could not ask :$PORT what it holds (${PORT_REASON:-no answer})"
-      log "  and it will not plan a swap it cannot read the port for."
-      return 3 ;;
-  esac
+  # PM3.a — the precheck can refuse the launcher its own swap. The launching session calls
+  # `ask` mid-turn; the EM serves that session, so the port reports the launcher's OWN
+  # in-flight generation and `plan` answers `wait` — the swap refusing the session that
+  # ordered it. The fix's shape is patience, not override: an ask that carries a session
+  # declaration (`$session` — `$PI_SESSION_ID` inside pi, `--session` from a script, the
+  # same fact the record pins as parent.session_id) IS an ask from the session the EM
+  # serves, so the mid-turn on the port is the launcher's own generation: poll until the
+  # turn ends, bounded by BUSY_WAIT_S, and proceed. A stranger's busy turn still stands
+  # down (ruling 22 — the same column SU10 ruled on): with no declaration the turn is not
+  # the launcher's own to wait through, and the refusal says so.
+  local wait_t0="" waited=0
+  while :; do
+    port_check plan "$EM_PROVIDER" "$EM_MODEL"
+    port_log "pre-flight"
+    case "$PORT_DECISION" in
+      proceed)
+        if [ "$waited" = 1 ]; then
+          log "PRECHECK  the launcher's turn ended after $(dur "$wait_t0")s — the wait was patience, and the swap proceeds"
+        fi
+        break ;;
+      wait)
+        if [ -z "${session:-}" ]; then
+          log "PRECHECK FAIL  the engine is not idle — someone is mid-turn ($PORT_REASON) —"
+          log "  and this ask carries no session declaration, so the turn is not the"
+          log "  launcher's own to wait through: a stranger stands down (ruling 22)"
+          return 4
+        fi
+        if [ "$waited" = 0 ]; then
+          waited=1
+          wait_t0=$(now)
+          log "PRECHECK  mid-turn on the port ($PORT_REASON) — this ask carries the session's"
+          log "  declaration (${session}): the EM serves the launcher, so the mid-turn is the"
+          log "  launcher's own generation — waiting for the turn to end, up to ${BUSY_WAIT_S}s"
+        fi
+        if [ "$(( $(now) - wait_t0 ))" -ge "$BUSY_WAIT_S" ]; then
+          log "PRECHECK FAIL  the recorded launcher's turn did not end within ${BUSY_WAIT_S}s —"
+          log "  the port is still mid-turn ($PORT_REASON); refusing rather than swapping under it"
+          return 4
+        fi
+        sleep "$POLL_S"
+        continue ;;
+      stand-down)
+        if [ "$PORT_VERDICT" = refused ]; then
+          # The SU3 case, at the gate that runs BEFORE any verb: a live engine holds this
+          # port and our credential is not its credential. It is not "no engine answers",
+          # and the fix is not `up` — `up` is the verb that would drop it.
+          log "PRECHECK FAIL  :$PORT refuses our API key — something IS there and it is not"
+          log "  ours to switch. Fix provider $EM_PROVIDER's key command, or stop what holds"
+          log "  the port by hand: $(em_ctl) status $PORT names the pid."
+          return 3
+        fi
+        if [ -n "$PORT_ID" ]; then
+          log "PRECHECK FAIL  :$PORT serves $PORT_ID, not the main leg $PORT_ASKED_SIG ($EM_MODEL)"
+          return 3
+        fi
+        log "PRECHECK FAIL  no engine answers on $HOST:$PORT — nothing to swap away from"
+        log "  start it first: $(cmd_up "$EM_MODEL")"
+        return 3 ;;
+      *)
+        # No decision, no plan: the port was never read (a bad provider, no declaration), and a
+        # swap planned against a port nobody asked is the swap that stops the wrong engine.
+        log "PRECHECK FAIL  pibar could not ask :$PORT what it holds (${PORT_REASON:-no answer})"
+        log "  and it will not plan a swap it cannot read the port for."
+        return 3 ;;
+    esac
+  done
   accept_line EM "$PORT_ID" "$(serve_pid)" "resolved now (pre-flight)"
 
   case "$PORT_IDLE" in

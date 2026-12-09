@@ -202,6 +202,7 @@ export function env(over = {}) {
     PI_MODEL: EM,
     PIBAR_ED_MODEL: ED_REMOTE,
     PIBAR_POLL_S: "0.05",
+    PIBAR_BUSY_WAIT_S: "2",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",
     PIBAR_READY_S: "2",
