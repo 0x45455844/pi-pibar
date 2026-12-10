@@ -237,6 +237,7 @@ function env(over = {}) {
     PIBAR_HOST: "127.0.0.1",
     PI_PROVIDER: "Splash",
     PI_MODEL: EM,
+    PIBAR_ED_PROVIDER: "Splash",
     PIBAR_ED_MODEL: ED,
     PIBAR_POLL_S: "0.05",
     PIBAR_SETTLE_MAX: "3",

@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 12 KB — the engine ladder: this box's per-provider capability
      table, the tier verdicts, the dynamic rung, the declaration seam — read whole before
      touching the EM side of the loop. Caps are dykzei's, given with the first commit.
-     At 116 / 7.7 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 120 / 8.3 KB → at the line cap; the next fact evicts one. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine ladder: what each engine offers
 
@@ -9,7 +9,7 @@ Design record for the EM side of the loop. The review loop's principles — SM r
 leg runs on ED, the ping-pong — are engine-agnostic: they must not be splash-shaped. The
 ladder is a capability table, not a tier chart: one line per provider whose engine runs on
 this box, naming the verbs it ships, the verbs it has no shim for, what survives its switch,
-and that switch's measured cost (pibar `docs/results.tsv`, phases `SU6a`/`SU11`). Scope is
+and that switch's measured cost (pibar `docs/results.tsv`, phases `SU6a`/`SU11`/`SU12`). Scope is
 this box only; a second box re-takes the census.
 
 ## The shape of the rule
@@ -38,7 +38,8 @@ persistent-cache semantics — the cache decides the arms, R3). Higher tiers con
 | `Splash` :8100 — this box's EM | 3 | `splash-ctl` `up`/`stop`/`restart`, `served_model`, `key` | nothing pibar needs | resume + cache, both (cached=4736–5024 on re-hit) | switch 20.9 s (stop 1.5 + settle 4.5 + up 14.9) |
 | `Strata` :8080 | 1 | `strata-ctl` `up`/`stop`/`restart`, `key` | nothing pibar needs | nothing — the settle destroys both caches (cached=0) | switch 28.3 s (stop 11.3 + settle 8.4 + up 8.6) |
 | `OMLX` :8000 | 1 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | resume + cache, both | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
-| `MlxVlm` :8300 — the 120B VL, candidate ED for strong reviews | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |
+| `MlxVlm` :8300 — the 120B VL, **parked as an ED** (dykzei; nemotron reviews run on Kapitsa) | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |
+| `Kapitsa` :8013 — the go-to reviewer (nemotron 120B, dykzei's designation) | 1 | `kapi-ctl` `up`/`stop`/`restart` | nothing pibar needs | unmeasured | SU12 gate leg `r-2026-12-07-162725`: ED_rss 73.8 GB under the 107.5 GB Metal ceiling; switch cost unmeasured — the first pibar leg stamps it |
 | `Splash2` remote | 0 | reads only — key resolution, served id, `/status` liveness | `up`/`stop`/`restart` — refused by name at the ask, never guessed | n/a — no switch exists here | n/a — the refusal is the answer; tier 0 there states reach, not capability |
 
 The tier is the ceiling the shim earns: `omlx-ctl` ships the tier-1 verbs (SU6c), so `OMLX` is

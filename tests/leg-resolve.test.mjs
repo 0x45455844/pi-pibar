@@ -612,6 +612,7 @@ const askPreview = (r, over = {}) => spawnSync(BIN, ["ask", "--dry-run"], {
     // declared provider is the fixture's own Splash row.
     PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PI_PROVIDER: "Splash",
+    PIBAR_ED_PROVIDER: "Splash",
     PI_MODEL: "em-model",
     PIBAR_PORT: "1", // nothing listens here, and a closed port answers at once
     PIBAR_HOST: "127.0.0.1",
@@ -652,6 +653,7 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
       PIBAR_MODELS_JSON: FIXTURE_MODELS,
       PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
       PI_PROVIDER: "Strata",
+      PIBAR_ED_PROVIDER: "Strata",
       PI_MODEL: "qwen3.8-flash-next-unsloth-ud-q4_k_xl",
       PIBAR_PORT: "1",
       PIBAR_HOST: "127.0.0.1",

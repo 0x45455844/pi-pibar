@@ -201,7 +201,10 @@ EM_MODEL="${PI_MODEL:-}"
 # for a record written before EM1.d, and the only source in ask (which writes the pin).
 EM_FAMILY=""
 EM_TIER=""
-ED_MODEL="${PIBAR_ED_MODEL:-unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL}"
+# The delegate leg's default model: nemotron-3.5-super-vl, Kapitsa's declared id, paired
+# with ED_PROVIDER's Kapitsa default — dykzei's reviewer designation (SU12). The pair must
+# agree; a provider whose file does not declare this model refuses the ask by name.
+ED_MODEL="${PIBAR_ED_MODEL:-nemotron-3.5-super-vl}"
 # The declaration file a leg is resolved from (PM1.a). The same two names
 # `<family>-ctl` resolve, restated here so `pibar help` prints the
 # default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
@@ -216,9 +219,11 @@ MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models
 # own pin. A leading `~` is expanded in lib/engines.py, the same rule as models.json.
 ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engines.json}"
 # The provider each LEG resolves its declaration through, and the ONLY place either one
-# is set apart from `ask`'s --em-provider / --ed-provider. Schema B runs BOTH legs under
-# one provider name (Decided 13), so the default of each is `$PROVIDER` and every call site
-# below lands on the same declaration today's `splash-ctl key --show $PORT` read.
+# is set apart from `ask`'s --em-provider / --ed-provider. Schema B's default leg runs BOTH
+# legs under one provider name (Decided 13), so EM defaults to `$PROVIDER`; ED defaults to
+# Kapitsa — dykzei's reviewer designation (SU12: nemotron 120B) — a named pair (PM1.b) whose
+# transition the PAIR decides (PM1.c), every call site landing on the resolved name's own
+# declaration.
 # `ask` puts the ASKED names here for the length of its own process AND records them on the
 # request (`engine.em.provider`, `engine.ed.provider`) together with the transition the PAIR
 # implies (`engine.em.transition`); the one-shot verbs read the record, not the air, because a
@@ -227,7 +232,7 @@ ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engi
 # split-brain PM1.c names, so every ED-side probe asks ED's RECORDED triple and every EM-side
 # verb asks `$HOST:$PORT` — the box's own socket, which is what the family's ctl drives.
 EM_PROVIDER="$PROVIDER"
-ED_PROVIDER="$PROVIDER"
+ED_PROVIDER="${PIBAR_ED_PROVIDER:-Kapitsa}"
 DEADLINE_DEFAULT=3600
 DEADLINE_S="${PIBAR_DEADLINE_S:-$DEADLINE_DEFAULT}"
 # The cap on every BUDGET field (SU14): a leg's deadline or a grace wider than 48 h is not

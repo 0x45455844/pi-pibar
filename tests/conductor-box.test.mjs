@@ -264,6 +264,7 @@ test("EM1.d: a restart round driven off the session-driven EM shells the session
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,
+    PIBAR_ED_PROVIDER: "Strata",
     PIBAR_ED_MODEL: edModel,
   }});
   assert.equal(asked.status, 0, asked.stderr);
@@ -306,6 +307,7 @@ test("EM1.e: a cacheless EM is refused `--mode return`, naming the forward arm",
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,
+    PIBAR_ED_PROVIDER: "Strata",
     PIBAR_ED_MODEL: "qwen3.8-27b-unsloth-ud-q6_k_xl",
   }});
   assert.equal(r.status, 2, r.stdout + r.stderr);
@@ -471,6 +473,7 @@ test("SPLASH_CMD is NOT exported for a non-splash family", async () => {
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,
+    PIBAR_ED_PROVIDER: "Strata",
     PIBAR_ED_MODEL: edModel,
     SPLASH_CMD: "",
   }});

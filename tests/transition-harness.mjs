@@ -187,7 +187,7 @@ beforeEach(() => {
 });
 
 export function env(over = {}) {
-  return {
+  const merged = {
     PATH: `${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,
     HOME: process.env.HOME,
     PIBAR_HOME: home,
@@ -200,6 +200,7 @@ export function env(over = {}) {
     PIBAR_HOST: "127.0.0.1",
     PI_PROVIDER: "Splash",
     PI_MODEL: EM,
+    PIBAR_ED_PROVIDER: "Splash",
     PIBAR_ED_MODEL: ED_REMOTE,
     PIBAR_POLL_S: "0.05",
     PIBAR_BUSY_WAIT_S: "2",
@@ -227,6 +228,14 @@ export function env(over = {}) {
     FAKE_PANE_LINE: join(stateDir, "pane-line"),
     ...over,
   };
+  // The box default decoupled ED from the session's provider (Kapitsa is the
+  // reviewer — bin/pibar's ED_PROVIDER default), so the suite pins the pair
+  // explicitly: a case overriding PI_PROVIDER drags ED along, unless it names
+  // its own.
+  if (!("PIBAR_ED_PROVIDER" in over) && merged.PI_PROVIDER) {
+    merged.PIBAR_ED_PROVIDER = merged.PI_PROVIDER;
+  }
+  return merged;
 }
 
 // Async for the same reason every other pibar suite is async: the fake engines are

@@ -164,7 +164,7 @@ export const callsText = () => (existsSync(calls) ? readFileSync(calls, "utf8") 
 export const verbs = () => [...callsText().matchAll(/cmd=(\w+)/g)].map((m) => m[1]);
 
 export function env(over = {}) {
-  return {
+  const merged = {
     // FAKE_BIN on PATH because the conductor resolves the ENGINE binary from PATH,
     // the way splash-ctl does (`command -v splash`); see tests/fake-bin/splash.
     PATH: `${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,
@@ -183,6 +183,7 @@ export function env(over = {}) {
     PIBAR_LABEL_PREFIX: LABEL_PREFIX,
     PI_PROVIDER: "Splash",
     PI_MODEL: EM,
+    PIBAR_ED_PROVIDER: "Splash",
     PIBAR_ED_MODEL: ED,
     PIBAR_POLL_S: "0.05",
     PIBAR_SM_REOPEN_S: "2",
@@ -226,6 +227,14 @@ export function env(over = {}) {
     FAKE_PANE_LINE: join(stateDir, "pane-line"),
     ...over,
   };
+  // The box default decoupled ED from the session's provider (Kapitsa is the
+  // reviewer — bin/pibar's ED_PROVIDER default), so the suite pins the pair
+  // explicitly: a case overriding PI_PROVIDER drags ED along, unless it names
+  // its own.
+  if (!("PIBAR_ED_PROVIDER" in over) && merged.PI_PROVIDER) {
+    merged.PIBAR_ED_PROVIDER = merged.PI_PROVIDER;
+  }
+  return merged;
 }
 
 // `over.env` holds the case's overrides; it is merged into the suite env, never
