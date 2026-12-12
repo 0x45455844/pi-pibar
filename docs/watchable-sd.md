@@ -5,9 +5,10 @@
 
 `tmux` is already how the main session runs (`tmux ls` → `pi: 1 windows
 (attached)`). SD runs in **SM's own window**, not a new one — one window, pi
-restarting SM → SD → SM. SM closes before the leg starts (Ctrl-D, the documented
-non-destructive quit), leaving the pane a shell, and the launch line and the
-reopen line are both typed into that same shell.
+restarting SM → SD → SM. SM closes before the leg starts (the polite stop, PM3.e — pibar
+asks pi to exit itself; the Ctrl-D keystroke is the fallback where the stop agent is not
+loaded), leaving the pane a shell, and the launch line and the reopen line are both typed
+into that same shell.
 
 ```sh
 # the window already exists: SM's. The pane is the SM pane.

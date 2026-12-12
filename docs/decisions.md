@@ -71,8 +71,8 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     presentations of this one loop over this one record, chosen per call. Design: `docs/engines.md`.
 
 18. **One window — the comeback is automatic.** SM runs in one window; pibar closes it before
-    SD starts (Ctrl-D — pibar cannot see pi's editor state, and guessing is the one move it
-    must not make) and reopens it after EM is restored, typed AND Entered: the opening message
+    SD starts (the polite stop, PM3.e — pibar asks pi to exit itself, keystroke as fallback —
+    pibar cannot see pi's editor state, and guessing is the one move it must not make) and reopens it after EM is restored, typed AND Entered: the opening message
     is the session's to triage, and a line typed without Enter is a decision left to a human.
     `return` types `pi --session <id> <msg>`, `forward` types `pibar main <msg>`. Multi-window
     was rejected: the return message can only land where SM is dead, and one window is where

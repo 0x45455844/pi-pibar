@@ -1,6 +1,6 @@
-<!-- budget: ≤ 170 lines / 11 KB — the transition design record: read whole before editing. At 147 / 10.9 KB
+<!-- budget: ≤ 170 lines / 11 KB — the transition design record: read whole before editing
      run_phase, the exit rule, or preflight. Caps are dykzei's, given for this file with its
-     first commit. At 143 / 10.2 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     first commit. At 145 / 10.9 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The transition: how EM gets out of ED's way, derived per pair
 
@@ -9,7 +9,7 @@ from the findings and the rulings instead of re-deriving both. It lives here, no
 roadmap, because §4/§3 of that roadmap die with their rows and this mechanism is not.
 
 **Three answers from dykzei settle the shape.** (1) No per-provider caps table — the menu is
-`ED` × `MD` and the transition is *derived from the pair*. (2) Row 3, ED on another box, is
+what ED is against EM, and the transition is *derived from the pair*. (2) Row 3, ED on another box, is
 `none`: EM does not move, SM stays available, the delegate is fire-and-collect — which is how the
 remote arm already works, so nothing there changes; it just sits at the bottom of the menu.
 (3) The release path is retired. `unload` released EM's weights over HTTP — the release held for
@@ -23,7 +23,7 @@ contract (SU11) — and EM restarts on every exit path. The release measurement 
 
 | you ask | derived | what pibar does | engine verbs against ED |
 |---|---|---|---|
-| ED = EM's engine, `MD` = another model (27B, another MoE) | `restart` | today's path, **verb-for-verb identical** | pibar drives them all |
+| ED = EM's engine, ED model = another model (27B, another MoE) | `restart` | today's path, **verb-for-verb identical** | pibar drives them all |
 | ED = another engine on this box (MlxVlm, any tier-1 family) | `stop` | EM stops clean → settle → a dead ED at booking takes the cold-start contract (SU11): pibar starts ED through its declared family's ctl and waits the recorded id (READY_S) → SD → ED stops → settle → EM restarts | the family's ctl: `up`/`stop` on ED's own port — a quiet leg (ED already up) still gets **zero** |
 | ED = another box | `none` | nothing local; SD runs against the declared triple | **zero** |
 

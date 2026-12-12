@@ -319,7 +319,7 @@ def cmd_transition(args):
     """Which transition this PAIR of declared legs implies, and why.
 
     Derived from the two declarations and the local-hosts seam, never from a per-provider
-    caps table: the menu is ED x MD and a table would be a second, stale-able copy of what the
+    caps table: the menu is what ED is against EM, and a table would be a second, stale-able copy of what the
     declarations and the engine already say (docs/transition.md).
     """
     providers = load_providers(args.file)

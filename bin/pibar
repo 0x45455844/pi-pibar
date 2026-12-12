@@ -89,7 +89,7 @@
 #   the end) or the none leg, and `ask` refuses `return` naming the missing capability
 #   (R3). The role gate is separate: only the reviewer may go forward.
 #
-# Schema B (docs/decisions.md rulings 11/13): the DEFAULT leg is BOTH legs on the session's
+# Schema B (docs/decisions.md rulings 13/17): the DEFAULT leg is BOTH legs on the session's
 # provider — one server, weights swapped. EM is the SM session's engine (whatever weights
 # serve it — never a constant), ED the delegate leg. There is no second engine to drive: two
 # do not fit on a box that keeps one engine resident (ruling 2, docs/schema-a-b.md), so the
