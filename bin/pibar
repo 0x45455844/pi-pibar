@@ -140,7 +140,7 @@
 #   PIBAR_SM_STOP_S how long SM's stop agent waits for an in-flight turn to settle
 #                  before it refuses the polite stop (PM3.e)                   120
 #   PIBAR_STOP_DRAIN_S how long the engine stands idle between SM's close and the EM stop's
-#                  SIGINT, so the last turns' restore points reach the SSD first (C10)      7
+#                  SIGINT, so the last turns' restore points reach the SSD first (C10)     15
 #   PIBAR_SM_REOPEN_S how long the reopen may wait for the window to walk back to a
 #                  shell before the resume line is shown instead of typed          30
 #   PIBAR_SD_WINDOW the SD session's name prefix (the session is <prefix>-<id>)  pibar
@@ -300,9 +300,9 @@ SM_STOP_S="${PIBAR_SM_STOP_S:-120}"
 # do not always survive a stop within seconds of the close — the next start counts them
 # ("took back") and the lookup cannot use them, and the return re-prefills its own prefix
 # (the 144115 return: 7,808 of 148,196 tokens cached). 0 turns the wait off; the box
-# doubles it (7 → 14 → 28) until a review-loop return lands warm. Keep it under LEASE_S:
+# doubles it (15 → 30 → 60) until a review-loop return lands warm. Keep it under LEASE_S:
 # a sleeping step cannot renew the lease. The mechanism and the seams: drain_wait().
-STOP_DRAIN_S="${PIBAR_STOP_DRAIN_S:-7}"
+STOP_DRAIN_S="${PIBAR_STOP_DRAIN_S:-15}"
 # How long the reopen may wait for the window to come back to a shell. `finish` writes the
 # RESULT and the delegate's process exits some time later, and the exit rule runs the moment
 # the file lands — so the pane is routinely still the delegate when the reopen asks.

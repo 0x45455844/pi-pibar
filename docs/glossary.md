@@ -91,7 +91,7 @@ record, never the box (ruling 16, `transition.md`).
   the stop's SIGINT has to write them — points extending a restored prefix do not always survive
   a stop within seconds of the close: the next start counts them ("took back"), the lookup
   cannot use them, and the return re-prefills its own prefix. The knob `PIBAR_STOP_DRAIN_S`
-  (default 7, 0 turns the wait off, a malformed value waits nothing) sits at both EM-stop seams
+  (default 15, 0 turns the wait off, a malformed value waits nothing) sits at both EM-stop seams
   in `bin/pibar`; the box doubles it until a review-loop return lands warm. Mechanism and
   ladder: `drain_wait()` and the knob block.
 
