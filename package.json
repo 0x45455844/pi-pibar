@@ -14,6 +14,9 @@
     "use": "test:fast runs every tests/*.test.mjs except the conductor-* shards and is for iterating on non-swap work; npm test — the whole suite, the conductor shards included — is the gate for anything touching the swap, exit-rule, or lease paths"
   },
   "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./extensions/pibar-stop.js", "./extensions/pibar-return.js"]
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
   }
