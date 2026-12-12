@@ -203,6 +203,8 @@ export function env(over = {}) {
     PIBAR_ED_PROVIDER: "Splash",
     PIBAR_ED_MODEL: ED_REMOTE,
     PIBAR_POLL_S: "0.05",
+    // The fake engine has no SSD to drain — the production drain wait (C10) is a per-test opt-in.
+    PIBAR_STOP_DRAIN_S: "0",
     PIBAR_BUSY_WAIT_S: "2",
     PIBAR_SETTLE_MAX: "3",
     PIBAR_LEASE_S: "30",

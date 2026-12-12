@@ -107,6 +107,28 @@ test("a `stop` leg stops EM, runs on ED's own triple, and restores EM — verb f
   assert.match(log, /RESUME  pi --session sess-parent-1/);
 });
 
+test("the drain wait stands before the stop leg's EM stop, and changes no verb (C10)", async () => {
+  // The same knob as the conductor suite's case, on the `stop` transition's seam: SM dead,
+  // the engine idle while the background writer flushes, then the SIGINT — and the leg's
+  // verbs byte-identical to the pin above.
+  const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
+  assert.equal(asked.status, 0, asked.stderr);
+  const id = requestId(asked.stdout);
+  const ran = await pibar(["run", id], { env: { PIBAR_STOP_DRAIN_S: "1" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  const drain = log.indexOf("drain wait 1s");
+  assert.ok(drain >= 0, "the drain wait is logged on the stop leg");
+  const firstExec = log.indexOf("exec:", drain);
+  assert.ok(firstExec > drain, "a verb follows the drain wait");
+  assert.match(log.slice(firstExec, log.indexOf("\n", firstExec)), /exec:.*\bstop\b/,
+    "the first verb after the drain wait is the EM stop");
+  assert.deepEqual(ctlCalls(), [
+    `cmd=stop port=${emPort} MODEL=`,
+    `cmd=up port=${emPort} MODEL=${EM}`,
+  ], "the wait changed the stop leg's verbs");
+});
+
 test("a `stop` leg refuses a busy EM at `ask`, before the box gates let anything through", async () => {
   // The box gate exists to protect the engine stop; a leg that stops EM under a mid-turn
   // clamps the same stop the restart leg refuses. Nothing is stopped, nothing is composed.

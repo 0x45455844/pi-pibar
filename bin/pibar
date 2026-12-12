@@ -139,6 +139,8 @@
 #   PIBAR_SM_CLOSE_S how long SM may take to close before the leg refuses        15
 #   PIBAR_SM_STOP_S how long SM's stop agent waits for an in-flight turn to settle
 #                  before it refuses the polite stop (PM3.e)                   120
+#   PIBAR_STOP_DRAIN_S how long the engine stands idle between SM's close and the EM stop's
+#                  SIGINT, so the last turns' restore points reach the SSD first (C10)      7
 #   PIBAR_SM_REOPEN_S how long the reopen may wait for the window to walk back to a
 #                  shell before the resume line is shown instead of typed          30
 #   PIBAR_SD_WINDOW the SD session's name prefix (the session is <prefix>-<id>)  pibar
@@ -292,6 +294,15 @@ SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
 # own poll adds a grace of a few POLL_S for the exit to land. Same magnitude as READY_S:
 # a turn is bounded work, and a box that turns slower tunes it (SU8).
 SM_STOP_S="${PIBAR_SM_STOP_S:-120}"
+# The drain wait (C10): how long the engine stands idle between SM's close and the EM
+# stop's SIGINT, so the last turns' restore points reach the SSD through the engine's
+# background writer instead of the stop's rushed drain. Points extending a restored prefix
+# do not always survive a stop within seconds of the close — the next start counts them
+# ("took back") and the lookup cannot use them, and the return re-prefills its own prefix
+# (the 144115 return: 7,808 of 148,196 tokens cached). 0 turns the wait off; the box
+# doubles it (7 → 14 → 28) until a review-loop return lands warm. Keep it under LEASE_S:
+# a sleeping step cannot renew the lease. The mechanism and the seams: drain_wait().
+STOP_DRAIN_S="${PIBAR_STOP_DRAIN_S:-7}"
 # How long the reopen may wait for the window to come back to a shell. `finish` writes the
 # RESULT and the delegate's process exits some time later, and the exit rule runs the moment
 # the file lands — so the pane is routinely still the delegate when the reopen asks.
@@ -383,7 +394,7 @@ log() {
 TUNE_FILE="$HOME_DIR/tune.local"
 TUNE_NAMES='PORT HOST RAM_FLOOR_GB DEADLINE_S LEASE_S POLL_S SETTLE_MAX READY_S
             SETTLE_S VERIFY_S SD_START_S SD_WARN_S WEDGE_S UNATTENDED_S STARTUP_S
-            GRACE_S GUARD_POLL_S SM_CLOSE_S SM_REOPEN_S SM_STOP_S BUSY_WAIT_S LABEL_PREFIX'
+            GRACE_S GUARD_POLL_S SM_CLOSE_S SM_REOPEN_S SM_STOP_S STOP_DRAIN_S BUSY_WAIT_S LABEL_PREFIX'
 TUNE_CONTRIBUTED=""
 TUNE_CONFLICTS=0
 
@@ -2352,6 +2363,22 @@ swap_preflight() { # the verb being resolved, for the log
   return 1
 }
 
+# The drain wait (C10), at both EM-stop seams: SM is dead, nothing has moved, and the engine
+# stands idle here so its background writer finishes the last turns' restore points before the
+# stop's SIGINT has to write them. The knob, the mechanism, and the ladder are named at
+# STOP_DRAIN_S. 0 turns it off; a value that is not a plain integer says so and waits nothing —
+# the seam invites values and never refuses, and a malformed knob must not strand a leg mid-swap.
+drain_wait() {
+  case "${STOP_DRAIN_S:-0}" in
+    ''|0*) return 0 ;;
+    *[!0-9]*)
+      log "  drain wait: STOP_DRAIN_S='${STOP_DRAIN_S}' is not a plain integer — no wait"
+      return 0 ;;
+  esac
+  log "  drain wait ${STOP_DRAIN_S}s — the engine stands idle so the last turns' restore points reach the SSD before the stop's SIGINT (C10)"
+  sleep "$STOP_DRAIN_S"
+}
+
 # The `restart` transition: today's swap, VERB FOR VERB — stop EM, wait for the RAM, load ED on
 # the same port, run the leg, stop ED, restore EM. It is a function now so that both non-swap
 # transitions can share the lease and the handoff boundary above it, and because a pinned verb
@@ -2366,6 +2393,10 @@ run_restart_leg() {
   # first verb, and stopping a hand-started engine is the harm the operator took — so the
   # same rule `restore_em` applies is applied here, before the verb rather than after.
   swap_preflight restart || return 1
+
+  # The drain wait (C10): SM is dead and the engine stands — idle here, before its first
+  # verb, so the cache flush is the engine's own work and not the stop's last resort.
+  drain_wait
 
   # --- EM down -------------------------------------------------------------
   t0=$(now)
@@ -2508,6 +2539,7 @@ run_quiet_leg() { # stop | none
 
   # --- EM down (`stop` only — the restart path's first verb, against the same port) ----------
   if [ "$how" = stop ]; then
+    drain_wait
     t0=$(now)
     st_phase em_stopped
     run_cmd "stop EM" "$(cmd_stop)" || { exit_rule "EM stop failed"; return 1; }

@@ -405,6 +405,27 @@ test("a registered stop agent closes SM with no keystroke, and the stop files di
   }
 });
 
+test("the drain wait stands the engine idle between SM's close and the stop verb (C10)", async () => {
+  // The knob the 144115 return asked for: SM dead, the engine standing idle while its
+  // background writer flushes the last turns' restore points, and only then the SIGINT.
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  registerAgent();
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: { PIBAR_SM_STOP_S: "2", PIBAR_STOP_DRAIN_S: "1" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  const smClosed = log.indexOf("SM closed via its stop agent");
+  const drain = log.indexOf("drain wait 1s");
+  assert.ok(smClosed >= 0, "SM closed");
+  assert.ok(drain > smClosed, "the drain wait follows SM's close");
+  const firstExec = log.indexOf("exec:", drain);
+  assert.ok(firstExec > drain, "a verb follows the drain wait");
+  assert.match(log.slice(firstExec, log.indexOf("\n", firstExec)), /exec:.*\bstop\b/,
+    "the first verb after the drain wait is the EM stop");
+  assert.equal(readState(id).phase, "done", "the wait did not break the leg");
+});
+
 test("the agent's busy refusal names the turn, sends no keystroke, and runs no engine verb", async () => {
   const asked = await pibar(["ask"]);
   const id = requestId(asked.stdout);

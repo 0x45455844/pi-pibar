@@ -187,6 +187,9 @@ export function env(over = {}) {
     PIBAR_ED_MODEL: ED,
     PIBAR_POLL_S: "0.05",
     PIBAR_SM_REOPEN_S: "2",
+    // The fake engine has no SSD to drain — the production drain wait (C10) is a per-test
+    // opt-in, so the suite never pays it by default.
+    PIBAR_STOP_DRAIN_S: "0",
     // PM3.a's wait bound, tuned down like the other clocks: a case that plants a busy
     // port and never releases it must refuse at the bound in a second, not at 300.
     PIBAR_BUSY_WAIT_S: "2",
