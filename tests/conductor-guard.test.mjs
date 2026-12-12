@@ -44,7 +44,7 @@ test("the ask preview names the SM's cwd, not the repo under review", async () =
   assert.equal(dry.status, 0, dry.stderr);
   // The shell's `$PWD` is the physical path; on macOS the tmpdir arrives through the
   // `/var` -> `/private/var` symlink, so compare against the resolved path.
-  const named = (dry.stdout.match(/RESUME  pi --session \S+ \'Read the delegate RESULT …\'   # [^#]+# cwd=(\S+)/) ?? [])[1];
+  const named = (dry.stdout.match(/RESUME  pi --session \S+.*# cwd=(\S+)/) ?? [])[1];
   assert.equal(named, realpathSync(smCwd), `preview must name the SM cwd, not ${REPO}\n${dry.stdout}`);
 });
 
@@ -160,6 +160,12 @@ test("the resume line never comes out blank, and restore does not rewrite histor
   assert.equal((await pibar(["run", id])).status, 0);
   assert.match(readLog(id), /RESUME  pi --continue/);
   assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --continue/);
+  // C11: --continue has no session id to key a msg file on, so it KEEPS the message
+  // form — the message rides the line — and no return-message file is written.
+  assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --continue .*delegate.*RESULT/,
+    "the --continue form carries the message on the line");
+  assert.equal(existsSync(join(home, "state", "return")), false,
+    "no session id, no msg file — the warm form is impossible here, and nothing pretends");
 
   // A finished request is history. `restore` may bring the engine up, but it does
   // not get to relabel a completed swap, add a row to the measurement, or type a

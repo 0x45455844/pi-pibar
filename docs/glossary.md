@@ -1,5 +1,5 @@
 <!-- budget: ≤ 225 lines / 17 KB — the vocabulary home: read whole by anyone naming, renaming,
-     or defining a pibar term. Cap = content + ~12% (dykzei's formula, C7). At 210 / 15.5 KB
+     or defining a pibar term. Cap = content + ~12% (dykzei's formula, C7). At 213 / 15.8 KB
      → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Glossary — pibar's words, named once
@@ -86,19 +86,22 @@ record, never the box (ruling 16, `transition.md`).
 - **one-engine-loaded** — the invariant the contract serves: the box keeps exactly one engine's
   weights resident; two do not fit (ruling 2). C8's release path must keep it too — measured at
   its close.
-- **drain wait** — the engine stands idle before EM's stop verb (C10): SM is dead, nothing has
-  moved, and the engine's own background writer finishes the last turns' restore points before
-  the stop's SIGINT has to write them — points extending a restored prefix do not always survive
-  a stop within seconds of the close: the next start counts them ("took back"), the lookup
-  cannot use them, and the return re-prefills its own prefix. The knob `PIBAR_STOP_DRAIN_S`
-  (default 15, 0 turns the wait off, a malformed value waits nothing) sits at both EM-stop seams
-  in `bin/pibar`; the box doubles it until a review-loop return lands warm. Mechanism and
-  ladder: `drain_wait()` and the knob block.
+- **drain wait** — the engine stands idle before EM's stop verb (C10, toned by C11): SM is dead,
+  nothing has moved, and the engine's own background writer finishes the last turns' restore
+  points before the stop's SIGINT has to write them. C10 built it as the cache fix; C11 measured
+  the cold class and it was not this — the message-carrying resume renders history unlike the
+  birth process's live streaming, and the BARE resume is warm. So it is what it now is: a token
+  idle gap, default 3 s (0 off, malformed waits nothing), at both EM-stop seams; the doubling
+  ladder is retired with the diagnosis it served. Mechanism: `drain_wait()` and the knob block.
 
 ## Modes and weight states
 
-- **return** — resume the parent session (`pi --session <id>`) on its cache; offered only to an
-  EM declaring a cache that survives the swap (tier 3, R3); every role but the reviewer.
+- **return** — resume the parent session on its cache; offered only to an EM declaring a cache
+  that survives the swap (tier 3, R3); every role but the reviewer. The resume is BARE
+  (`pi --session <id>`): a message riding the line renders history unlike the birth process's
+  live streaming — the cold class (C11) — so the message rides `state/return/msg.<sid>` and
+  `extensions/pibar-return.js` injects it ~3 s after the resumed session starts (busy →
+  `followUp`); the sid-less `--continue` keeps the message form.
   **forward** — open a fresh session from the handoff (`pibar main`); deliberate compaction;
   reviewer-only (ruling 3).
 - **warm** — the engine holds what the next request needs: weights resident (ED is warm while

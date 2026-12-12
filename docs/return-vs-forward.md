@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
-     At 49 / 3.1 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 59 / 3.8 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The mode ruling, and what the forward loop has to log
 
@@ -14,6 +14,16 @@ a restart, so a resumed parent takes back its own restore points and prefills
 only what is new. What comes back is byte-identical prefix: a forward child
 recovers the shared part (system prompt, tools, skills) and nothing of the
 parent's conversation.
+
+The warm return is a BARE return (C11). A message riding the resume line
+(`pi --session <id> 'msg'`) renders its history unlike the birth process's live
+streaming — the cold class, measured: the cold resume matched only the shared
+head. So pibar types the bare line, writes the message to
+`state/return/msg.<sid>`, and `extensions/pibar-return.js` (loaded globally,
+sid-keyed like the stop agent) injects it ~3 s after the resumed session starts;
+the sid-less `--continue` form, which has no session id to key on, keeps the
+message form. The gate reads the injected message as the return line: the first
+request after it is the one `warm-return` answers for.
 
 | | value | command |
 |---|---|---|

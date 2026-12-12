@@ -125,6 +125,10 @@ test("a finished leg with a valid RESULT forwards a NEW session on the main leg"
   // provider and model are whatever the port is standing on when Enter is pressed.
   assert.match(log, /RESUME  pibar main .*Read the delegate RESULT at/);
   assert.match(callsText(), new RegExp(`send-keys -t pi:@1 -l pibar main .*Read the delegate RESULT at ${state.result.path}`));
+  // C11: forward opens a FRESH session — the message is the session's first prompt,
+  // not a resume's injected one; there is no parent sid to key a msg file on.
+  assert.equal(existsSync(join(home, "state", "return")), false,
+    "a forward leg writes no return-message file");
   assert.equal(served(), EM, "the box is back on the main leg before a new session opens on it");
 });
 

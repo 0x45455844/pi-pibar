@@ -61,7 +61,9 @@ test("the resume line carries no loadout flag: the head is fixed in the payload,
   const r = await pibar(["ask", "--dry-run"], { env: { PI_SESSION_FILE: file } });
   assert.equal(r.status, 0, r.stderr);
   const log = readLog(requestId(r.stdout), true);
-  assert.match(log, /RESUME  pi --session sess-parent-1 'Read the delegate RESULT …'/);
+  // C11: the preview shows the BARE resume — the message rides state/return/msg.<sid>
+  // (pibar-return.js injects it ~3s after the resumed session starts), not the line.
+  assert.match(log, /RESUME  pi --session sess-parent-1   # the parent resumed on the main leg — the message rides state\/return\/msg\.sess-parent-1/);
   assert.doesNotMatch(log, /RESUME  pi --session sess-parent-1 --tools/);
 });
 
@@ -137,10 +139,14 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   assert.equal(readState(id2).phase, "failed");
   const again = await pibar(["restore"], { env: { FAKE_PANE_CMD: "zsh" } });
   assert.equal(again.status, 0);
-  // The line typed on a leg that never ran names NO RESULT — there is no file to read, and
-  // a pointer at a missing artifact sends the returning session hunting for one.
-  assert.match(callsText(), /left no RESULT/);
-  assert.doesNotMatch(callsText(), /Read the delegate RESULT/);
+  // The message on a leg that never ran names NO RESULT — there is no file to read, and
+  // a pointer at a missing artifact sends the returning session hunting for one. C11:
+  // the typed line is BARE, so the message rides the file the agent is keyed on.
+  const msgFile = join(home, "state", "return", "msg.sess-parent-1");
+  assert.ok(existsSync(msgFile), "the bare comeback's message rides the file, not the line");
+  const msg = readFileSync(msgFile, "utf8");
+  assert.match(msg, /left no RESULT/);
+  assert.doesNotMatch(msg, /Read the delegate RESULT/);
 });
 
 // THE GESTURE ONLY LANDS ON A PANE THAT IS LISTENING (PM3). Two states stop a

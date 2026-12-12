@@ -49,6 +49,38 @@ test("the record carries the declaration: a retry from a bare env proceeds and n
     "a record that names the session must not fall to --continue");
 });
 
+// ------------------------------------------------- the bare comeback (C11)
+//
+// The cold class is the message-carrying resume: `pi --session <id> 'msg'` renders its
+// history unlike the birth process's live streaming, and the bare resume is warm. So
+// the comeback is typed BARE, and the message rides state/return/msg.<sid> for
+// pibar-return.js to inject ~3s after the resumed session starts — the same
+// sentinel-keyed-by-sid pattern as the stop agent. The extension's half of the contract
+// is pinned in pibar-return-agent.test.mjs; this pins the conductor's half: the line,
+// the file, and the log that names both.
+
+test("the comeback is bare and the message rides state/return/msg.<sid> (C11)", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
+  assert.equal((await pibar(["run", id])).status, 0);
+
+  // The typed line carries NO message: exact, to the end of the line.
+  assert.match(callsText(), /^tmux send-keys -t pi:@1 -l pi --session sess-parent-1$/m,
+    "the comeback is BARE — a message on the line is the cold class C11 removed");
+  assert.match(readLog(id), /RESUME  pi --session sess-parent-1   # mode=/);
+
+  // The message is on disk, keyed by the recorded parent session. A leg that never
+  // ran owes the no-RESULT message, naming the log it can read.
+  const msgFile = join(home, "state", "return", "msg.sess-parent-1");
+  assert.ok(existsSync(msgFile), "the bare resume's message rides the file the agent is keyed on");
+  const msg = readFileSync(msgFile, "utf8");
+  assert.match(msg, /^The delegate leg left no RESULT/);
+  assert.doesNotMatch(msg, /Read the delegate RESULT at/,
+    "a leg that wrote no RESULT owes no pointer at a missing artifact");
+
+  // The log names the file, so a pending message is discoverable from the run alone.
+  assert.match(readLog(id), new RegExp(`return message -> ${re(msgFile)}`));
+});
+
 const piArgs = () => {
   const lines = callsText().split("\n").filter((l) => /^pi( arg=|$)/.test(l));
   assert.ok(lines.length, `pibar execs no pi client. calls:\n${callsText()}`);

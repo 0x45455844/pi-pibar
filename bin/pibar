@@ -140,7 +140,8 @@
 #   PIBAR_SM_STOP_S how long SM's stop agent waits for an in-flight turn to settle
 #                  before it refuses the polite stop (PM3.e)                   120
 #   PIBAR_STOP_DRAIN_S how long the engine stands idle between SM's close and the EM stop's
-#                  SIGINT, so the last turns' restore points reach the SSD first (C10)     15
+#                  SIGINT, so the last turns' restore points reach the SSD first (C10; toned
+#                  to a token gap by C11 — the warm return is the bare resume's)      3
 #   PIBAR_SM_REOPEN_S how long the reopen may wait for the window to walk back to a
 #                  shell before the resume line is shown instead of typed          30
 #   PIBAR_SD_WINDOW the SD session's name prefix (the session is <prefix>-<id>)  pibar
@@ -294,15 +295,19 @@ SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
 # own poll adds a grace of a few POLL_S for the exit to land. Same magnitude as READY_S:
 # a turn is bounded work, and a box that turns slower tunes it (SU8).
 SM_STOP_S="${PIBAR_SM_STOP_S:-120}"
-# The drain wait (C10): how long the engine stands idle between SM's close and the EM
-# stop's SIGINT, so the last turns' restore points reach the SSD through the engine's
-# background writer instead of the stop's rushed drain. Points extending a restored prefix
-# do not always survive a stop within seconds of the close — the next start counts them
-# ("took back") and the lookup cannot use them, and the return re-prefills its own prefix
-# (the 144115 return: 7,808 of 148,196 tokens cached). 0 turns the wait off; the box
-# doubles it (15 → 30 → 60) until a review-loop return lands warm. Keep it under LEASE_S:
-# a sleeping step cannot renew the lease. The mechanism and the seams: drain_wait().
-STOP_DRAIN_S="${PIBAR_STOP_DRAIN_S:-15}"
+# The drain wait (C10, toned by C11): how long the engine stands idle between SM's close
+# and the EM stop's SIGINT, so the last turns' restore points reach the SSD through the
+# engine's background writer instead of the stop's rushed drain. C10 built it as the cache
+# fix — the cold return's re-prefill was blamed on restore points the rushed drain left
+# behind (the 144115 return: 7,808 of 148,196 tokens cached). C11 measured the cold class
+# and it was not this: the message-carrying resume (`pi --session <id> 'msg'`) renders
+# history unlike the birth process's live streaming, and the BARE resume is warm. The
+# return is fixed structurally, at the resume line, so the wait stays as what it now is:
+# a token idle gap — 3 s by default — that lets the writer finish before the SIGINT. The
+# doubling ladder (15 → 30 → 60) is retired with the diagnosis it served. 0 turns the wait
+# off. Keep it under LEASE_S: a sleeping step cannot renew the lease. The mechanism and
+# the seams: drain_wait().
+STOP_DRAIN_S="${PIBAR_STOP_DRAIN_S:-3}"
 # How long the reopen may wait for the window to come back to a shell. `finish` writes the
 # RESULT and the delegate's process exits some time later, and the exit rule runs the moment
 # the file lands — so the pane is routinely still the delegate when the reopen asks.
@@ -1411,26 +1416,67 @@ sm_close() { # the window this request owns — the SM window
 # `-p` resumes wrote no patch with or without it). The resume line therefore carries no loadout
 # flag: `session.py warm-return` is how a return's warmth gets checked, and the pin is gone.
 
+# The return message — the one the resumed parent reads first. It names the RESULT only
+# when there IS one. On a leg that never ran there is no file to read, and a line pointing
+# at a missing artifact sends the returning session looking for a document that was never
+# written; the log it can read is named instead.
+return_msg() {
+  if [ -s "$(st result.path)" ]; then
+    printf 'Read the delegate RESULT at %s and continue from it — it answers the task that was sent.' "$(st result.path)"
+  else
+    printf 'The delegate leg left no RESULT (end=%s state=%s) — read the leg log at %s and decide what to do next.' \
+      "$(st sd.end)" "$(st result.state)" "$(st log)"
+  fi
+}
+
 reopen_cmd() {
   local sid msg mode
-  # The message names the RESULT only when there IS one. On a leg that never ran there is
-  # no file to read, and a line pointing at a missing artifact sends the returning session
-  # looking for a document that was never written; the log it can read is named instead.
-  if [ -s "$(st result.path)" ]; then
-    msg="Read the delegate RESULT at $(st result.path) and continue from it — it answers the task that was sent."
-  else
-    msg="The delegate leg left no RESULT (end=$(st sd.end) state=$(st result.state)) — read the leg log at $(st log) and decide what to do next."
-  fi
+  msg=$(return_msg)
   mode=$(st result.mode)
   if [ "$mode" = forward ]; then
     printf 'pibar main %s' "$(q "$msg")"
     return 0
   fi
   sid=$(st parent.session_id)
-  # `pi [options] [--] [@files...] [messages...]` — a positional message rides on
-  # `--continue` exactly as it rides on `--session`, so the opening message is owed by
-  # every branch of this function, not by the two that happen to name a session.
-  if [ -n "$sid" ]; then printf 'pi --session %s %s' "$sid" "$(q "$msg")"; else printf 'pi --continue %s' "$(q "$msg")"; fi
+  # C11: the session form is BARE. A message riding the resume line (`pi --session <id>
+  # 'msg'`) renders its history unlike the birth process's live streaming, and the cold
+  # class was exactly that — the bare resume is warm. The message rides in
+  # state/return/msg.<sid> for pibar-return.js to inject ~3 s after the resumed session
+  # starts (write_return_msg below). `--continue` has no session id to key the file on,
+  # so it keeps the message form; forward opens a fresh session, message and all.
+  if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"; else printf 'pi --continue %s' "$(q "$msg")"; fi
+}
+
+# The return message, on disk, keyed by the parent's session id (C11). The bare resume
+# carries nothing on the line, so the message rides in $PIBAR_HOME/state/return/msg.<sid>
+# and the parent's pibar-return.js injects it ~3 s after its session_start — the same
+# sentinel-keyed-by-sid pattern as the stop agent (PM3.e), and the same discipline around
+# it: a stale message from a previous leg of this parent is deleted before a fresh one
+# goes out (the agent claims what it finds, and a message is not a queue), and the write
+# is a tmp+mv, so a resumed session never reads half a message. Forward mode and the
+# sid-less --continue form carry the message on the line itself — nothing to key, nothing
+# to write.
+write_return_msg() {
+  local mode sid dir file msg
+  mode=$(st result.mode)
+  [ "$mode" = forward ] && return 0
+  sid=$(st parent.session_id)
+  [ -n "$sid" ] || return 0
+  dir="$HOME_DIR/state/return"
+  file="$dir/msg.$sid"
+  msg=$(return_msg)
+  rm -f "$file" "$file.consumed" "$dir/response.$sid" 2>/dev/null
+  mkdir -p "$dir" 2>/dev/null || {
+    log "  state/return could not be created — the bare resume would carry no message"
+    return 1
+  }
+  if printf '%s\n' "$msg" > "$file.tmp" 2>/dev/null && mv "$file.tmp" "$file" 2>/dev/null; then
+    log "  return message -> $file — pibar-return.js injects it ~3s after the resume starts: $msg"
+    return 0
+  fi
+  rm -f "$file.tmp" 2>/dev/null
+  log "  the return message could not be written to $file — the bare resume would carry no message"
+  return 1
 }
 
 # Typed at most ONCE per request. The reopen line is typed so the dead
@@ -1438,11 +1484,17 @@ reopen_cmd() {
 # line, and every later exit rule — a manual `restore`, a guard that arrives after
 # the fact — would otherwise add one. The pane is not a log.
 sm_reopen() { # reopen SM after EM is restored
-  local target line pane
+  local target line pane typed
   line=$(reopen_cmd)
   log "RESUME  $line   # mode=$(st result.mode) cwd=$(st parent.cwd)  EM=$EM_PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
-  if [ -n "$(st parent.resume_typed)" ]; then
-    log "        already typed at $(st parent.resume_typed) — showing it, not typing it twice"
+  # C11: the bare resume's message rides in state/return/msg.<sid> — written here, before
+  # the line is delivered in any form (typed, shown, or pressed by hand later). A line
+  # already typed has already carried it, and a rewrite would resurrect a message the
+  # resumed session consumed.
+  typed=$(st parent.resume_typed)
+  [ -n "$typed" ] || write_return_msg
+  if [ -n "$typed" ]; then
+    log "        already typed at $typed — showing it, not typing it twice"
     return 0
   fi
   target=$(sm_target)
@@ -1934,6 +1986,10 @@ exit_rule() { # reason, terminal phase (done|failed)
     # EM is not standing: the reopen line is printed but never typed — the session
     # must not start on a box that cannot serve it. The operator presses it by hand
     # when the box is up, which is the one thing the typed Enter cannot know.
+    # C11: the message rides the file whether or not the line is typed — the bare resume
+    # pressed by hand injects it too. The latch applies here as in sm_reopen: a line
+    # already typed has already carried its message.
+    [ -n "$(st parent.resume_typed)" ] || write_return_msg
     log "RESUME  $(reopen_cmd)   # EM is down — not typed; press it when the box is up"
   fi
   # `keep` means the request was already terminal: history. No timing row, no
@@ -2365,7 +2421,7 @@ swap_preflight() { # the verb being resolved, for the log
 
 # The drain wait (C10), at both EM-stop seams: SM is dead, nothing has moved, and the engine
 # stands idle here so its background writer finishes the last turns' restore points before the
-# stop's SIGINT has to write them. The knob, the mechanism, and the ladder are named at
+# stop's SIGINT has to write them. The knob and the mechanism are named at
 # STOP_DRAIN_S. 0 turns it off; a value that is not a plain integer says so and waits nothing —
 # the seam invites values and never refuses, and a malformed knob must not strand a leg mid-swap.
 drain_wait() {
@@ -3595,7 +3651,9 @@ cmd_ask() {
   if [ "$mode" = forward ]; then
     resume_preview="pibar main 'Read the delegate RESULT …'   # a NEW session on the main leg"
   elif [ -n "$session" ]; then
-    resume_preview="pi --session $session 'Read the delegate RESULT …'   # the parent resumed on the main leg"
+    # C11: the resume line is bare — the message rides state/return/msg.<sid> for
+    # pibar-return.js, injected ~3s after the resumed session starts.
+    resume_preview="pi --session $session   # the parent resumed on the main leg — the message rides state/return/msg.$session"
   else
     resume_preview="pi --continue"
   fi
