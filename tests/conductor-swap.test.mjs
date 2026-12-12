@@ -426,6 +426,21 @@ test("the drain wait stands the engine idle between SM's close and the stop verb
   assert.equal(readState(id).phase, "done", "the wait did not break the leg");
 });
 
+test("a leading-zero wait is a plain integer and sleeps — only exactly 0 is off (C10)", async () => {
+  // The R1-F1 pin: the off case is `0)`, not `0*`, so `00` — leading zero, not
+  // exactly 0 — falls to the sleep. `00` exercises the same case edge as `07`
+  // without paying a 7-second wait: sleep 00 is 0 seconds.
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  registerAgent();
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: { PIBAR_SM_STOP_S: "2", PIBAR_STOP_DRAIN_S: "00" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.match(log, /drain wait 00s/, "a leading-zero integer waits and says so — it is not off");
+  assert.equal(readState(id).phase, "done", "the wait did not break the leg");
+});
+
 test("the agent's busy refusal names the turn, sends no keystroke, and runs no engine verb", async () => {
   const asked = await pibar(["ask"]);
   const id = requestId(asked.stdout);

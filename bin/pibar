@@ -2370,7 +2370,7 @@ swap_preflight() { # the verb being resolved, for the log
 # the seam invites values and never refuses, and a malformed knob must not strand a leg mid-swap.
 drain_wait() {
   case "${STOP_DRAIN_S:-0}" in
-    ''|0*) return 0 ;;
+    ''|0) return 0 ;;
     *[!0-9]*)
       log "  drain wait: STOP_DRAIN_S='${STOP_DRAIN_S}' is not a plain integer — no wait"
       return 0 ;;
