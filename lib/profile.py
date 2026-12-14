@@ -118,6 +118,23 @@ def main(argv):
         print(int(ms / 1000) if isinstance(ms, (int, float)) and ms > 0 else "")
         return 0
 
+    if cmd == "tools":
+        # The allowlist alone, extras merged by the SAME rule `argv` merges them by —
+        # a second opinion about one list is how the two answers drift. The chain
+        # guard (C14 T2) compares it against what a resumed session's transcript
+        # DECLARED (`session.py tools`), so the two name one surface in one order.
+        tools = [str(t) for t in prof.get("tools") or []]
+        while True:
+            extra_tool = take(rest, "--extra-tool")
+            if extra_tool is None:
+                break
+            if extra_tool not in tools:
+                tools.append(extra_tool)
+        if rest:
+            die(f"unknown argument {rest[0]!r}")
+        print(",".join(tools))
+        return 0
+
     if cmd != "argv":
         die(f"unknown command {cmd!r}")
 

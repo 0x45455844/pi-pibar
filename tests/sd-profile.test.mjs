@@ -99,6 +99,25 @@ test("the reviewer leg's surface is the review allowlist, not whatever the box d
   assert.ok(Number(reviewer.deadlineMs) > 0, `${SD}: reviewer has no positive deadlineMs`);
 });
 
+test("profile.py tools answers the allowlist the chain guard compares — extras merged by argv's own rule", () => {
+  // C14 T2: the guard compares what a resumed session DECLARED (`session.py tools`) against
+  // what the CURRENT profile names. The two lists must name one surface in one order, so
+  // `tools` merges --extra-tool by the same rule `argv` does — a second opinion about one
+  // list is how the guard and the launch line would drift apart.
+  const plain = spawnSync(PY, [PROFILE_PY, "tools", "--role", "reviewer"], { encoding: "utf8", env: noSeam });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal(plain.stdout.trim(), "read,grep,find,ls,bash");
+  const withFinish = spawnSync(PY, [PROFILE_PY, "tools", "--role", "reviewer", "--extra-tool", "finish"],
+    { encoding: "utf8", env: noSeam });
+  assert.equal(withFinish.status, 0, withFinish.stderr);
+  assert.equal(withFinish.stdout.trim(), "read,grep,find,ls,bash,finish",
+    "finish is appended by the same rule argv appends it by — the guard and the line agree");
+  const dup = spawnSync(PY, [PROFILE_PY, "tools", "--role", "reviewer",
+    "--extra-tool", "bash", "--extra-tool", "finish"], { encoding: "utf8", env: noSeam });
+  assert.equal(dup.status, 0, dup.stderr);
+  assert.equal(dup.stdout.trim(), "read,grep,find,ls,bash,finish", "an extra already on the list is not added twice");
+});
+
 test("profile.py run through a symlink still finds the shipped profile", () => {
   // The default is derived from the file's own location, so the one way it can rot
   // silently is a launcher that took the link's directory instead of the checkout —

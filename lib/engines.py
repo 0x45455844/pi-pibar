@@ -16,9 +16,22 @@ release door is retired: a declared door is a stale-able copy of a fact the engi
 answers, and the stop transition has no door to declare — a row declaring one is
 refused, not read.
 
+TIER IS A FACT ABOUT THE PAIR (C14 T2, dykzei): a provider's engine can serve
+different weights with different cache semantics — Kapitsa warm-resumes the
+unsloth-27B import (measured: SSD prefix cache survives a restart, 8773/8778
+tokens) and runs nemotron COLD — so a row may declare `model_tiers`, an object
+of exact model id -> tier, and `resolve --model M` answers THAT pair's tier:
+the override when the model is declared, the provider's own tier when it is
+not (the box default survives only for a leg nobody moved, the same shape the
+delegate model takes in `leg.py`). `resolve` without `--model` answers the
+provider's tier, unchanged for every caller that asks the provider-level
+question. Matching is exact and the map is validated like the tier beside it —
+a model_tiers entry that is not an integer in 0, 1 or 3 is `bad-row`, never a
+guess.
+
 Usage:
-  engines.py resolve    --provider P   -> provider/family/tier
-  engines.py providers                 -> the declared provider names, one per line
+  engines.py resolve    --provider P [--model M]  -> provider/family/tier
+  engines.py providers                            -> the declared provider names, one per line
 
 Common options:
   --file F     the declaration file. Default `$PIBAR_ENGINES_JSON`, else
@@ -49,7 +62,7 @@ BAD_ROW = 5
 
 FIELDS = ("provider", "family", "tier")
 TIERS = (0, 1, 3)
-ALLOWED_KEYS = ("family", "tier")
+ALLOWED_KEYS = ("family", "tier", "model_tiers")
 
 
 class Verdict(Exception):
@@ -104,7 +117,7 @@ def family_tier(row, name):
     for key in sorted(row):
         if key not in ALLOWED_KEYS:
             raise Verdict(BAD_ROW, "bad-row",
-                          f"provider {name} declares a key outside {{family, tier}}: {key}")
+                          f"provider {name} declares a key outside {{family, tier, model_tiers}}: {key}")
     family = row.get("family")
     if not isinstance(family, str) or not family.strip():
         raise Verdict(BAD_ROW, "bad-row",
@@ -119,9 +132,42 @@ def family_tier(row, name):
     return family.strip(), tier
 
 
+def model_tiers_of(row, name):
+    """The row's per-model tier map, validated like the tier beside it.
+
+    Optional: a row without it answers the provider's tier for every model.
+    Validated on EVERY resolve, not only the one that names a model — a row
+    that is malformed is malformed for every reader, and "never silently
+    tiered" cuts both ways: a guess is never made, and neither is a blind spot.
+    """
+    declared = row.get("model_tiers")
+    if declared is None:
+        return {}
+    if not isinstance(declared, dict):
+        raise Verdict(BAD_ROW, "bad-row",
+                      f"provider {name} declares model_tiers that is not an object")
+    for model, tier in declared.items():
+        if not isinstance(model, str) or not model.strip():
+            raise Verdict(BAD_ROW, "bad-row",
+                          f"provider {name} declares a model_tiers key that is not a non-empty string")
+        if isinstance(tier, bool) or not isinstance(tier, int):
+            raise Verdict(BAD_ROW, "bad-row",
+                          f"provider {name} declares model {model!r} at tier {tier!r}, "
+                          "not an integer in 0, 1 or 3")
+        if tier not in TIERS:
+            raise Verdict(BAD_ROW, "bad-row",
+                          f"provider {name} declares model {model!r} at tier {tier}, "
+                          "outside 0, 1 or 3")
+    return declared
+
+
 def cmd_resolve(args):
     row = row_for(load_engines(args.file), args.provider)
     family, tier = family_tier(row, args.provider)
+    model_tiers = model_tiers_of(row, args.provider)
+    if args.model:
+        # The pair's tier: the model's own when declared, the provider's when not.
+        tier = model_tiers.get(args.model, tier)
     values = {"provider": args.provider, "family": family, "tier": tier}
     for field in FIELDS:
         print(f"{field}={values[field]}")
@@ -144,6 +190,9 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="verb", required=True)
     p = sub.add_parser("resolve", help="resolve a declared provider into family/tier")
     p.add_argument("--provider", required=True)
+    p.add_argument("--model", default=None,
+                   help="answer THIS pair's tier: the model_tiers override when declared, "
+                        "the provider's own tier when not")
     p.add_argument("--file", default=None, help="default $PIBAR_ENGINES_JSON or ~/.pi/agent/engines.json")
     sub.add_parser("providers", help="the declared provider names").add_argument(
         "--file", default=None)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--temp N] [--session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M]
+#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--temp N] [--session ID] [--sd-session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M]
 #   THREE DIFFERENT CALLS, not three ways of the same one — pick one:
 #     a live call, e.g. `pibar ask --task BRIEF.md --role reviewer --mode return --repo DIR`:
 #       composes §1/§2/§3/§5/§6 (§0/§4/§7 are composed by ask, never typed) into the
@@ -28,6 +28,15 @@
 #   6 the NAME is taken, not the body: one handoff, one receipt, and a dry leg that
 #   finished inside its own second collides with the next ask landing in the same one —
 #   clear the taken receipt or ask again; there is nothing wrong with the brief
+#   CHAINING (C14 T2): `--sd-session ID` makes the leg RESUME the SD session a prior leg
+#   stamped instead of launching a fresh one, so the ED warm-prefills across the round
+#   boundary. It is a tier-3 privilege (dykzei): the resolved ED PAIR must be tier 3 —
+#   a cold ED pays the cold prefill every round for a chain that buys nothing, so the
+#   ask refuses below it rather than runs it. The guard also refuses a chain whose id no
+#   record stamped, whose role, ED pair, session file or declared surface disagrees with
+#   the call — every refusal at the keyboard, exit 2, nothing written. The chained line
+#   is a BARE `pi --session ID` (no name, no provider/model, no message on the line —
+#   C11): the brief rides state/return/msg.<sid> for pibar-return.js to inject.
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
@@ -150,6 +159,9 @@
 #                   never the box's pi-delegator.json
 #   PIBAR_FINISH_EXT the extension that gives SD its `finish` tool
 #                   default <repo>/extensions/pibar-finish.js
+#   PIBAR_RETURN_EXT the extension a CHAINED leg's resume line loads by its explicit
+#                   -e path, so the brief can ride a file instead of the line (C14 T2)
+#                   default <repo>/extensions/pibar-return.js
 #   PIBAR_LEASE_S   lease ttl; must exceed the longest step that cannot renew   90
 #   PIBAR_WEDGE_S   grace a LIVE pid gets on an expired lease when the engine
 #                   shows no loading evidence; a DEAD pid is taken over at once 180
@@ -274,6 +286,10 @@ SD_WARN_S="${PIBAR_SD_WARN_S:-120}"
 SD_WINDOW="${PIBAR_SD_WINDOW:-pibar}"
 DELEGATOR="${PIBAR_DELEGATOR:-$HERE/../profiles/sd.json}"
 FINISH_EXT="${PIBAR_FINISH_EXT:-$HERE/../extensions/pibar-finish.js}"
+# The warm-return injector a CHAINED leg loads by explicit -e path (C14 T2): the
+# resume line is bare, so the brief rides state/return/msg.<sid> and this injects it
+# ~3s after session_start — the same agent the parent's bare resume uses.
+RETURN_EXT="${PIBAR_RETURN_EXT:-$HERE/../extensions/pibar-return.js}"
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged,
 # when the engine gives no loading evidence: ~5x the slowest load measured on the
 # tuning box (`docs/results.tsv`) — retune per box in its tune file (SU8).
@@ -1586,7 +1602,7 @@ sm_reopen() { # reopen SM after EM is restored
 
 q() { printf '%q' "$1"; }
 
-SD_END=""      # finished | exited | deadline | never_started | no_window
+SD_END=""      # finished | exited | deadline | never_started | no_window | chain_missing
 SD_STATE=""    # valid | invalid | none — what the RESULT file turned out to be
 SD_TYPED=""    # what is TYPED into the pane: a path, not the command (see `sd_launch`)
 SD_TARGET=""
@@ -1674,9 +1690,6 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
     env_fmt="$env_fmt %s"
     env_args+=("$(q "DELEGATE_TEMPERATURE=$req_temp")")
   fi
-  SD_LINE=$(printf "$env_fmt --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s" \
-    ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
-    "$prof")
   # THE BRIEF IS THE ARTIFACT THAT WAS CHECKED. `run` asks the linter about
   # `request.handoff_file` at the boundary and refuses the swap when that file fails, so the
   # pane must be told to read THAT file: a leg pointed at the task file while the boundary
@@ -1692,7 +1705,35 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # records the path `publish.py` wrote, or the adopted file resolved the same way, so the
   # pane, the linter and the receipt name one file whatever cwd reads them from.
   brief=$(st request.handoff_file)
-  SD_LINE="$SD_LINE $(q "Read $brief and do the job it describes. Call finish with the RESULT when it is done.")"
+  # The SAME sentence on both rungs — the chained leg hears its brief from a file
+  # (C11: a message riding the resume line re-renders cold), the fresh one from the line.
+  local brief_msg
+  brief_msg="Read $brief and do the job it describes. Call finish with the RESULT when it is done."
+  local chained
+  chained=$(st request.sd_session)
+  if [ -n "$chained" ]; then
+    # C14 T2: a chained leg RESUMES the session a prior leg stamped. The line is a BARE
+    # resume: no --name (the session keeps its birth name, and this request's name would
+    # find nothing), no --provider/--model (pi restores the birth engine off the session's
+    # own model_change — a flag here would OVERRIDE the restore, and the guard checked the
+    # pair at the keyboard; the line must not ask a different question than the guard
+    # answered), and no message on the line. The brief rides state/return/msg.<sid> for
+    # pibar-return.js — loaded by its explicit -e path, which --no-extensions still
+    # honours — to inject ~3s after session_start. PIBAR_HOME rides the env so the
+    # extension's returnDir() is THIS conductor's, not the default it would otherwise derive.
+    env_fmt="$env_fmt %s"
+    env_args+=("$(q "PIBAR_HOME=$HOME_DIR")")
+    SD_LINE=$(printf "$env_fmt --session %s --no-extensions --no-skills --no-mcp -e %s %s" \
+      ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$chained")" "$(q "$RETURN_EXT")" "$prof")
+    if ! write_chain_msg "$chained" "$brief_msg"; then
+      return 1
+    fi
+  else
+    SD_LINE=$(printf "$env_fmt --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s" \
+      ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
+      "$prof")
+    SD_LINE="$SD_LINE $(q "$brief_msg")"
+  fi
 
   # THE LINE IS NOT TYPED; A PATH IS. A pane's pty drops the tail of a single typed line past
   # about a kilobyte — measured, 1020 bytes lands and 1070 does not — and a dropped
@@ -1713,6 +1754,30 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   fi
   chmod 600 "$script" 2>/dev/null || true
   SD_TYPED="sh $(q "$script")"
+}
+
+# The chained leg's brief, on disk, keyed by the session id it resumes (C14 T2). The
+# resume line is bare (C11), so the brief rides $PIBAR_HOME/state/return/msg.<sid> and
+# pibar-return.js — loaded by the line's explicit -e path — injects it ~3s after the
+# resumed session's session_start. The same discipline as the parent's return message
+# (write_return_msg): a stale message from a previous leg of this session is deleted
+# before a fresh one goes out (the agent claims what it finds, and a message is not a
+# queue), and the write is a tmp+mv, so a resumed session never reads half a message.
+write_chain_msg() { # session-id, message
+  local sid="$1" msg="$2" dir="$HOME_DIR/state/return" file
+  file="$dir/msg.$sid"
+  rm -f "$file" "$file.consumed" "$dir/response.$sid" 2>/dev/null
+  mkdir -p "$dir" 2>/dev/null || {
+    log "  state/return could not be created — the chained leg would carry no brief"
+    return 1
+  }
+  if printf '%s\n' "$msg" > "$file.tmp" 2>/dev/null && mv "$file.tmp" "$file" 2>/dev/null; then
+    log "  chained brief -> $file — pibar-return.js injects it ~3s after the resume starts: $msg"
+    return 0
+  fi
+  rm -f "$file.tmp" 2>/dev/null
+  log "  the chained brief could not be written to $file — the resumed session would hear nothing"
+  return 1
 }
 
 sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has been run
@@ -1885,6 +1950,17 @@ sd_record_session() { # the leg's session -> sd.session_id + sd.session_file (C1
   # named loses chaining, never the leg — the record simply carries no sd.session_id, and
   # the log says so.
   local name="$SD_WINDOW-$ID" out sid file rc
+  # C14 T2: a chained leg's session is the one the ask DECLARED — the stamp is already
+  # known, and find-session by THIS request's name would find nothing: the resumed
+  # session keeps its birth name. The record still names the session, same discipline as
+  # the fresh leg's stamp below.
+  local chained
+  chained=$(st request.sd_session)
+  if [ -n "$chained" ]; then
+    st_set "sd.session_id=$chained" "sd.session_file=$(st request.sd_session_file)"
+    log "SD session $chained — chained (resumed, not relaunched); the record names it"
+    return 0
+  fi
   out=$("$PY" "$LIB/session.py" find-session --name "$name" --since "$SD_T0")
   rc=$?
   case "$rc" in
@@ -1919,7 +1995,24 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
   local win=""
   win=$(sm_target); win="${win#*:}"
   st_set "sd.window=$win" "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
-  if sd_open "$id"; then
+  # C14 T2: the chain target's file must still be here at launch. The guard checked it at
+  # the keyboard; between the ask and the run it can still go, and a chained ask never
+  # degrades to a fresh leg — the leg ends by name, the exit rule brings the box back, and
+  # the parent gets "no RESULT" off the record's own absence.
+  local chained chained_file
+  chained=$(st request.sd_session)
+  if [ -n "$chained" ]; then
+    chained_file=$(st request.sd_session_file)
+    if [ ! -f "$chained_file" ]; then
+      SD_END=chain_missing
+      rc=1
+      log "the chain target's session file is gone ($chained_file) — the leg ends here by name;"
+      log "  a chained ask never degrades to a fresh leg, and the box comes back either way"
+    fi
+  fi
+  # SD_END set above (chain_missing) skips the launch entirely — both branches are guarded
+  # on it, so a leg that ends by name never opens a window and never watches one.
+  if [ -z "$SD_END" ] && sd_open "$id"; then
     st_set "sd.target=$SD_TARGET" "sd.launch=$SD_LINE" "sd.started_at=$(( SD_T0 / 1000000 ))" "sd.t0_us=$SD_T0"
     # The window's line names ED's RECORDED triple, not `$HOST:$PORT`: on a non-swap leg the box's
     # socket is a different engine, and a log line that printed it named the wrong machine as
@@ -1930,7 +2023,7 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
     log "SD in $SD_TARGET — $(st request.role) on $(st engine.ed.provider)/$id@$ed_host:$ed_port"
     sd_watch "$SD_TARGET" "$deadline" || rc=1
     sd_record_session
-  else
+  elif [ -z "$SD_END" ]; then
     SD_END=no_window
     log "NO WINDOW — the SM window could not be used; the box comes back and the parent gets the reason"
   fi
@@ -3134,6 +3227,10 @@ cmd_unhold() {
 cmd_ask() {
   WHO="ask"
   local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" temp="" session="${PI_SESSION_ID:-}" ed_contract="" ed_ctl=""
+  # C14 T2: the chain the leg RESUMES (--sd-session), and the session file the guard
+  # resolved it to — a global, not a local, because chain_guard (a function) sets it.
+  local sd_session=""
+  sd_session_file=""
   local mode=return handoff="" no_measure="" arg spec
   # The two legs and what each is ASKED of (PM1.b). The defaults are today's box: both legs
   # are `$PROVIDER` (Decided 13) and the delegate model is `$ED_MODEL`. A flag moves the LEG,
@@ -3171,7 +3268,7 @@ cmd_ask() {
       # The pattern is ONE line: bash 3.2 will not read a case pattern continued past a
       # newline after `|` (measured: `syntax error near unexpected token newline`), so the
       # width here is the shell's rule, not a style choice — wrapping it breaks the verb.
-      --role | --task | --handoff | --repo | --deadline | --temp | --mode | --session | --em-provider | --ed-provider | --ed-model)
+      --role | --task | --handoff | --repo | --deadline | --temp | --mode | --session | --sd-session | --em-provider | --ed-provider | --ed-model)
         [ $# -gt 0 ] || { echo "pibar ask: $arg wants a value" >&2; return 2; }
         case "$arg" in
           --role) role="$1" ;;
@@ -3182,6 +3279,8 @@ cmd_ask() {
           --temp) temp="$1" ;;
           --mode) mode="$1" ;;
           --session) session="$1" ;;
+          # C14 T2: the chain id this leg resumes — the SD session a prior leg stamped.
+          --sd-session) sd_session="$1" ;;
           # PM1.b: the provider each leg resolves its declaration through, and the id the
           # delegate leg asks for. Validated against the declaration file below, before
           # anything is written or probed.
@@ -3414,6 +3513,15 @@ cmd_ask() {
   # drives. The accept line, the `legs` line and every later verb now read one value.
   em_host="$HOST"; em_port="$PORT"
 
+  # C14 T2: the chain guard. `--sd-session` declares the leg RESUMES a session a prior
+  # leg stamped; the guard answers at the keyboard — before the held check, before the
+  # gates, before anything is written or probed — and refuses the chain by name when any
+  # fact of it disagrees with the call. It runs on the dry run too: a fact about the call
+  # and the records, answered while the box is still yours.
+  if [ -n "$sd_session" ]; then
+    chain_guard "$sd_session" || return 2
+  fi
+
   # Held means a human decided pibar is the problem. A dry run is NOT the exception it was:
   # since T4b.3c3 it runs the repo's gate and writes a handoff, so it is a verb like every
   # other one and `hold` refuses it. The read-only answers are still there — `pibar status`,
@@ -3541,7 +3649,7 @@ cmd_ask() {
       log "gates   leg-only (none): no engine is stopped, so the box gates do not run"
       leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
   esac
-  leg_preflight "$role" "$task" "$handoff" || return $?
+  leg_preflight "$role" "$task" "$handoff" "$sd_session" || return $?
 
   local id
   # A report, not a decision: this line tells a human which box the legs are on before
@@ -3825,6 +3933,7 @@ cmd_ask() {
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
     "request.handoff_file=$handoff" \
+    "request.sd_session=$sd_session" "request.sd_session_file=$sd_session_file" \
     "request.deadline_s=$deadline" "request.temp=$temp" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
     ${no_measure:+request.no_measure=1} \
     ${mrecord[@]+"${mrecord[@]}"} \
@@ -3940,12 +4049,147 @@ sd_target_preview() {
   printf '%s' "$target"
 }
 
+# The chain guard (C14 T2). `--sd-session <id>` declares that this leg RESUMES the SD
+# session a prior leg stamped — the ED warm-prefills across the round boundary instead
+# of every round being fresh-and-cold. The guard answers at the keyboard, before
+# anything is written or probed, and refuses the chain by name when any fact of it
+# disagrees with the call. Every refusal is ask's exit 2 shape — the reason on stderr,
+# nothing written — because a chain that cannot be sound is a bad call, not a degraded
+# leg: the alternative (launch fresh anyway, or launch on the wrong surface) is exactly
+# the ask-vs-served fiction the record exists to prevent.
+#
+#   tier      the resolved ED PAIR (provider + model) must be tier 3 — cache-aware.
+#             dykzei's ruling: a lower tier cannot warm-prefill across the boundary,
+#             and a chained ask on one pays the cold prefill every round for a chain
+#             that buys nothing. Refused, never silently run fresh.
+#   record    the id must be one a prior leg STAMPED (sd.session_id in run facts) —
+#             the chain is a record-to-record fact, not a free-form id, and the newest
+#             record carrying it is the live end (a chained leg re-stamps the same id).
+#   role      the prior leg's role is this ask's role: a chain across roles runs the
+#             leg under the surface the prior round chose.
+#   engine    the prior leg's ED pair is this ask's: a bare resume brings the session
+#             up on the engine it was BORN on (pi restores model_change off the
+#             session file, and a --provider/--model on the line would override the
+#             restore), so a different ED would run the leg on one engine while the
+#             record names another.
+#   file      the prior record's sd.session_file still exists — the resume keys on it.
+#   surface   the session's DECLARED tools are the current profile's tools: the profile
+#             moved since the chain target was born, and the resume would re-render a
+#             head the birth never rendered (and run a surface nobody chose).
+#
+# Sets sd_session_file on success; returns 1 with the refusal on stderr otherwise.
+chain_guard() { # the declared --sd-session value
+  local sid="$1" rid rec out tier prior_role prior_ed_provider prior_ed_model prior_file
+  local declared current
+
+  # --- tier: the pair's own tier, from engines.json through the one reader.
+  if ! out=$("$PY" "$LIB/engines.py" resolve --provider "$ED_PROVIDER" --model "$ed_model" \
+          --file "$ENGINES_JSON" 2>&1); then
+    echo "pibar ask: --sd-session names $sid, but engines.json answers nothing for the ED:" >&2
+    echo "  $(printf '%s' "$out" | head -1)" >&2
+    echo "  Nothing was written." >&2
+    return 1
+  fi
+  tier=$(printf '%s\n' "$out" | sed -n 's/^tier=//p' | head -1)
+  case "$tier" in
+    3) ;;
+    *)
+      echo "pibar ask: --sd-session is a tier-3 privilege, and the ED pair" >&2
+      echo "  $ED_PROVIDER/$ed_model is tier ${tier:-?} — a cold ED pays the cold prefill" >&2
+      echo "  every round for a chain that buys nothing. Every SDn here is a fresh start:" >&2
+      echo "  drop --sd-session, or point the leg at a tier-3 pair. Nothing was written." >&2
+      return 1 ;;
+  esac
+
+  # --- record: the id must be one a prior leg stamped.
+  if ! rid=$("$PY" "$LIB/state.py" find-session-record "$STATE_DIR" --session "$sid"); then
+    echo "pibar ask: --sd-session $sid names no session any leg stamped — the chain id" >&2
+    echo "  comes from a prior record's sd.session_id (pibar status on that request" >&2
+    echo "  names it). Nothing was written." >&2
+    return 1
+  fi
+  rec="$STATE_DIR/$rid.json"
+  if [ ! -f "$rec" ]; then
+    echo "pibar ask: --sd-session $sid is stamped by $rid, but that record is gone ($rec)." >&2
+    echo "  Nothing was written." >&2
+    return 1
+  fi
+
+  # --- role: the chain runs under the surface the prior round chose.
+  prior_role=$("$PY" "$LIB/state.py" get "$rec" request.role)
+  if [ -z "$prior_role" ]; then
+    echo "pibar ask: --sd-session $sid's record ($rid) reads no request.role — a record" >&2
+    echo "  that cannot answer for the surface it chose cannot be chained to. Nothing was written." >&2
+    return 1
+  fi
+  if [ "$prior_role" != "$role" ]; then
+    echo "pibar ask: --sd-session $sid was born under role $prior_role; this ask is role" >&2
+    echo "  $role — a chain across roles runs the leg under the prior round's surface." >&2
+    echo "  Nothing was written." >&2
+    return 1
+  fi
+
+  # --- engine: the bare resume restores the birth engine, so the pair must match.
+  prior_ed_provider=$("$PY" "$LIB/state.py" get "$rec" engine.ed.provider)
+  prior_ed_model=$("$PY" "$LIB/state.py" get "$rec" engine.ed.model)
+  if [ -z "$prior_ed_provider" ] || [ -z "$prior_ed_model" ]; then
+    echo "pibar ask: --sd-session $sid's record ($rid) reads no engine.ed pair — the chain" >&2
+    echo "  cannot tell which engine the session was born on. Nothing was written." >&2
+    return 1
+  fi
+  if [ "$prior_ed_provider" != "$ED_PROVIDER" ] || [ "$prior_ed_model" != "$ed_model" ]; then
+    echo "pibar ask: --sd-session $sid was born on $prior_ed_provider/$prior_ed_model; this" >&2
+    echo "  ask's ED is $ED_PROVIDER/$ed_model — a bare resume brings the session up on the" >&2
+    echo "  engine it was born on, and the record would name an engine the leg never runs on." >&2
+    echo "  Nothing was written." >&2
+    return 1
+  fi
+
+  # --- file: the resume keys on the session file the prior record names.
+  prior_file=$("$PY" "$LIB/state.py" get "$rec" sd.session_file)
+  if [ -z "$prior_file" ] || [ ! -f "$prior_file" ]; then
+    echo "pibar ask: --sd-session $sid's session file is gone (${prior_file:-<none named>}) —" >&2
+    echo "  the chain resumes a file; without it there is nothing to warm-prefill." >&2
+    echo "  Nothing was written." >&2
+    return 1
+  fi
+
+  # --- surface: the session's declared tools are the current profile's tools.
+  declared=$("$PY" "$LIB/session.py" tools "$prior_file") || {
+    echo "pibar ask: the chain target's session file ($prior_file) reads no declared tools." >&2
+    echo "  Nothing was written." >&2
+    return 1
+  }
+  if ! current=$("$PY" "$LIB/profile.py" tools --file "$DELEGATOR" --role "$role" --extra-tool finish 2>&1); then
+    echo "pibar ask: $(printf '%s' "$current" | head -1)" >&2
+    return 1
+  fi
+  if [ "$declared" != "$current" ]; then
+    echo "pibar ask: --sd-session $sid declared the surface [$declared]; the profile for" >&2
+    echo "  $role now names [$current] — the profile moved since the chain target was born," >&2
+    echo "  and the resume would re-render a head the birth never rendered. Nothing was written." >&2
+    return 1
+  fi
+
+  sd_session_file="$prior_file"
+  return 0
+}
+
 # The leg's own surface, checked while stopping EM is still a decision and not a fact.
-leg_preflight() { # role, body file, handoff file
-  local role="$1" task="$2" handoff="${3:-}" err="$HOME_DIR/profile.err"
+leg_preflight() { # role, body file, handoff file, [chain session id]
+  local role="$1" task="$2" handoff="${3:-}" chain="${4:-}" err="$HOME_DIR/profile.err"
   if [ ! -f "$FINISH_EXT" ]; then
     log "PRECHECK FAIL  no finish extension at $FINISH_EXT"
     log "  a leg with no finish tool has no way to hand a RESULT back, so the fork has nothing to read"
+    return 8
+  fi
+  # C14 T2: a chained leg's brief rides a file for pibar-return.js to inject, so the
+  # resume line loads it by explicit -e path — a missing one is a leg that never hears
+  # its brief, and the ask says so before the box moves.
+  if [ -n "$chain" ] && [ ! -f "$RETURN_EXT" ]; then
+    log "PRECHECK FAIL  no return extension at $RETURN_EXT"
+    log "  a chained leg's brief rides state/return/msg.<sid> for this extension to inject —"\
+        " without it the resumed session never hears its brief"
     return 8
   fi
   if ! "$PY" "$LIB/profile.py" argv --file "$DELEGATOR" --role "$role" \
@@ -4597,7 +4841,9 @@ usage() {
   # THE RANGE IS THE HEADER. A line added to the block above moves the last line of the verb
   # list, and `pibar help` then stops mid-sentence with no error anywhere — the cut is what
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
-  sed -n '4,75p' "$self" | sed 's/^# \{0,1\}//'
+  # Restated for C14 T2: the CHAINING paragraph grew the block by nine lines, moving the
+  # pin ("the id the engine actually served") from 75 to 84.
+  sed -n '4,84p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:
@@ -4622,6 +4868,7 @@ Seams and defaults:
   PIBAR_VERIFY_S=$VERIFY_S  the guard's check on the port after a terminal \`done\`
   PIBAR_DELEGATOR=$DELEGATOR  the role profiles the leg's surface is read from
   PIBAR_FINISH_EXT=$FINISH_EXT  the extension that gives the leg its finish tool
+  PIBAR_RETURN_EXT=$RETURN_EXT  the extension a chained leg's resume loads by -e path, so the brief rides a file (C14 T2)
   PIBAR_SD_WINDOW=$SD_WINDOW  the SD session's name prefix (the session is <prefix>-<id>)
   PIBAR_SD_START_S=$SD_START_S  how long the pane may stay a shell before the leg is called never-started
   PIBAR_SD_WARN_S=$SD_WARN_S  how long before the leg's deadline to warn in-pane

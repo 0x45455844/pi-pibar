@@ -15,7 +15,13 @@
     "",
     "`family` decides which ctl the loop shells; `tier` is the ceiling of what the loop may do",
     "with the provider's engine. Tier 3 (persistent cache) decides the arms (R3): return is refused without it;",
-    "the rest of the tier is advisory — nothing else reads the cache."
+    "the rest of the tier was advisory until C14 T2 gave the chain guard its tier-3 read.",
+    "",
+    "A row may also declare `model_tiers` — exact model id -> tier — and `resolve --model`",
+    "answers THAT pair's tier (C14 T2, dykzei: tier is a fact about the pair, not the provider —",
+    "a provider's engine can serve weights with different cache semantics). Strata's one declared",
+    "model carries the override HERE, the shape the pair reading is tested against; the box's own",
+    "Strata row carries no override, and a model nobody moved answers the provider's own tier."
   ],
   "engines": {
     "Splash": {
@@ -28,7 +34,10 @@
     },
     "Strata": {
       "family": "strata",
-      "tier": 1
+      "tier": 1,
+      "model_tiers": {
+        "qwen3.8-flash-next-unsloth-ud-q4_k_xl": 3
+      }
     },
     "OMLX": {
       "family": "omlx",

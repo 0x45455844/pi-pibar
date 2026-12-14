@@ -127,11 +127,54 @@ test("a leading ~ in the passed --file expands against the caller's HOME, once",
   assert.equal(parsed(r.stdout).family, "tilde");
 });
 
-test("a row declaring a key outside {family, tier} is refused, naming the key", () => {
+test("a row declaring a key outside {family, tier, model_tiers} is refused, naming the key", () => {
   const file = declare({ Splashy: { family: "splash", tier: 1, cache: true } });
   const r = engines(["resolve", "--provider", "Splashy", "--file", file]);
   assert.equal(r.status, BAD_ROW);
-  assert.match(r.stderr, /declares a key outside \{family, tier\}: cache/, r.stderr);
+  assert.match(r.stderr, /declares a key outside \{family, tier, model_tiers\}: cache/, r.stderr);
+});
+
+// ── pair tiers (C14 T2): tier is a fact about the PAIR, not the provider ───────
+
+const resolvePair = (provider, model, { file } = {}) => {
+  const args = ["resolve", "--provider", provider, "--model", model];
+  if (file) args.push("--file", file);
+  const r = engines(args);
+  assert.equal(r.status, 0, `resolve ${provider}/${model} failed: exit ${r.status} ${r.stderr}`);
+  return parsed(r.stdout);
+};
+
+test("a model_tiers override answers the pair's tier; the provider's own tier answers the rest", () => {
+  const file = declare({
+    Kapi: {
+      family: "kapi", tier: 1,
+      model_tiers: { "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL": 3 },
+    },
+  });
+  // The overridden model is tier 3 ...
+  assert.equal(resolvePair("Kapi", "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL", { file }).tier, "3");
+  // ... a model nobody moved answers the provider's own tier ...
+  assert.equal(resolvePair("Kapi", "nemotron-3.5-super-vl", { file }).tier, "1");
+  // ... and resolve WITHOUT --model is unchanged: the provider-level question.
+  assert.equal(resolveLookup("Kapi", { file }).tier, "1");
+});
+
+test("a row without model_tiers answers the provider's tier for every model", () => {
+  const file = declare({ Splash: { family: "splash", tier: 3 } });
+  assert.equal(resolvePair("Splash", "anything", { file }).tier, "3");
+});
+
+test("a malformed model_tiers is bad-row on EVERY resolve — the pair's or not", () => {
+  for (const mt of ["nope", 42, { "": 3 }, { " ": 3 }, { m: 2 }, { m: true }, { m: "3" }, { m: 3.5 }]) {
+    const file = declare({ Bad: { family: "splash", tier: 1, model_tiers: mt } });
+    const withModel = engines(["resolve", "--provider", "Bad", "--model", "m", "--file", file]);
+    assert.equal(withModel.status, BAD_ROW, `model_tiers=${JSON.stringify(mt)}: ${withModel.stderr}`);
+    assert.match(withModel.stderr, /bad-row/);
+    // Validated even when the question is the provider-level one: a row that is
+    // malformed is malformed for every reader.
+    const withoutModel = engines(["resolve", "--provider", "Bad", "--file", file]);
+    assert.equal(withoutModel.status, BAD_ROW, `provider-level: ${withoutModel.stderr}`);
+  }
 });
 
 // ── bad rows, one refusal per shape ─────────────────────────────────────────────

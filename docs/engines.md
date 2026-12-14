@@ -32,6 +32,8 @@ The tier is the ceiling the loop may work at — declared in `engines.json`, an 
 never silently tiered: **0** readable (key resolution, the served id, `/status` liveness);
 **1** restart (the family ctl's `up`/`stop`/`restart`); **3** cache-aware (tier 1 plus
 persistent-cache semantics — the cache decides the arms, R3). Higher tiers contain lower ones.
+Tier is a fact about the PAIR (C14 T2): a row may declare `model_tiers` (exact model id ->
+tier), and `resolve --model` answers that pair's tier; a model nobody moved answers the provider's.
 
 | provider | tier | verbs shipped | no shim for | survives the switch | measured cost |
 |---|---|---|---|---|---|
@@ -81,16 +83,13 @@ reads back a decision, and no call site re-decides what an empty string means. `
 served_model` is the reference implementation of the verdicts, and the codes here mirror it
 rather than inventing a second vocabulary.
 
-Tier 2 (the release door) is retired: no declaration declares a door, an engine cannot release
-its weights through pibar, and no `weights`/`release` question exists. The stop transition asks
-nothing of either leg — the derivation reads only the declarations and the seam.
-
-Tier 3 decides the arms (R3): an EM that declares a cache that survives the swap offers
-`return` — SM resumes on its cache. An EM that declares nothing offers forward-only — a fresh
-SM at the end, no cache needed. The cache gate is the mode, not the transition: the `none` leg
-is still offered to a cacheless EM, but `--mode return` is refused at the ask naming the
-missing capability. The rest of the tier is advisory — it never blocks a leg. A declared row
-that is not an integer in 0, 1 or 3 is refused by name at the ask, never silently tiered.
+Tier 3 decides the arms twice over (R3, C14 T2): an EM that declares a cache that survives the
+swap offers `return` — SM resumes on its cache. An EM that declares nothing offers forward-only —
+a fresh SM at the end. The cache gate is the mode, not the transition: the `none` leg is still
+offered to a cacheless EM, but `--mode return` is refused at the ask naming the missing
+capability. And `--sd-session` is a tier-3 privilege: the resolved ED PAIR must be tier 3,
+refused by name below it (a cold ED pays the cold prefill every round for a chain that buys
+nothing). A declared tier or model_tiers value outside 0/1/3 is refused by name, never silently tiered.
 
 An engine that lacks a tier is not refused for its own existence; the transition is *derived
 from the pair* (`same_engine`, `same_box`) exactly as PM1.c shipped, and a pair whose EM pibar
@@ -117,4 +116,5 @@ Capabilities live in a sibling file, `engines.json`, beside it in `$PI_CODING_AG
   `$PI_CODING_AGENT_DIR/engines.json`, else `~/.pi/agent/engines.json`).
 - `family` decides which ctl the conductor shells for the EM-side verbs; `tier` decides what the
   loop may do with the provider's engine.
+- `model_tiers` refines `tier` to the pair — exact model id, never a guess (C14 T2).
 - A provider absent from the file is refused by name at the ask — never silently tiered.

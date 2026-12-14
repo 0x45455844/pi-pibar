@@ -50,6 +50,10 @@ Reads (no writer, no lock, no wait):
   state.py snapshot FILE                     phase, holder, expires, unattended_max_s, terminal, now_us
   state.py pids    FILE                     every pid the request names, one per line
   state.py stale   FILE                     exit 0 unless the phase is terminal
+  state.py find-session-record DIR --session SID
+                         the request id whose RUN facts stamped sd.session_id=SID
+                         (newest wins — a chained leg re-stamps the same id); exit 1
+                         with nothing on stdout when no record carries it (C14 T2)
 
 Values are coerced to int or float when their OWN TEXT round-trips (`3600` yes; `007`, `1e5`,
 `true` no, because they print back as something else), so a phase timestamp stays a number in
@@ -802,6 +806,53 @@ def main(argv):
             check_write(writer, key)
         append_fact(path, writer, {"set": {k: coerce(v) for k, v in pairs.items()}},
                     pid=writer_pid)
+        return 0
+
+    if cmd == "find-session-record":
+        # C14 T2: WHERE the chain id was stamped — the request whose RUN facts carry
+        # `sd.session_id=<sid>`. The scan is the run facts and nothing else: the `sd.`
+        # subtree is the run writer's, so a stamp can only come from there, and the
+        # base never carries it (ask writes no sd.*). A chained leg re-stamps the SAME
+        # id, so more than one record can carry it and the NEWEST wins — request ids
+        # sort chronologically, and the newest is the live end of the chain. Torn
+        # lines are skipped, not fatal: a facts file is an artifact being appended to.
+        # Not found is exit 1 with nothing on stdout — the honest absence the guard's
+        # refusal reads as (session.py find-session's shape, one directory over).
+        sid = take_flag(rest, "--session")
+        if not sid:
+            die("find-session-record needs --session: the chain id to look for")
+        if rest:
+            die(f"unexpected argument {rest[0]!r}")
+        if not os.path.isdir(path):
+            die(f"no state dir at {path}")
+        hits = []
+        for name in sorted(os.listdir(path)):
+            if not name.endswith(".facts"):
+                continue
+            ndjson = os.path.join(path, name, "run.ndjson")
+            if not os.path.isfile(ndjson):
+                continue
+            try:
+                with open(ndjson, encoding="utf-8", errors="replace") as fh:
+                    for raw in fh:
+                        raw = raw.strip()
+                        # The substring gate first: the scan reads a directory of
+                        # records, and a sid is a uuid — the cheap check decides
+                        # nearly every file before one byte is parsed.
+                        if not raw or sid not in raw:
+                            continue
+                        try:
+                            fact = json.loads(raw)
+                        except ValueError:
+                            continue
+                        if (fact.get("set") or {}).get("sd.session_id") == sid:
+                            hits.append(name[: -len(".facts")])
+                            break
+            except OSError:
+                continue
+        if not hits:
+            return 1
+        print(sorted(hits)[-1])
         return 0
 
     if cmd == "phase":
