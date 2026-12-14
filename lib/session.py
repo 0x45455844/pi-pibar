@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""The two facts about a pi session that a leg owes its own return.
+"""The three facts about a pi session that a leg owes its own return.
 
   tools        FILE                    the tool names the session DECLARED, comma-joined
   warm-return  FILE [--min-cached N] whether the FIRST request after the LAST return
                                       line came back warm (the leg that just ran)
+  find-session --name NAME [--since EPOCH_US] [--root DIR]
+                                      WHERE the leg's session is — the file whose header
+                                      carries the id, found by the display name the launch
+                                      line gave it (C14 T1: the chain id a later ask
+                                      resumes with `--sd-session`)
 
 WHY `tools` IS AN INSPECTOR AND NOT A FLAG (LM1b2). pi rebuilds the system prompt for every
 request and the `<tools>` and `<rules>` sections follow the ACTIVE TOOL ORDER, so the head of
@@ -35,14 +40,30 @@ warm" reads off the session file; no engine log, no clock correlation, no readin
 `reuse ended:` clause. Exit codes follow the pibar convention: 1 is the only verdict, 2 is a
 bad call, 3 is this script failing.
 
+`find-session` answers WHERE, not whether (C14 T1). The chain id is the SD session's own
+id: a later round resumes the session the first one ran (`pi --session <id>`) so the engine
+warm-prefills across the round boundary instead of every round being fresh-and-cold — and
+the conductor learns the id from the session FILE, because the launch line names the session
+(`--name <prefix>-<id>`) and pi assigns the id itself. The name is pi's own key: it appends
+a `session_info` entry at startup, and the id rides the header's first line. The scan root
+follows the agent-dir rule lib/leg.py and lib/engines.py already carry (--root beats it);
+`--since` (epoch µs, the leg's t0) only narrows the scan to files touched during the leg —
+the NAME is the key, and request ids are unique, so a file carrying the name IS the leg's
+session. Not found is exit 1 with nothing on stdout: an honest absence, and the record
+simply carries no sd.session_id.
+
 Usage:
   session.py tools        FILE          -> "read,bash,edit,..." (empty line = nothing known)
   session.py warm-return  FILE [--min-cached N]
       -> "input=63706 cached=0 verdict=cold"      exit 1  (N default 1)
       -> "input=63706 cached=61568 verdict=warm"  exit 0
+  session.py find-session --name NAME [--since EPOCH_US] [--root DIR]
+      -> "<id>\t<file>"                           exit 0
+      -> (nothing)                                exit 1  (nothing under the root carries it)
 """
 
 import json
+import os
 import sys
 
 # The two opening messages pibar types when a leg ends (reopen_cmd): one per mode outcome.
@@ -163,6 +184,106 @@ def cmd_warm_return(argv):
     die("no assistant message after the return line — the resumed session has not answered yet")
 
 
+def cmd_find_session(argv):
+    name = None
+    root_arg = None
+    since_us = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--name", "--root", "--since"):
+            if i + 1 >= len(argv):
+                die(f"{arg} wants a value")
+            value = argv[i + 1]
+            if arg == "--name":
+                name = value
+            elif arg == "--root":
+                root_arg = value
+            else:
+                try:
+                    since_us = int(value)
+                except ValueError:
+                    die(f"--since is not a number: {value}")
+            i += 2
+            continue
+        die(f"unexpected argument: {arg}")
+    if not name:
+        die("find-session needs --name: the launch line's display name is the key")
+
+    root = root_arg or os.path.join(
+        os.path.expanduser((os.environ.get("PI_CODING_AGENT_DIR") or "").strip() or "~/.pi/agent"),
+        "sessions")
+    # The scan cap is a backstop, not the rule: pi appends the `session_info` entry at
+    # startup, so the name rides within the first entries of the file — a scan that never
+    # finds it stops here instead of reading the whole transcript at the end of every leg.
+    scan_cap = 256 * 1024
+    # The since filter narrows; it does not decide. A couple of seconds of slack covers
+    # float rounding on st_mtime, and the name — unique per request id — is what excludes
+    # a file that is not the leg's anyway.
+    since_s = since_us / 1e6 - 2 if since_us is not None else None
+
+    hits = []
+    if os.path.isdir(root):
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for filename in sorted(filenames):
+                if not filename.endswith(".jsonl") or filename.startswith("."):
+                    continue
+                path = os.path.join(dirpath, filename)
+                try:
+                    mtime = os.stat(path).st_mtime
+                except OSError:
+                    continue
+                if since_s is not None and mtime < since_s:
+                    continue
+                sid, matched = _session_identity(path, name, scan_cap)
+                if matched and sid:
+                    hits.append((mtime, path, sid))
+    if not hits:
+        return 1
+    hits.sort(key=lambda hit: hit[0])
+    if len(hits) > 1:
+        print(f"session.py: {len(hits)} files carry the name {name!r} — taking the newest",
+              file=sys.stderr)
+    _mtime, path, sid = hits[-1]
+    print(f"{sid}\t{path}")
+    return 0
+
+
+def _session_identity(path, name, scan_cap):
+    """(the header's id, does the file carry `name`?) — torn lines are skipped, not fatal:
+    a session file is an artifact, and one that cannot be parsed names no session."""
+    sid = None
+    matched = False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            used = 0
+            for raw in fh:
+                used += len(raw)
+                if used > scan_cap:
+                    break
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    entry = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                etype = entry.get("type")
+                if etype == "session" and sid is None:
+                    value = entry.get("id")
+                    if isinstance(value, str) and value.strip():
+                        sid = value.strip()
+                elif etype == "session_info" and not matched:
+                    value = entry.get("name")
+                    if isinstance(value, str) and value.strip() == name:
+                        matched = True
+    except OSError:
+        return None, False
+    return sid, matched
+
+
 def main():
     if len(sys.argv) < 2:
         die(__doc__.strip().split("\n")[0])
@@ -171,7 +292,8 @@ def main():
         sys.stdout.write(__doc__)
         return 0
     try:
-        return {"tools": cmd_tools, "warm-return": cmd_warm_return}[command](rest)
+        return {"tools": cmd_tools, "warm-return": cmd_warm_return,
+                "find-session": cmd_find_session}[command](rest)
     except KeyError:
         die(f"unknown command: {command}")
 

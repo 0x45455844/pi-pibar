@@ -26,11 +26,45 @@
 #                inherits the tmux server's, and a server started by launchd hands it no
 #                TMPDIR — so what the leg needs is proven by what this child sees, not by
 #                what the log claims was typed.
+#   FAKE_SESSIONS_ROOT  when set, the fake pi ALSO writes the session file the real pi
+#                     writes at startup — header + the `session_info` entry carrying
+#                     --name — under the encoded cwd (pi's own directory rule), so the
+#                     conductor's find-session discovery (C14 T1) runs against a file
+#                     that looks like the real thing. No knob, no file: the suite's other
+#                     cases never write into an agent dir they did not declare, and a
+#                     fake that wrote into the REAL ~/.pi/agent would pollute the box
+#                     running the suite.
 set -u
 line="pi"
 for a in "$@"; do line="$line arg=$a"; done
 printf '%s\n' "$line" >> "${FAKE_CALLS:-/dev/null}"
 [ -n "${FAKE_PI_ENV:-}" ] && printf 'TMPDIR=%s\n' "${TMPDIR-<unset>}" >> "${FAKE_PI_ENV}"
+
+# The startup session file (C14 T1): pi assigns the id itself and appends the display
+# name as a `session_info` entry right after the header — that pair is what find-session
+# reads back. The cwd is the PHYSICAL one: pi's process.cwd() is the getcwd() path, and
+# the directory name is that path with the leading slash stripped and every / \ : a dash.
+if [ -n "${FAKE_SESSIONS_ROOT:-}" ]; then
+  fake_name=""
+  prev=""
+  for a in "$@"; do
+    [ "$prev" = "--name" ] && fake_name="$a"
+    prev="$a"
+  done
+  if [ -n "$fake_name" ]; then
+    fake_uuid=$(uuidgen | tr 'A-Z' 'a-z')
+    fake_ts=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+    fake_cwd=$(pwd -P)
+    fake_enc="--$(printf '%s' "$fake_cwd" | sed 's|^/||; s|[/\\:]|-|g')--"
+    fake_dir="$FAKE_SESSIONS_ROOT/$fake_enc"
+    mkdir -p "$fake_dir"
+    fake_file="$fake_dir/${fake_ts}_${fake_uuid}.jsonl"
+    printf '{"type":"session","version":3,"id":"%s","timestamp":"%s","cwd":"%s"}\n' \
+      "$fake_uuid" "$fake_ts" "$fake_cwd" >"$fake_file"
+    printf '{"type":"session_info","id":"fakenode01","timestamp":"%s","name":"%s"}\n' \
+      "$fake_ts" "$fake_name" >>"$fake_file"
+  fi
+fi
 
 [ -n "${PIBAR_RESULT:-}" ] || exit 0
 case "${FAKE_SD_RESULT:-good}" in

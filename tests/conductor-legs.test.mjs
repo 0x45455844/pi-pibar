@@ -10,7 +10,7 @@ import {
   REPO, PIBAR, FAKE_BIN, EM, ED, home, root, stateDir, port, calls, taskFile,
   paneSeq, sdEnv, piArgv, expectArgv, engineFile, serve, served, callsText, verbs,
   env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
-  waitFor, phaseIs, resetHome, re, stateRun, deadPid, initRepo, bodyAt, withBrief,
+  waitFor, phaseIs, resetHome, bumpTick, re, stateRun, deadPid, initRepo, bodyAt, withBrief,
 } from "./conductor-harness.mjs";
 
 
@@ -141,6 +141,52 @@ test("a finished leg returns the parent when the request did not ask to go forwa
   assert.equal(state.result.state, "valid", "the RESULT is still good — the mode is the request's, not the file's");
   assert.equal(state.result.mode, "return");
   assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
+});
+
+// ------------------------------------------------------------- the chain id (C14 T1)
+
+test("the leg's session is named in the record — sd.session_id, the chain id", async () => {
+  // A later round resumes THIS session (`pi --session <id>`) instead of launching a fresh
+  // one, so the ED warm-prefills across the round boundary. The id is the session file's
+  // own header id, found by the name the launch line gave — the fake pi writes that file
+  // under a declared FAKE_SESSIONS_ROOT, and the conductor's find-session scans the same
+  // tree through PI_CODING_AGENT_DIR (the agent-dir rule lib/leg.py carries).
+  const agentDir = join(root, `agent-chain-${bumpTick()}`);
+  paneSeq("pi", "zsh");
+  const id = requestId((await pibar(["ask"])).stdout);
+  const ran = await pibar(["run", id], {
+    env: sdEnv({ PI_CODING_AGENT_DIR: agentDir, FAKE_SESSIONS_ROOT: join(agentDir, "sessions") }),
+  });
+  assert.equal(ran.status, 0, readLog(id));
+  const state = readState(id);
+
+  assert.match(state.sd?.session_id || "",
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    "the record carries the session's uuid");
+  assert.ok(existsSync(state.sd?.session_file || "/nonexistent"), "and names the file it came off");
+  // The file on disk is the one the record names, and its header carries that id — the
+  // stamp is the session's own fact, not a copy the conductor invented.
+  const head = JSON.parse(readFileSync(state.sd.session_file, "utf8").split("\n")[0]);
+  assert.equal(head.id, state.sd.session_id);
+  assert.match(readLog(id), /the chain id/);
+});
+
+test("a leg whose session cannot be named loses chaining, never the leg", async () => {
+  // No FAKE_SESSIONS_ROOT: the fake pi writes no session file, and the agent dir holds
+  // nothing — find-session answers the honest absence, and the record simply carries no
+  // sd.session_id. The stamp is best effort: the leg finished, the parent returned, and
+  // only the chain is off.
+  const agentDir = join(root, `agent-none-${bumpTick()}`);
+  paneSeq("pi", "zsh");
+  const id = requestId((await pibar(["ask"])).stdout);
+  const ran = await pibar(["run", id], { env: sdEnv({ PI_CODING_AGENT_DIR: agentDir }) });
+  assert.equal(ran.status, 0, readLog(id));
+  const state = readState(id);
+
+  assert.equal(state.sd?.session_id, undefined);
+  assert.equal(state.sd?.session_file, undefined);
+  assert.match(readLog(id), /no session named/);
+  assert.equal(state.phase, "done", "the leg still finished and returned the parent");
 });
 
 test("a hand-typed RESULT with no verdict returns the parent, even in forward mode", async () => {

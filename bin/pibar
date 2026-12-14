@@ -1874,6 +1874,34 @@ sd_fork() { # what the leg left behind, into the record, and the mode the exit r
   log "RESULT  state=$state mode=$mode findings=${n:-0} end=${SD_END:-?}  ${verdict:-$reason}"
 }
 
+sd_record_session() { # the leg's session -> sd.session_id + sd.session_file (C14 T1)
+  # The chain id: a later round resumes the session this one ran (`pi --session <id>`),
+  # so the ED warm-prefills across the round boundary instead of every round being
+  # fresh-and-cold. Discovery is by the NAME the launch line gave the session — pi assigns
+  # the id itself and the pane shows nothing — and the stamp is the run writer's: the
+  # `sd.` subtree is run's in state.py's table, so no new owner. AFTER the watch, because
+  # the leg can end any way (finish, deadline, a closed window) and still leave a session
+  # worth chaining to. BEST EFFORT like every stamp here: a leg whose session cannot be
+  # named loses chaining, never the leg — the record simply carries no sd.session_id, and
+  # the log says so.
+  local name="$SD_WINDOW-$ID" out sid file rc
+  out=$("$PY" "$LIB/session.py" find-session --name "$name" --since "$SD_T0")
+  rc=$?
+  case "$rc" in
+    0) ;;
+    1)
+      log "  no session named $name under the agent dir — the record carries no sd.session_id (chaining stays off for this request)"
+      return 0 ;;
+    *)
+      log "  ! find-session failed ($rc) — the record carries no sd.session_id"
+      return 0 ;;
+  esac
+  IFS=$'\t' read -r sid file <<<"$out"
+  [ -n "$sid" ] || return 0
+  st_set "sd.session_id=$sid" "sd.session_file=$file"
+  log "SD session $sid — the chain id; a later ask resumes it with --sd-session"
+}
+
 sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the deadline
   local id="$1" deadline rc=0
   # The leg's own t0 in µs, off the same clock the guard's backstop counts against (SU15):
@@ -1901,6 +1929,7 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
     ed_port=$(st engine.ed.port); [ -n "$ed_port" ] || ed_port="$PORT"
     log "SD in $SD_TARGET — $(st request.role) on $(st engine.ed.provider)/$id@$ed_host:$ed_port"
     sd_watch "$SD_TARGET" "$deadline" || rc=1
+    sd_record_session
   else
     SD_END=no_window
     log "NO WINDOW — the SM window could not be used; the box comes back and the parent gets the reason"
