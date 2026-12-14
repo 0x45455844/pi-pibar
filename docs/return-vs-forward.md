@@ -1,5 +1,5 @@
-<!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
-     At 59 / 3.8 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+<!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
+     At 59 / 3.7 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The mode ruling, and what the forward loop has to log
 
@@ -9,13 +9,13 @@ fresh session from the handoff. dykzei chooses and pre-chooses the mode per call
 delegate role runs return mode, always** (`docs/decisions.md` ruling 3).
 
 Return is cheap in a way it was not when the dial was dropped: with
-`--persistent-cache` and a raised quota (P4 K1, K3) the SSD prefix cache survives
+`--persistent-cache` and a raised quota the SSD prefix cache survives
 a restart, so a resumed parent takes back its own restore points and prefills
 only what is new. What comes back is byte-identical prefix: a forward child
 recovers the shared part (system prompt, tools, skills) and nothing of the
 parent's conversation.
 
-The warm return is a BARE return (C11). A message riding the resume line
+The warm return is a BARE return. A message riding the resume line
 (`pi --session <id> 'msg'`) renders its history unlike the birth process's live
 streaming — the cold class, measured: the cold resume matched only the shared
 head. So pibar types the bare line, writes the message to
@@ -29,7 +29,7 @@ request after it is the one `warm-return` answers for.
 |---|---|---|
 | survives a restart | of **the same model** only: the namespace digests the weights manifest, the KV and state layouts, the YaRN factor and the cache format | splash `docs/server.md` § *persistent cache* |
 | one root, one quota | one quota covers every model, and under pressure the caches nobody holds go "least recently used first, before this one gives up a copy of its own": at `auto`'s 32 G the running leg evicts the absent model, which 128 G stops | same |
-| one conversation | ~1.3 GiB of KV per 100K tokens (12.9 KiB/token int8) plus ~70 MiB of state: both legs fit a 128 G root | `memory_plan.model.kv_page_bytes` (the P4 memory plan) |
+| one conversation | ~1.3 GiB of KV per 100K tokens (12.9 KiB/token int8) plus ~70 MiB of state: both legs fit a 128 G root | `memory_plan.model.kv_page_bytes` |
 | clean stop only | a clean stop writes the waiting points newest-first, up to 6 s; a kill loses them, so the conductor stops with SIGINT and never escalates | splash `docs/server.md` § *persistent cache* |
 
 SM → SD → SM in **return** keeps SM's prefix on disk through the SD leg when the

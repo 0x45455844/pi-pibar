@@ -31,8 +31,8 @@ this box only; a second box re-takes the census.
 The tier is the ceiling the loop may work at — declared in `engines.json`, an integer in 0/1/3,
 never silently tiered: **0** readable (key resolution, the served id, `/status` liveness);
 **1** restart (the family ctl's `up`/`stop`/`restart`); **3** cache-aware (tier 1 plus
-persistent-cache semantics — the cache decides the arms, R3). Higher tiers contain lower ones.
-Tier is a fact about the PAIR (C14 T2): a row may declare `model_tiers` (exact model id ->
+persistent-cache semantics — the cache decides the arms). Higher tiers contain lower ones.
+Tier is a fact about the PAIR: a row may declare `model_tiers` (exact model id ->
 tier), and `resolve --model` answers that pair's tier; a model nobody moved answers the provider's.
 
 | provider | tier | verbs shipped | no shim for | survives the switch | measured cost |
@@ -41,14 +41,14 @@ tier), and `resolve --model` answers that pair's tier; a model nobody moved answ
 | `Strata` :8080 | 1 | `strata-ctl` `up`/`stop`/`restart`, `key` | nothing pibar needs | nothing — the settle destroys both caches (cached=0) | switch 28.3 s (stop 11.3 + settle 8.4 + up 8.6) |
 | `OMLX` :8000 | 1 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | resume + cache, both | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
 | `MlxVlm` :8300 — the 120B VL, **parked as an ED** (dykzei; nemotron reviews run on Kapitsa) | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |
-| `Kapitsa` :8013 — the go-to reviewer (nemotron 120B, dykzei's designation) | 1 | `kapi-ctl` `up`/`stop`/`restart` | nothing pibar needs | resume + cache across a full stop→start — Qwen3.5-family measured (unsloth-27b: 8773/8778 tokens read back, 803 MB in 68 ms, resumed answer correct); nemotron not covered — runs COLD | resume from SSD 0.15 s TTFT @ 8.8K vs 10.7 s cold; decode ~57 tok/s (DFlash2); SU12 gate leg `r-2026-12-07-162725`: ED_rss 73.8 GB under the 107.5 GB Metal ceiling; the pibar-leg switch cycle still owed |
+| `Kapitsa` :8013 — the go-to reviewer (nemotron 120B, dykzei's designation) | 1 | `kapi-ctl` `up`/`stop`/`restart` | nothing pibar needs | resume + cache across a full stop→start — Qwen3.5-family measured (unsloth-27b: 8773/8778 tokens read back, 803 MB in 68 ms, resumed answer correct); nemotron not covered — runs COLD | resume from SSD 0.15 s TTFT @ 8.8K vs 10.7 s cold; decode ~57 tok/s (DFlash2); gate leg `r-2026-12-07-162725`: ED_rss 73.8 GB under the 107.5 GB Metal ceiling; the pibar-leg switch cycle still owed |
 | `Splash2` remote | 0 | reads only — key resolution, served id, `/status` liveness | `up`/`stop`/`restart` — refused by name at the ask, never guessed | n/a — no switch exists here | n/a — the refusal is the answer; tier 0 there states reach, not capability |
 
-The tier is the ceiling the shim earns: `omlx-ctl` ships the tier-1 verbs (SU6c), so `OMLX` is
+The tier is the ceiling the shim earns: `omlx-ctl` ships the tier-1 verbs, so `OMLX` is
 declared 1 — its surviving caches are the fact in the row, not a tier claim, and `--mode
-return` on a family stays a dykzei ruling (R3).
+return` on a family stays a dykzei ruling.
 
-## The dynamic rung (R8)
+## The dynamic rung
 
 A place in the ladder for **switch without restart** — an engine holding several models where
 switching between them is not a process restart. Placement must beat the restart, not merely
@@ -62,7 +62,7 @@ differ from it: a family sits on the rung only on a measured line.
   it — it sits when a measured line says the release beats the restart.
 - **`Strata` refused**: a raise to 3 would buy the only tier-3 payer there is, `--mode return`,
   and resume SM on a cache that is not there — the measurement that could have reopened it
-  (SC1) is dropped by dykzei's ruling.
+  is dropped by dykzei's ruling.
 - **Forbidden where the switch is in-process: `stop`** — it evicts the residency the switch
   rides on, and every other model resident with it.
 
@@ -83,7 +83,7 @@ reads back a decision, and no call site re-decides what an empty string means. `
 served_model` is the reference implementation of the verdicts, and the codes here mirror it
 rather than inventing a second vocabulary.
 
-Tier 3 decides the arms twice over (R3, C14 T2): an EM that declares a cache that survives the
+Tier 3 decides the arms twice over: an EM that declares a cache that survives the
 swap offers `return` — SM resumes on its cache. An EM that declares nothing offers forward-only —
 a fresh SM at the end. The cache gate is the mode, not the transition: the `none` leg is still
 offered to a cacheless EM, but `--mode return` is refused at the ask naming the missing
@@ -92,7 +92,7 @@ refused by name below it (a cold ED pays the cold prefill every round for a chai
 nothing). A declared tier or model_tiers value outside 0/1/3 is refused by name, never silently tiered.
 
 An engine that lacks a tier is not refused for its own existence; the transition is *derived
-from the pair* (`same_engine`, `same_box`) exactly as PM1.c shipped, and a pair whose EM pibar
+from the pair* (`same_engine`, `same_box`) exactly as shipped, and a pair whose EM pibar
 cannot stop is refused naming `stop`, before any engine verb.
 
 ## The declaration seam
@@ -116,5 +116,5 @@ Capabilities live in a sibling file, `engines.json`, beside it in `$PI_CODING_AG
   `$PI_CODING_AGENT_DIR/engines.json`, else `~/.pi/agent/engines.json`).
 - `family` decides which ctl the conductor shells for the EM-side verbs; `tier` decides what the
   loop may do with the provider's engine.
-- `model_tiers` refines `tier` to the pair — exact model id, never a guess (C14 T2).
+- `model_tiers` refines `tier` to the pair — exact model id, never a guess.
 - A provider absent from the file is refused by name at the ask — never silently tiered.

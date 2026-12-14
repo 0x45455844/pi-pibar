@@ -1,12 +1,13 @@
 <!-- budget: ≤ 170 lines / 11 KB — the transition design record: read whole before editing
      run_phase, the exit rule, or preflight. Caps are dykzei's, given for this file with its
-     first commit. At 145 / 10.9 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     first commit. At 144 / 10.5 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The transition: how EM gets out of ED's way, derived per pair
 
-Design record for `PM1.c` + `ST1`, written before the code so the implementing session starts
-from the findings and the rulings instead of re-deriving both. It lives here, not in pi-home's
-roadmap, because §4/§3 of that roadmap die with their rows and this mechanism is not.
+Design record for the `restart`/`stop` transitions and the retired release path, written before
+the code so the implementing session starts from the findings and the rulings instead of
+re-deriving them. It lives here, not in a plan row, because rows die with their work and this
+mechanism does not.
 
 **Three answers from dykzei settle the shape.** (1) No per-provider caps table — the menu is
 what ED is against EM, and the transition is *derived from the pair*. (2) Row 3, ED on another box, is
@@ -16,7 +17,7 @@ remote arm already works, so nothing there changes; it just sits at the bottom o
 seconds before the SM session's next request restored the weights, so EM never stayed free —
 and it was replaced by `stop`, the clean stop the restart path already drives: EM stops, ED
 starts — its owner on a quiet leg, pibar through the family's ctl under the cold-start
-contract (SU11) — and EM restarts on every exit path. The release measurement (PM2, in
+contract — and EM restarts on every exit path. The release measurement (in
 `docs/results.tsv`) is history, kept as past evidence. Plus the one seam: `PIBAR_LOCAL_HOSTS`.
 
 ## The menu, and what each row does
@@ -24,7 +25,7 @@ contract (SU11) — and EM restarts on every exit path. The release measurement 
 | you ask | derived | what pibar does | engine verbs against ED |
 |---|---|---|---|
 | ED = EM's engine, ED model = another model (27B, another MoE) | `restart` | today's path, **verb-for-verb identical** | pibar drives them all |
-| ED = another engine on this box (MlxVlm, any tier-1 family) | `stop` | EM stops clean → settle → a dead ED at booking takes the cold-start contract (SU11): pibar starts ED through its declared family's ctl and waits the recorded id (READY_S) → SD → ED stops → settle → EM restarts | the family's ctl: `up`/`stop` on ED's own port — a quiet leg (ED already up) still gets **zero** |
+| ED = another engine on this box (MlxVlm, any tier-1 family) | `stop` | EM stops clean → settle → a dead ED at booking takes the cold-start contract: pibar starts ED through its declared family's ctl and waits the recorded id (READY_S) → SD → ED stops → settle → EM restarts | the family's ctl: `up`/`stop` on ED's own port — a quiet leg (ED already up) still gets **zero** |
 | ED = another box | `none` | nothing local; SD runs against the declared triple | **zero** |
 
 `engine.em.transition=restart|stop|none` is written by `ask` into the base record and the exit
@@ -38,7 +39,7 @@ same_engine = EM.host==ED.host and EM.port==ED.port      # verbatim; localhost !
 local(h)    = h in $PIBAR_LOCAL_HOSTS                    # default: localhost 127.0.0.1 ::1
 restart  if same_engine
 none     if not local(ED.host)                           # another box: pibar owns no engine there
-stop     if local(ED.host) and not same_engine           # EM stops clean; ED starts under the contract (SU11) or by its owner
+stop     if local(ED.host) and not same_engine           # EM stops clean; ED starts under the contract or by its owner
 refuse naming `stop`   if EM is not local                # invariant 3: name what is missing
 ```
 
@@ -64,7 +65,7 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
 2. **ED answers on its own recorded triple.** The leg is gated
    and probed on ED's own `host:port` (leg gates, re-checked at run before the first verb); a
    probe of `$HOST:$PORT` would ask the box's engine about a leg the box is not serving. On a
-   quiet leg ED's owner starts and stops it; under the cold-start contract (SU11) pibar starts
+   quiet leg ED's owner starts and stops it; under the cold-start contract pibar starts
    and stops it through the declared family's ctl — and nothing more.
 3. **`/v1/models` is served by the frontend from app config, not by the engine**
    (`server.py:598` `_models()`). It answers with the app's config echo — a row that may not
@@ -87,7 +88,7 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
 
 - **`$HOST`/`$PORT` are the box's, not the leg's.** `port_check`, `wait_ready`, `em_standing`,
   `accept_line` and `serve_pid` all read the globals (a caller passes ED's recorded triple to
-  `port_check` explicitly, which is the seam PM1.c opened). A `stop` or `none` leg must probe **ED's
+  `port_check` explicitly, which is the seam this design opened). A `stop` or `none` leg must probe **ED's
   recorded triple**; a leg keyed from provider X and probed on `$HOST:$PORT` is the split-brain
   `bin/pibar:135` names. This is the actual fix, not the branch.
 - **The port may have changed hands between `ask` and `run`.** `run` re-checks EM at the start,
@@ -96,19 +97,19 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
 - **The ED gates must run before the first verb — except the contract.** `stop` stops EM;
   stopping EM for a leg against a dead ED is the harm the leg gates exist to prevent. The
   re-check at run (before `stop EM`) is the backstop, not just ask-time. The one exception
-  (SU11) is the cold-start contract: a `stop` leg whose RECORD names
+  is the cold-start contract: a `stop` leg whose RECORD names
   `engine.ed.contract=cold-start` and whose ED reads `unanswered` at run — the gate failure
-  that is a dead exclusive engine, never a refused key (SU3), never a foreign id, never a
+  that is a dead exclusive engine, never a refused key, never a foreign id, never a
   `none` leg — stops EM first, then pibar starts ED through its declared family's ctl and
   waits for the recorded id, bounded by READY_S.
 - **RAM settle and the ED verbs belong to the contract.** A quiet `stop` leg (ED already
   up) frees the EM weights and touches nothing on ED's socket — its owner owns the ED
-  lifecycle. A cold-start leg (SU11) is the exception in both directions: pibar settles the
+  lifecycle. A cold-start leg is the exception in both directions: pibar settles the
   RAM the EM stop freed and holds the floor, starts ED through the family's ctl, and stops
   ED again before EM returns — on the happy path AND in the exit rule, because pibar started
   it and the box must not hold both engines.
 
-## Gate that ends ST1
+## The gate that closes the transition
 
 `tests/transition-pairs.test.mjs` and `tests/transition-refusals.test.mjs`, all three
 clauses, in the commit that lands the branch:
@@ -121,16 +122,14 @@ clauses, in the commit that lands the branch:
 3. a pair whose EM pibar cannot stop is refused naming `stop`, before any engine verb.
 
 `npm test` is the whole-suite gate. Row 1's live behavior is proved by pibar `docs/results.tsv`
-rows; `PM1.e` owes the first live leg on a non-`Splash` provider, and the record tells `OMLX`
-from `MTPLX` by their declared ports (`:8000` and `:8017`).
+rows; the record tells `OMLX` from `MTPLX` by their declared ports (`:8000` and `:8017`).
 
 ## As built
 
-`ask` refuses a leg whose ED answers the WRONG thing — a refused key (SU3), a foreign id — and
+`ask` refuses a leg whose ED answers the WRONG thing — a refused key, a foreign id — and
 refuses a `none` leg against an ED that does not answer at all (another box's engine: its owner
-starts it before the leg is booked). A `stop` leg whose ED does not ANSWER is the one exception
-(SU11): it books under the cold-start contract — `engine.ed.contract=cold-start` on the
-record — when the ED's declared family ships a ctl (tier ≥ 1, the twin present under `$CTL`);
+starts it before the leg is booked). A `stop` leg whose ED does not ANSWER is the one exception: it books under the cold-start contract — `engine.ed.contract=cold-start`
+on the record — when the ED's declared family ships a ctl (tier ≥ 1, the twin present under `$CTL`);
 a family with no ctl is refused by name at the booking, before any record. The contract leg's
 run: stop EM, settle the RAM and hold the floor, start ED through `$CTL/<family>-ctl up` with
 the recorded model, wait READY_S for the recorded id on ED's own triple, re-check identity with
@@ -142,4 +141,4 @@ before the record exists.
 
 The exit rule for `stop` is the restart path's `restore_em_restart` — the same verbs, proven
 the same way — so the restart and stop transitions cannot drift apart; a cold-start record's
-ED is stopped first (SU11), on that same path.
+ED is stopped first, on that same path.

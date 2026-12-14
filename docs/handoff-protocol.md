@@ -1,4 +1,4 @@
-<!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
+<!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
      At 94 / 5.1 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The handoff as a protocol

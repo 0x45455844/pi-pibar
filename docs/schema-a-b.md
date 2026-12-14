@@ -1,4 +1,4 @@
-<!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
+<!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
      At 73 / 4.2 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Schema A and Schema B — which engine serves which leg

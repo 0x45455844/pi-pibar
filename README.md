@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 115 / 6.9 KB → ok, five lines of headroom: a new fact here is still an eviction,
+     At 119 / 7.1 KB → ok, one line of headroom: a new fact here is still an eviction,
      not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
      costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
@@ -37,7 +37,7 @@ poll**: a dead pid is taken over at once, a live one only after the grace in
 **no lease => terminal**: the exit rule commits its phase before releasing, and a lost
 lease stops a conductor mid-swap rather than letting it fight the guard.
 
-**One writer per byte** (PB5) and **a terminal phase is not an idle one** are the two
+**One writer per byte** and **a terminal phase is not an idle one** are the two
 invariants of the record: `state.py`'s docstring and `job_prune` say what each forbids,
 where it is enforced, and the defect class that put it there.
 
@@ -77,7 +77,7 @@ that knows what it asked for. The leg's budget is `request.deadline_s` — the p
 `deadlineMs` unless the call overrides it — and the guard's backstop is that number plus
 its grace, so a guard cannot overtake a leg still inside its own deadline. SD writes the
 FILE, `run` writes the RECORD: `result.*` is `run`'s, and a fourth writer stamping its own
-verdict is PB5 reopened.
+verdict reopens the one-writer-per-byte invariant.
 
 ## Commands
 
@@ -102,7 +102,7 @@ suite shadows `ps`, `tmux`, `lsof`, `vm_stat` and the engine launcher at once, a
 State and log live in `$PIBAR_HOME`, default `~/Library/Application Support/pibar`,
 **outside the working tree**: `git clean -fdx` deletes ignored files, and a clean during a
 swap would erase the only record that the box is standing with no engine. The box's own
-tuning values live beside them — `$PIBAR_HOME/tune.local` (SU8: env > file > code default;
+tuning values live beside them — `$PIBAR_HOME/tune.local` (env > file > code default;
 `pibar help` names the file and the knobs it may set).
 
 ## Gates

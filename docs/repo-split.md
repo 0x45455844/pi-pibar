@@ -1,4 +1,4 @@
-<!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
+<!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
      At 34 / 2.0 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Split the home repo — where it stands, what is left
@@ -27,7 +27,7 @@ M2 and nothing M2-local can leak back — but every trial edit on `main`
 lands in the M2's tree, safe only while it sits inert behind a declaration
 the M2 does not make.
 
-**Accepted, not split** — dykzei's call (T5). The trial's code lives in the conductor's
+**Accepted, not split** — dykzei's call. The trial's code lives in the conductor's
 own repo, which the M2 never clones, so `main` carries none of it — the merge
 is clean by absence, not by vigilance. SD's role is a new file there, not an
 edit to per-box config here (`agent/pi-delegator.json`, `agent/settings.json`);

@@ -47,7 +47,7 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
 14. **Panes are kept.** A leg's window is named for the leg (`pibar-<id>`), nothing kills one —
     not the deadline path — and the operator closes them; the RESULT landing ends the phase,
     which is the event #7 already names. The pane is where SD gets rewound and checked, and
-    T10's best evidence came out of a pane killed mid-answer. How the SM window is driven is
+    The best evidence came out of a pane killed mid-answer. How the SM window is driven is
     ruling 18.
 15. **Don't stop the box for a diff you can read in the dark.** A leg costs the swap plus the
     box dark for the whole leg, so a diff you can hold on one screen: read it and stay up. It
@@ -71,7 +71,7 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     presentations of this one loop over this one record, chosen per call. Design: `docs/engines.md`.
 
 18. **One window — the comeback is automatic.** SM runs in one window; pibar closes it before
-    SD starts (the polite stop, PM3.e — pibar asks pi to exit itself, keystroke as fallback —
+    SD starts (the polite stop — pibar asks pi to exit itself, keystroke as fallback —
     pibar cannot see pi's editor state, and guessing is the one move it must not make) and reopens it after EM is restored, typed AND Entered: the opening message
     is the session's to triage, and a line typed without Enter is a decision left to a human.
     `return` types `pi --session <id> <msg>`, `forward` types `pibar main <msg>`. Multi-window
@@ -99,21 +99,21 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     is known by accumulation, never by a single gated number. *No second engine resident* and
     the exit rule stand untouched; what falls is the protection. The principle generalizes past
     the floor: a gate that guards a number the box can answer for itself is insecurity — let the
-    engine speak, observe repeatedly, pin what the observation teaches. (dykzei, SU17.)
+    engine speak, observe repeatedly, pin what the observation teaches. (dykzei.)
 21. **Box facts are the box's, not the code's.** Code defaults are what every box shares; a
     box's own values — RAM floor, label prefix, socket, timeouts — live in
-    `$PIBAR_HOME/tune.local`, optional, read at run time by every verb (SU8). Precedence is
+    `$PIBAR_HOME/tune.local`, optional, read at run time by every verb. Precedence is
     env > file > code default; the seam invites values and never refuses — a malformed line is
     reported and skipped, a missing file is silent. This box's floor is tuned to 64 (healthy
     settles ~105 GB reclaimable, `docs/results.tsv`), and a username is a box fact:
-    `LABEL_PREFIX`'s default is generic, the box tunes its own. (dykzei, SU8.)
+    `LABEL_PREFIX`'s default is generic, the box tunes its own. (dykzei.)
 22. **The exit rule is rude by contract: `start` reads the liveness column and never waits on
     it.** The read happens — the log names who was mid-turn — but the decision stands down or
     waits nowhere: pibar does not cater for the concurrency ED gets into while SD runs, and the
     exit rule restores EM on EVERY exit path (ruling 9). A session mid-turn on the delegate
     weights at restore time is out of contract or an aim pibar was not asked to protect — the
     turn is dropped, and the line that says why names this ruling. A stranger still stands
-    down, busy or not: the ruling is about the weights pibar loaded. (dykzei, SU10.)
+    down, busy or not: the ruling is about the weights pibar loaded. (dykzei.)
 
 ## What the trial proved
 

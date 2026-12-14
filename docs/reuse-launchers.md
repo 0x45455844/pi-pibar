@@ -1,5 +1,5 @@
-<!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
-     At 71 / 4.7 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+<!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
+     At 71 / 4.6 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Reuse the launchers — the ping-pong is mostly already written
 
@@ -9,7 +9,7 @@ Checked `~/.local/bin/{strata-up,splash-up,strata-ctl,splash-ctl}`, `pi --help`.
 
 | need | already there |
 |---|---|
-| engine ready, then a session | both `*-up` end in `exec pi --provider … --model … "$@"` **only when they are given arguments** — **positional args pass straight through to pi**. A bare `splash-up` now stops at the engine and prints the `pi` line instead (SU4), so a launch line that wants a session keeps passing the flags; `--thinking` is one of those flags now, not something the launcher adds |
+| engine ready, then a session | both `*-up` end in `exec pi --provider … --model … "$@"` **only when they are given arguments** — **positional args pass straight through to pi**. A bare `splash-up` now stops at the engine and prints the `pi` line instead, so a launch line that wants a session keeps passing the flags; `--thinking` is one of those flags now, not something the launcher adds |
 | *return* path | `strata-up --session <parent-id>` → that becomes `pi --session …` |
 | *forward* path | `splash-up -p "$(cat TASK.md)"` → headless, one shot |
 | SD's whole policy as flags | `--tools read,grep,find,ls,bash`, `--append-system-prompt <reviewer.md>`, `--extension <session-runaway-guard>`, `--no-mcp`, `-p` |
@@ -32,12 +32,12 @@ three traps below, and the one policy source.
 No new launcher, no new session machinery, no new engine protocol. **One policy
 source stays:** the conductor *interprets* a profile JSON (`tools[]`, `prompt`,
 `thinking`, `extensions[]`, `deadlineMs`) into those flags, so the launch line is
-derived and never typed. Since T5 the file it reads is its own `profiles/sd.json`, not
+derived and never typed. The file it reads is its own `profiles/sd.json`, not
 the box's `pi-delegator.json`, which stays the `delegate` tool's source.
 
 The engine verbs stay the launchers' verbs; the session start is pibar's own act. `pibar
 main` builds `pi --provider <p> --model <id>` out of its record and the port and execs it,
-calling no launcher (PB2, dykzei), and `bin/pibar` `cmd_main` carries the reason.
+calling no launcher (dykzei), and `bin/pibar` `cmd_main` carries the reason.
 
 ## Three traps in reusing them
 

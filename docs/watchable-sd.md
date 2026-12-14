@@ -1,11 +1,11 @@
-<!-- budget: ≤ 120 lines / 6 KB — read on demand by the P3 session whose task names it, never by every session
-     At 57 / 3.2 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+<!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
+     At 62 / 3.6 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # SD is watched, not headless
 
 `tmux` is already how the main session runs (`tmux ls` → `pi: 1 windows
 (attached)`). SD runs in **SM's own window**, not a new one — one window, pi
-restarting SM → SD → SM. SM closes before the leg starts (the polite stop, PM3.e — pibar
+restarting SM → SD → SM. SM closes before the leg starts (the polite stop — pibar
 asks pi to exit itself; the Ctrl-D keystroke is the fallback where the stop agent is not
 loaded), leaving the pane a shell, and the launch line and the reopen line are both typed
 into that same shell.
