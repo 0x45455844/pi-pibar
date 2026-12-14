@@ -36,7 +36,7 @@ test("a dry run prints the acceptance line and touches no engine", async () => {
                "a body-less dry run wrote a handoff");
 });
 
-// ---------------------------------------------------------------- the resume line (LM1b2)
+// ---------------------------------------------------------------- the resume line
 //
 // A resumed pi renders its tool declarations in an order that is a race across launches, and
 // the <tools>/<rules> head sections follow it — that moved head is what made the first return

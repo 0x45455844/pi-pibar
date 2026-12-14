@@ -1424,7 +1424,7 @@ sm_close() { # the window this request owns — the SM window
 # forward line is `pibar main`, not a frozen `pi --model …`: the new session's
 # provider and model are whatever the port is standing on when pi starts, which is the
 # SU2 rule applied to the one command a person actually types.
-# THE HEAD, NOT THE LINE (LM1b2). A resumed pi renders its tool declarations in an order that
+# THE HEAD, NOT THE LINE. A resumed pi renders its tool declarations in an order that
 # is a race across launches, and the `<tools>`/`<rules>` head sections follow it; the fix is a
 # payload-level canonicalizer in `~/.pi/agent/extensions/stable-prompt-head.ts`, not a launcher
 # flag. A `--tools` list is a SET to pi — it never orders — and a resume inherits the order its

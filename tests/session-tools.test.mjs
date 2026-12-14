@@ -1,6 +1,7 @@
 /**
- * LM1b2 — the two facts about a pi session a leg owes its own return: the loadout it
- * declared, and the number that says whether the return came back warm.
+ * The facts about a pi session a leg owes its own return: the loadout it declared, and
+ * the numbers that say whether a return — or a chained leg's first request — came back
+ * warm.
  *
  * WHY THE RESUME LINE CARRIES NO LOADOUT FLAG. pi rebuilds the system prompt for every
  * request and the `<tools>` / `<rules>` sections follow the ACTIVE TOOL ORDER, so the head is a
@@ -26,7 +27,10 @@
  *   * `warm-return` shopping forward for a turn that did report tokens: the turn after the
  *     return line is the gate's request, and an aborted one is no evidence at all. Reading a
  *     later, warm turn as the return's own is the one false pass this gate could make;
- *   * a verdict from a bad call: no file, no return line, a non-numeric `--min-cached` are
+ *   * `chain-warm` reading the FIRST brief line: the chained leg answers the LAST injected
+ *     brief — an earlier round's brief is history, and gating it gates a request that is
+ *     not this round's;
+ *   * a verdict from a bad call: no file, no seam line, a non-numeric `--min-cached` are
  *     exit 2, never the exit-1 "cold" the row is about — the same shape as the measure
  *     resolver's codes, where 1 is the only verdict.
  */
@@ -61,6 +65,9 @@ const assistant = (usage, stopReason = "toolUse") => JSON.stringify({
 });
 const RETURN = "Read the delegate RESULT at /Users/dykzei/Library/Application Support/pibar/result/r-1.md and continue from it — it answers the task that was sent.";
 const NO_RESULT = "The delegate leg left no RESULT (end=never_started state=none) — read the leg log and decide what to do next.";
+// The conductor's one brief sentence on both rungs (sd_line's brief_msg); the handoff path
+// between "Read" and the mark moves per request, the closing sentence does not.
+const BRIEF = (n) => `Read /Users/dykzei/Library/Application Support/pibar/handoff/r-${n}.md and do the job it describes. Call finish with the RESULT when it is done.`;
 
 const fixture = (name, lines) => {
   const path = join(dir(), name);
@@ -215,4 +222,84 @@ test("the numbers come from what the provider reported, not from a reading of th
   const r = run(["warm-return", file]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^input=63706 cached=61568 verdict=warm\n$/);
+});
+
+// -------------------------------------------------------------- chain-warm
+
+test("the chained leg's first request: the prior round's context came back, so it is warm", () => {
+  // R2 resumes R1's session (--sd-session); the injected brief is the seam, and the first
+  // request after it reuses the round boundary's prefix instead of re-prefilling it.
+  const file = fixture("chain-warm.jsonl", [
+    systemTools(["read", "bash", "delegate", "codemode"]),
+    user(BRIEF(1)),
+    assistant({ input: 200000, cacheRead: 0 }),
+    user(BRIEF(2)),
+    assistant({ input: 87, cacheRead: 199800 }),
+  ]);
+  const r = run(["chain-warm", file, "--min-cached", "9184"]);
+  assert.equal(r.status, 0, `expected warm, got: ${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /input=87 cached=199800 verdict=warm/);
+});
+
+test("the LAST brief line is the one gated — this round's, not round 1's", () => {
+  const file = fixture("chain-two-rounds.jsonl", [
+    user(BRIEF(1)),
+    assistant({ input: 200000, cacheRead: 0 }),        // R1, fresh: cold
+    user(BRIEF(2)),
+    assistant({ input: 87, cacheRead: 199800 }),       // R2, chained: warm
+  ]);
+  assert.match(run(["chain-warm", file, "--min-cached", "9184"]).stdout, /verdict=warm/);
+  // And the same session read with a threshold above what it reused says cold.
+  assert.equal(run(["chain-warm", file, "--min-cached", "300000"]).status, 1);
+});
+
+test("a chain that bought nothing: the first request re-prefilled, so the verdict is cold", () => {
+  const file = fixture("chain-cold.jsonl", [
+    user(BRIEF(1)),
+    assistant({ input: 200000, cacheRead: 0 }),
+    user(BRIEF(2)),
+    assistant({ input: 200087, cacheRead: 0 }),
+  ]);
+  const r = run(["chain-warm", file, "--min-cached", "9184"]);
+  assert.equal(r.status, 1, `expected the cold verdict, got: ${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /input=200087 cached=0 verdict=cold/);
+});
+
+test("an aborted turn after the brief is no evidence — and no later warm turn stands in", () => {
+  const file = fixture("chain-aborted.jsonl", [
+    user(BRIEF(2)),
+    assistant({ input: 0, cacheRead: 0 }, "aborted"),
+    assistant({ input: 500, cacheRead: 200000 }),
+  ]);
+  const r = run(["chain-warm", file, "--min-cached", "9184"]);
+  assert.equal(r.status, 2, `a verdict where there is no evidence: ${r.stdout}`);
+  assert.match(r.stderr, /no input/);
+  assert.equal(r.stdout, "", "it printed a verdict anyway");
+});
+
+test("the seams do not overlap: each gate reads its own line, and refuses the other's file", () => {
+  // A return line names the delegate's RESULT, a brief names the job — a parent session
+  // carries the first, a chained leg's session the second, and neither gate guesses at
+  // the other: the wrong file is an honest refusal, never a verdict.
+  const parent = fixture("parent.jsonl", [user(RETURN), assistant({ input: 64, cacheRead: 210240 })]);
+  const leg = fixture("leg.jsonl", [user(BRIEF(2)), assistant({ input: 87, cacheRead: 199800 })]);
+  const noBrief = run(["chain-warm", parent, "--min-cached", "9184"]);
+  assert.equal(noBrief.status, 2, "a parent session is not a chained leg's session");
+  assert.match(noBrief.stderr, /holds no chained-leg brief line/);
+  const noReturn = run(["warm-return", leg, "--min-cached", "9184"]);
+  assert.equal(noReturn.status, 2, "a chained leg's session is not the parent's");
+  assert.match(noReturn.stderr, /holds no pibar return line/);
+});
+
+test("chain-warm's bad calls are exit 2, never the verdict", () => {
+  const home = dir();
+  assert.equal(run(["chain-warm", join(home, "absent.jsonl")]).status, 2, "an unreadable file");
+  assert.equal(run(["chain-warm"]).status, 2, "no file named");
+  const unanswered = fixture("chain-unanswered.jsonl", [user(BRIEF(2))]);
+  const r = run(["chain-warm", unanswered, "--min-cached", "9184"]);
+  assert.equal(r.status, 2, "the resumed session has not answered yet");
+  assert.equal(r.stdout, "", "it printed a verdict");
+  const warm = fixture("chain-brief.jsonl", [user(BRIEF(2)), assistant({ input: 87, cacheRead: 199800 })]);
+  assert.equal(run(["chain-warm", warm, "--min-cached", "lots"]).status, 2);
+  assert.equal(run(["chain-warm", warm, "--min-cached"]).status, 2);
 });

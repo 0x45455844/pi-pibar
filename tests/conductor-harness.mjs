@@ -143,7 +143,7 @@ export const sdEnv = (over = {}) => ({ FAKE_TMUX_EXEC: "1", PIBAR_SD_START_S: "2
 // The argv the fake `pi` recorded for the LEG's exec, as the values it was handed. The
 // reopen line a finished leg types also execs the fake pi (with FAKE_TMUX_EXEC), so the
 // leg's exec is identified by the `--tools` flag the SD surface always carries — the
-// reopen line carries none (LM1b2 ruled the resume line carries no loadout flag).
+// reopen line carries none — the resume line carries no loadout flag).
 export const piArgv = () => {
   const lines = callsText().split("\n").filter((line) => line.startsWith("pi arg=") && line.includes("--tools"));
   assert.ok(lines.length, `no SD pi exec was recorded in:\n${callsText()}`);

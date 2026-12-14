@@ -107,7 +107,8 @@ record, never the box (ruling 16, `transition.md`).
   reader (a session that cannot re-derive context — `handoff-protocol.md`).
 - **warm-return gate** — `lib/session.py warm-return --min-cached N`: exit 0 when the first
   request after the last return came back with cached ≥ N (verdict warm/cold). A gate as a
-  number, not a story.
+  number, not a story. The chain's sibling is **chain-warm**: the same verdict on the first
+  request after the injected brief — the round boundary's warmth, as a number.
 - **restore** — three senses, each named where it appears: (1) unqualified, the EXIT RULE's EM
   restoration (`pibar restore`, `restore_em*`); (2) weights restore — the engine restoring
   weights on the next request after a release, always written "restore on request"; (3)

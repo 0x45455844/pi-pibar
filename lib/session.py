@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""The three facts about a pi session that a leg owes its own return.
+"""The four facts about a pi session that a leg owes its own return.
 
   tools        FILE                    the tool names the session DECLARED, comma-joined
   warm-return  FILE [--min-cached N] whether the FIRST request after the LAST return
                                       line came back warm (the leg that just ran)
+  chain-warm   FILE [--min-cached N] whether the CHAINED leg's first request came back
+                                      warm — the one after the injected brief
   find-session --name NAME [--since EPOCH_US] [--root DIR]
                                       WHERE the leg's session is — the file whose header
                                       carries the id, found by the display name the launch
                                       line gave it (C14 T1: the chain id a later ask
                                       resumes with `--sd-session`)
 
-WHY `tools` IS AN INSPECTOR AND NOT A FLAG (LM1b2). pi rebuilds the system prompt for every
+WHY `tools` IS AN INSPECTOR AND NOT A FLAG. pi rebuilds the system prompt for every
 request and the `<tools>` and `<rules>` sections follow the ACTIVE TOOL ORDER, so the head of
 the prompt is a function of that order — and the order a session RECORDS is a race across
 launches: this box's two interactive sessions recorded `delegate,codemode` and
@@ -40,6 +42,13 @@ warm" reads off the session file; no engine log, no clock correlation, no readin
 `reuse ended:` clause. Exit codes follow the pibar convention: 1 is the only verdict, 2 is a
 bad call, 3 is this script failing.
 
+`chain-warm` is the same gate on the chain's seam: a `--sd-session` round resumes the prior
+leg's session and pibar injects the brief after the resume, so the first request after the
+LAST injected brief is the chained leg's own first — and its `cacheRead` says whether the ED
+warm-prefilled across the round boundary. The two seams do not overlap (a return line names
+the delegate's RESULT, a brief names the job), so pointing either command at the wrong file
+is an honest "holds no … line", never a guess.
+
 `find-session` answers WHERE, not whether (C14 T1). The chain id is the SD session's own
 id: a later round resumes the session the first one ran (`pi --session <id>`) so the engine
 warm-prefills across the round boundary instead of every round being fresh-and-cold — and
@@ -57,6 +66,9 @@ Usage:
   session.py warm-return  FILE [--min-cached N]
       -> "input=63706 cached=0 verdict=cold"      exit 1  (N default 1)
       -> "input=63706 cached=61568 verdict=warm"  exit 0
+  session.py chain-warm   FILE [--min-cached N]
+      -> "input=87 cached=199800 verdict=warm"    exit 0
+      -> "input=200087 cached=0 verdict=cold"     exit 1
   session.py find-session --name NAME [--since EPOCH_US] [--root DIR]
       -> "<id>\t<file>"                           exit 0
       -> (nothing)                                exit 1  (nothing under the root carries it)
@@ -69,6 +81,13 @@ import sys
 # The two opening messages pibar types when a leg ends (reopen_cmd): one per mode outcome.
 # A return line is the seam — the request that follows it is the one the gate is about.
 RETURN_MARKS = ("Read the delegate RESULT at", "The delegate leg left no RESULT")
+
+# The brief a chained leg answers, injected after the resume (C14 T2): the conductor types
+# the SAME sentence on both rungs, and on the chained rung it rides state/return/msg.<sid>
+# for pibar-return.js. The handoff path between "Read" and the mark moves per request; the
+# closing sentence is the conductor's one brief_msg tail, so the mark is that tail. The
+# first request after the LAST brief line is the chained leg's own first.
+CHAIN_MARK = " and do the job it describes. Call finish with the RESULT when it is done."
 
 
 def die(msg, code=2):
@@ -131,7 +150,14 @@ def cmd_tools(argv):
     return 0
 
 
-def cmd_warm_return(argv):
+def _gate_first_after_seam(argv, name, seam_match, seam_label, leg_label):
+    """The verdict both warmth gates share. `seam_match` picks the seam lines (a return
+    line, an injected brief); the LAST one is the gate's seam — a session can host several
+    legs, and only the request after the last of them is this gate's. The FIRST assistant
+    message after that seam is the request answered for, and the only one: shopping forward
+    for a turn that did report tokens would read a later, warm turn as the seam's own — the
+    exact false pass a gate cannot afford. An aborted turn (no usage, or zero input) is no
+    evidence: say so and leave the verdict unasked."""
     min_cached = 1
     path = None
     i = 0
@@ -151,9 +177,9 @@ def cmd_warm_return(argv):
         path = arg
         i += 1
     if path is None:
-        die("warm-return needs a session file")
+        die(f"{name} needs a session file")
 
-    seam = -1          # index of the LAST return line (a session can host several legs)
+    seam = -1          # index of the LAST seam line (a session can host several legs)
     rows = []          # (role, text, usage) in file order
     for entry in entries(path):
         message = entry.get("message") or {}
@@ -162,26 +188,33 @@ def cmd_warm_return(argv):
             continue
         rows.append((role, text_of(message), message.get("usage") or {}))
     for index, (role, text, _) in enumerate(rows):
-        if role == "user" and text.startswith(RETURN_MARKS):
+        if role == "user" and seam_match(text):
             seam = index
     if seam < 0:
-        die(f"{path} holds no pibar return line — nothing to gate")
+        die(f"{path} holds no {seam_label} — nothing to gate")
     for role, _, usage in rows[seam + 1:]:
         if role != "assistant":
             continue
-        # The FIRST assistant message after the seam is the gate's request, and it is the
-        # only one this command will answer for. Shopping forward for a turn that did report
-        # tokens would read a later, warm turn as the return's own — the exact false pass a
-        # gate cannot afford. An aborted turn (no usage, or zero input) is no evidence: say
-        # so and leave the verdict unasked.
         if not usage or usage.get("input", 0) == 0:
-            die("the first assistant message after the return line reports no input — that "
-                "turn never asked, so the return has no measurement to gate")
+            die(f"the first assistant message after the {seam_label} reports no input — that "
+                f"turn never asked, so the {leg_label} has no measurement to gate")
         cached = usage.get("cacheRead", 0)
         verdict = "warm" if cached >= min_cached else "cold"
         print(f"input={usage.get('input', 0)} cached={cached} verdict={verdict}")
         return 0 if verdict == "warm" else 1
-    die("no assistant message after the return line — the resumed session has not answered yet")
+    die(f"no assistant message after the {seam_label} — the resumed session has not answered yet")
+
+
+def cmd_warm_return(argv):
+    return _gate_first_after_seam(
+        argv, "warm-return",
+        lambda text: text.startswith(RETURN_MARKS), "pibar return line", "return")
+
+
+def cmd_chain_warm(argv):
+    return _gate_first_after_seam(
+        argv, "chain-warm",
+        lambda text: text.endswith(CHAIN_MARK), "chained-leg brief line", "leg")
 
 
 def cmd_find_session(argv):
@@ -293,6 +326,7 @@ def main():
         return 0
     try:
         return {"tools": cmd_tools, "warm-return": cmd_warm_return,
+                "chain-warm": cmd_chain_warm,
                 "find-session": cmd_find_session}[command](rest)
     except KeyError:
         die(f"unknown command: {command}")
