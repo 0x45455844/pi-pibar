@@ -24,7 +24,7 @@ import {
 // and tests/fake-bin/pi records the argv it was handed, so "the line" and "no launcher"
 // are pinned by the same run.
 
-// ------------------------------------------------- the record carries the ask (PM3.c)
+// ------------------------------------------------- the record carries the ask
 //
 // The env declaration is the ASK's: pi launches with --provider/--model, so a session's
 // env carries it, and an outside ask with no declaration is refused at that door (the
@@ -101,7 +101,7 @@ test("pibar main names the provider and the resolved model itself, and execs no 
   assert.match(r.stdout, new RegExp(`MAIN  provider=Splash model=${re(EM)} port=${port} .*the record ${re(id)}`));
   noLauncher(callsText());
   assert.doesNotMatch(piArgs().join(" "), /--thinking/,
-    "SU4: the level is pi's and models.json's to pick, not a flag the conductor invents");
+    "the level is pi's and models.json's to pick, not a flag the conductor invents");
 });
 
 test("pibar main asks the port too: the record never silently outranks what is resident", async () => {
@@ -163,7 +163,7 @@ test("pibar main with no pi client on PATH prints the line it could not run, and
   const id = requestId((await pibar(["ask"])).stdout);
   const r = await pibar(["main", "--session", "s-1"], { env: { PIBAR_PI: "no-such-pi-client" } });
   assert.equal(r.status, 127, r.stdout + r.stderr);
-  // R1-F1: the fallback used to print `pi …` while refusing `no-such-pi-client` — the
+  // The fallback used to print `pi …` while refusing `no-such-pi-client` — the
   // operator copied a line for a client pibar had just said it could not find.
   assert.match(r.stdout, new RegExp(`no-such-pi-client --provider Splash --model ${re(EM)} --session s-1`));
   assert.doesNotMatch(r.stdout, /(^|\s)pi --provider/, "the line names the client that was refused");

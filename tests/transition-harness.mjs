@@ -1,5 +1,5 @@
 /**
- * PM1.c — the transition: how EM gets out of ED's way, DERIVED per pair.
+ * The transition: how EM gets out of ED's way, DERIVED per pair.
  *
  * The design is docs/transition.md and the gate is its last section, all three clauses:
  *
@@ -20,15 +20,15 @@
  *
  * The declaration file is GENERATED from those three rows rather than read from the fixture:
  * the fixture's `OMLX` row names `:8000`, a fixed port this suite does not own (oMLX runs
- * there), and PM1.c gates a leg on ED's DECLARED triple — so the declared port has to be a
+ * there), and the transition gates a leg on ED's DECLARED triple — so the declared port has to be a
  * socket the suite answers.
  *
  * What the fake engine adds for this file: /status, and the knobs `busy-<port>` (one engine
- * mid-turn while another sits idle). The release door is retired (ST1.b); nothing here reads
+ * mid-turn while another sits idle). The release door is retired; nothing here reads
  * weights or releases.
  *
- * The suite runs as TWO shards (transition-pairs: the derived pair's verbs and SU11's
- * cold-start contract; transition-refusals: SU3 and the record-shaped refusals), because
+ * The suite runs as TWO shards (transition-pairs: the derived pair's verbs and the cold-start
+ * contract; transition-refusals: a refusal is not an empty port, and the record-shaped refusals), because
  * `node --test` gives one process per FILE and runs files in parallel. This module holds
  * the setup and the helpers; each shard holds its cases, unchanged.
  */
@@ -49,7 +49,7 @@ export const PY = process.env.PY || "python3";
 
 export const EM = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
 // ED's ids. The local one is the oMLX-family row: `sig()` gives it `27b/?`, so the identity
-// half of the leg gate is a warning and not a refusal (PM1.d owns the per-provider matcher).
+// half of the leg gate is a warning and not a refusal (the per-provider matcher owns that).
 export const ED_LOCAL = "Qwen3.8-27B-oQ6e-fp16-mtp";
 export const ED_REMOTE = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL";
 
@@ -88,10 +88,10 @@ before(async () => {
   edLocalPort = await bind(edLocalServer);
   edRemoteServer = startFakeEngine(stateDir);
   edRemotePort = await bind(edRemoteServer);
-  // The two refusal arms of SU11: a tier-0 row and a tier-1 row whose family ships no
+  // The two refusal arms of the cold-start contract: a tier-0 row and a tier-1 row whose family ships no
   // ctl at all. Both ports stay dead — the booking branch asks the declaration, and
   // the refusal must name the missing verb or ctl. The tier-0 arm is synthetic since
-  // SU6c: OMLX stepped up to the tier its shim earns, and the fixture's only tier-0
+  // the step-up: OMLX stepped up to the tier its shim earns, and the fixture's only tier-0
   // row (Splash2) is remote — a remote ED derives `none` before the booking gate, so
   // no real provider reaches this refusal on this box. The row is a declaration, not
   // a box: it pins the rule (tier 0 answers nothing pibar could start).
@@ -142,7 +142,7 @@ before(async () => {
 
   // The declaration file is GENERATED from these rows, not read from the fixture (the
   // header says so): the fixture's rows mirror tests/fixtures/models.json, and this
-  // suite's providers are its own. Local27B carries the family the SU11 cold-start
+  // suite's providers are its own. Local27B carries the family the cold-start contract
   // spends — mlx-vlm, tier 1, the twin in tests/fake-bin answers its verbs.
   enginesFile = join(root, "engines.json");
   writeFileSync(enginesFile, JSON.stringify({
@@ -194,7 +194,7 @@ export function env(over = {}) {
     PIBAR_CTL: FAKE_BIN,
     PIBAR_MODELS_JSON: modelsFile,
     // EM1.d: the capabilities file — the same hermeticity the models file carries, and
-    // GENERATED beside it (SU11): this suite's providers, its own tiers.
+    // GENERATED beside it: this suite's providers, its own tiers.
     PIBAR_ENGINES_JSON: enginesFile,
     PIBAR_PORT: String(emPort),
     PIBAR_HOST: "127.0.0.1",
@@ -299,7 +299,7 @@ export const waitFor = async (pred, ms) => {
   throw new Error("waitFor: condition never met within " + ms + "ms");
 };
 // A HAND AT THE RECORD. Both safety nets below fire on a record `ask` did not write — one from
-// before PM1.c, one from a hand — so the test does what the fiction says and edits the file.
+// before the transition field, one from a hand — so the test does what the fiction says and edits the file.
 // `state.py set` is deliberately not used: its writer gate is the thing that stops a stray
 // process editing a record, and a test that went through the gate would not be a hand.
 export const editTransition = (id, value) => {

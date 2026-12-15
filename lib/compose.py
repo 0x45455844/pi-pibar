@@ -224,7 +224,7 @@ def compose(record, measures, body):
     # Which lines a code fence hides. The linter does not lint a fenced line, so a §4
     # written inside a fence is a §4 that was never checked — `state=0` and a clean exit.
     # Compose has to know what the fence hides or it can write an unchecked measurement
-    # section into a handoff that passes the gate (R1-F1, demonstrated on a body whose only
+    # section into a handoff that passes the gate (demonstrated on a body whose only
     # §5 heading sat inside a fence).
     skip, opened = fence_state(lines, 0)
 
@@ -272,7 +272,7 @@ def compose(record, measures, body):
             # so the frozen file would call the composed handoff a duplicate. The ADVICE
             # differs, though — a quoted §4 is not a section somebody typed, and telling
             # them to "pass the measures in" for a code sample is advice for a different
-            # mistake (R1-F1 noted, R2-F2).
+            # mistake (noted).
             if lineno in skip:
                 reasons.append(f"body line {lineno}: the body carries §4 {NAME[4]} "
                                f"({text!r}) inside a code fence — a quoted §4 collides just "
@@ -296,7 +296,7 @@ def compose(record, measures, body):
             # A fence that never closes hides everything below its opener, and the linter
             # says so itself — so this refusal must not claim the gate would have passed it
             # unread, and "move the heading out of the fence" is advice for a fence that has
-            # no far end to move it out of (R2-F1).
+            # no far end to move it out of.
             reasons.append(
                 f"body line {after[0]}: §5 {NAME[5]} sits inside a fence that OPENS AT "
                 f"BODY LINE {opened} AND NEVER CLOSES, and §4 {NAME[4]} written there would "

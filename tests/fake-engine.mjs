@@ -17,7 +17,7 @@
  *                             route at all. The models route answers, so the leg gate finds
  *                             its id and then discovers nobody can say whether it is mid-turn.
  *   foreign-key-<port>    -> EVERY route answers 401 whatever bearer arrives, while the port
- *                             keeps serving its id. That is SU3's `refused`: something IS
+ *                             keeps serving its id. That is the `refused` verdict: something IS
  *                             there — a server started by hand, or one launched before its key
  *                             file existed — and our credential is not its credential. The
  *                             wrong-bearer 401 below is the same event from the other side;
@@ -30,7 +30,7 @@
  *
  * There is no chat-completions route: the conductor stopped making a request of its own
  * when the dummy turn became a delegate leg, and a route nobody calls is a route whose
- * bugs nobody finds. The release door is retired (ST1.b): nothing here answers weights,
+ * bugs nobody finds. The release door is retired: nothing here answers weights,
  * and /status carries no `weights` block — the shape of every tier this fake serves.
  */
 import http from "node:http";
@@ -77,7 +77,7 @@ export function startFakeEngine(stateDir, bindPort = 0) {
 
   const server = http.createServer((req, res) => {
     const auth = req.headers.authorization || "";
-    // SU3's `refused`: the port serves, and it will not be read by US.
+    // The `refused` verdict: the port serves, and it will not be read by US.
     if (existsSync(here("foreign-key"))) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "not your key" }));

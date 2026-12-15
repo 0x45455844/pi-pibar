@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fake mlx-vlm-ctl for the pibar suite — the ED-side twin (SU11). Nothing here opens a
+# Fake mlx-vlm-ctl for the pibar suite — the ED-side twin. Nothing here opens a
 # port: the "engine" is tests/fake-engine.mjs, and what it serves is the file
 # <FAKE_STATE>/<port>, exactly like the splash twin — so the ctl verb and the served id
 # can never disagree. The call log keeps the `cmd=` shape so `ctlCalls()` pins the ED

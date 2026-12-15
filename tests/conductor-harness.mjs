@@ -22,7 +22,7 @@
  * not. This module holds the setup, the seams, and the helpers; each shard holds the
  * cases of its sections, unchanged.
  *
- * SU16's refinements: shards balance by MEASURED time, not test count, and the wall
+ * The refinements: shards balance by MEASURED time, not test count, and the wall
  * follows the slowest FILE under load — after a split the wall moves to the next-
  * slowest file, so measure per file before calling the lever done. This doctrine is
  * pibar's (dykzei): another repo adopts it when its own suite feels the pain, never
@@ -44,7 +44,7 @@ export const FAKE_BIN = join(REPO, "tests", "fake-bin");
 
 export const EM = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
 export const ED = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL";
-// SU8: the code default for the label prefix is now generic (com.pibar), so the suite
+// The code default for the label prefix is now generic (com.pibar), so the suite
 // declares its own identity through the same seam a box does — no case writes a plist
 // under an identity it did not declare.
 export const LABEL_PREFIX = "com.pibar.suite";
@@ -171,7 +171,7 @@ export function env(over = {}) {
     HOME: process.env.HOME,
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
-    // The declaration file a leg's key is resolved from (PM1.a): the fixture, so no
+    // The declaration file a leg's key is resolved from: the fixture, so no
     // case authenticates with the operator's key and no edit to the box's models.json
     // can fail the suite for a reason no case is about.
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
@@ -190,7 +190,7 @@ export function env(over = {}) {
     // The fake engine has no SSD to drain — the production drain wait (C10) is a per-test
     // opt-in, so the suite never pays it by default.
     PIBAR_STOP_DRAIN_S: "0",
-    // PM3.a's wait bound, tuned down like the other clocks: a case that plants a busy
+    // The self-busy wait bound, tuned down like the other clocks: a case that plants a busy
     // port and never releases it must refuse at the bound in a second, not at 300.
     PIBAR_BUSY_WAIT_S: "2",
     PIBAR_SETTLE_MAX: "3",

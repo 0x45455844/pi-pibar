@@ -60,7 +60,7 @@
 #   ask RECORDS every --measure as request.measure.N (one key per flag, in the order typed)
 #   and PREVIEWS the rung with `measure.py rung`, which names the commands it WOULD run and
 #   EXECUTES NOTHING: the READINGS come from the write path, never from the preview
-#   A LEG NAMES ITS PROVIDER (PM1.b): --em-provider / --ed-provider must be a name the
+#   A LEG NAMES ITS PROVIDER: --em-provider / --ed-provider must be a name the
 #   declaration file (models.json) declares — `lib/leg.py` answers, and its verdict word
 #   (no-file, no-provider, no-baseUrl) is the refusal. Each leg's provider/host/port/model is
 #   RECORDED from that declaration, so one record can name two different engines. THE MODEL
@@ -68,11 +68,11 @@
 #   `--ed-model` its provider does not declare is REFUSED — pi reads this file too, and an id it
 #   cannot find under that provider runs as a CUSTOM model id with NO context window, so the leg
 #   would work in pi's default window instead of the engine's.
-#   THE PAIR DERIVES A TRANSITION (PM1.c): `ask` asks `lib/leg.py transition` for the pair and
+#   THE PAIR DERIVES A TRANSITION: `ask` asks `lib/leg.py transition` for the pair and
 #   records the answer in `engine.em.transition`, and every later verb reads THAT, never the
 #   box. `restart` is today's swap (EM stopped, ED loaded on the same port, EM restored);
 #   `stop` stops EM on `$HOST:$PORT` and runs the leg against ED's OWN declared triple —
-#   a cold-start contract (SU11) has pibar start ED through its declared family's ctl and
+#   a cold-start contract has pibar start ED through its declared family's ctl and
 #   stop it again before EM returns; a quiet `stop` leaves ED's owner in charge, and `none`
 #   runs the leg against another box and touches nothing local at all. A pair whose EM
 #   pibar cannot stop is refused at
@@ -83,7 +83,7 @@
 #   conductor cannot bring back up is not a leg, it is a box left without an engine.
 #   --ed-model is what the ED verbs target, and `run` still replaces `engine.ed.model` with
 #   the id the engine actually served, beside `engine.ed.resolved_from=/v1/models`.
-#   THE PORT IS ASKED BEFORE IT IS TOUCHED, in ONE place (SU3): `lib/port.py` resolves the
+#   THE PORT IS ASKED BEFORE IT IS TOUCHED, in ONE place: `lib/port.py` resolves the
 #   credential, reads the port, judges the identity, and answers the verb — `id` / `refused` /
 #   `unanswered`, and only `unanswered` may resolve a START. A `refused` port (it answers, and
 #   our key is not its key) resolves NO switch verb: `stop` and `restart` drop the resident
@@ -97,14 +97,14 @@
 #   on its cache, so `ask` offers it only to an EM that declares a cache that survives the
 #   swap (tier 3, engines.json) — a cacheless EM answers `--mode forward` (a fresh SM at
 #   the end) or the none leg, and `ask` refuses `return` naming the missing capability
-#   (R3). The role gate is separate: only the reviewer may go forward.
+#  . The role gate is separate: only the reviewer may go forward.
 #
 # Schema B (docs/decisions.md rulings 13/17): the DEFAULT leg is BOTH legs on the session's
 # provider — one server, weights swapped. EM is the SM session's engine (whatever weights
 # serve it — never a constant), ED the delegate leg. There is no second engine to drive: two
 # do not fit on a box that keeps one engine resident (ruling 2, docs/schema-a-b.md), so the
-# record may now NAME another provider (PM1.b), and the PAIR
-# decides which transition drives it (PM1.c): the verbs still stop and start this box's
+# record may now NAME another provider, and the PAIR
+# decides which transition drives it: the verbs still stop and start this box's
 # engine only when the transition is `restart` or `stop` — `stop` stops EM on the same
 # box for the same reason.
 #
@@ -136,7 +136,7 @@
 #   PIBAR_PORT PIBAR_HOST PIBAR_ED_MODEL
 #   PIBAR_MODELS_JSON  pi's provider declarations FILE, the file a leg's key is
 #                     resolved from   default $PI_CODING_AGENT_DIR/models.json
-#   PIBAR_LOCAL_HOSTS which HOSTS are this box, space- or comma-separated (PM1.c). Default
+#   PIBAR_LOCAL_HOSTS which HOSTS are this box, space- or comma-separated. Default
 #                     `localhost 127.0.0.1 ::1`. A URL cannot say which machine it names,
 #                     so the seam says it: ED on a host outside the seam is `none`, which
 #                     means pibar issues NO engine verb. Read by `lib/leg.py`, verbatim —
@@ -150,7 +150,7 @@
 #                  the swap stops the engine under it — a polite wait, not a gate (C25) 120
 #   PIBAR_SM_CLOSE_S how long SM may take to close before the leg refuses        15
 #   PIBAR_SM_STOP_S how long SM's stop agent waits for an in-flight turn to settle
-#                  before it refuses the polite stop (PM3.e)                   120
+#                  before it refuses the polite stop                   120
 #   PIBAR_STOP_DRAIN_S how long the engine stands idle between SM's close and the EM stop's
 #                  SIGINT, so the last turns' restore points reach the SSD first (C10; toned
 #                  to a token gap by C11 — the warm return is the bare resume's)      3
@@ -175,7 +175,7 @@
 #   PIBAR_LAUNCHCTL   the launchd client          default launchctl
 #   PIBAR_PI          the pi client `pibar main` execs   default pi
 #
-# Tune file (SU8). $PIBAR_HOME/tune.local is the box's own standing values: optional,
+# Tune file. $PIBAR_HOME/tune.local is the box's own standing values: optional,
 # outside git, read at run time by EVERY verb, launchd one-shots included. One NAME=value
 # per line, NAME a tuning knob — `pibar help` prints the list; the wiring seams above are
 # env-only, they say what a process is, not what a box runs. Blank and '#' lines skipped,
@@ -183,7 +183,7 @@
 # decision, the file is the box's, the default is what every box shares. The seam INVITES
 # values and never refuses: a malformed or unknown line is reported and skipped, a missing
 # file is the normal state and is silent. PORT/HOST set the process's starting socket; the
-# EM declaration still answers for the EM's own socket in `ask` (PM1.c), and the file is
+# EM declaration still answers for the EM's own socket in `ask`, and the file is
 # the fallback for everything the declaration does not name.
 #
 # State lives OUTSIDE the working tree on purpose: `git clean -fdx` deletes
@@ -223,10 +223,10 @@ EM_MODEL="${PI_MODEL:-}"
 EM_FAMILY=""
 EM_TIER=""
 # The delegate leg's default model: nemotron-3.5-super-vl, Kapitsa's declared id, paired
-# with ED_PROVIDER's Kapitsa default — dykzei's reviewer designation (SU12). The pair must
+# with ED_PROVIDER's Kapitsa default — dykzei's reviewer designation. The pair must
 # agree; a provider whose file does not declare this model refuses the ask by name.
 ED_MODEL="${PIBAR_ED_MODEL:-nemotron-3.5-super-vl}"
-# The declaration file a leg is resolved from (PM1.a). The same two names
+# The declaration file a leg is resolved from. The same two names
 # `<family>-ctl` resolve, restated here so `pibar help` prints the
 # default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
 # `PI_CODING_AGENT_DIR` is a directory, and `lib/leg.py` applies the same rule. A
@@ -242,27 +242,27 @@ ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engi
 # The provider each LEG resolves its declaration through, and the ONLY place either one
 # is set apart from `ask`'s --em-provider / --ed-provider. Schema B's default leg runs BOTH
 # legs under one provider name (Decided 13), so EM defaults to `$PROVIDER`; ED defaults to
-# Kapitsa — dykzei's reviewer designation (SU12: nemotron 120B) — a named pair (PM1.b) whose
-# transition the PAIR decides (PM1.c), every call site landing on the resolved name's own
+# Kapitsa — dykzei's reviewer designation (nemotron 120B) — a named pair whose
+# transition the PAIR decides, every call site landing on the resolved name's own
 # declaration.
 # `ask` puts the ASKED names here for the length of its own process AND records them on the
 # request (`engine.em.provider`, `engine.ed.provider`) together with the transition the PAIR
 # implies (`engine.em.transition`); the one-shot verbs read the record, not the air, because a
 # launchd job inherits none of this. What is deliberately NOT here is a per-leg HOST and PORT:
 # a leg whose key came from provider X while its host and port came from `$HOST`/`$PORT` is the
-# split-brain PM1.c names, so every ED-side probe asks ED's RECORDED triple and every EM-side
+# split-brain the transition derivation names, so every ED-side probe asks ED's RECORDED triple and every EM-side
 # verb asks `$HOST:$PORT` — the box's own socket, which is what the family's ctl drives.
 EM_PROVIDER="$PROVIDER"
 ED_PROVIDER="${PIBAR_ED_PROVIDER:-Kapitsa}"
 DEADLINE_DEFAULT=3600
 DEADLINE_S="${PIBAR_DEADLINE_S:-$DEADLINE_DEFAULT}"
-# The cap on every BUDGET field (SU14): a leg's deadline or a grace wider than 48 h is not
+# The cap on every BUDGET field: a leg's deadline or a grace wider than 48 h is not
 # a budget anyone meant — refused at the reader, falling to the declared default like any
 # other garbage. `is_num` checks shape, not width, and the sums are floats: past ~2^53 µs
 # awk loses low digits and bash 3.2 wraps, so the budget is garbage either way.
 MAX_BUDGET_S=172800
 # Sized against measured leg loads (docs/schema-a-b.md); a box that loads differently
-# retunes it in its tune file (SU8). The launcher's own 30-minute `up` cap is for a
+# retunes it in its tune file. The launcher's own 30-minute `up` cap is for a
 # download or a build, not for a load, so it is not the yardstick.
 LEASE_S="${PIBAR_LEASE_S:-90}"
 POLL_S="${PIBAR_POLL_S:-2}"
@@ -270,7 +270,7 @@ SETTLE_MAX="${PIBAR_SETTLE_MAX:-90}"
 # The settle answers a VALUE, never a verdict: free RAM that stops climbing at 6 GB is a
 # settled answer and a box that cannot hold a second engine. This is the verdict. `0` disables.
 # Healthy settles are measured per box (docs/results.tsv); the floor is the first value
-# a box tunes — its tune file sets what its own settle deserves (SU8).
+# a box tunes — its tune file sets what its own settle deserves.
 RAM_FLOOR_GB="${PIBAR_RAM_FLOOR_GB:-48}"
 READY_S="${PIBAR_READY_S:-120}"
 # `restored` is a claim about the port a few seconds LATER, not about the verb that just
@@ -312,24 +312,24 @@ RETURN_EXT="${PIBAR_RETURN_EXT:-$HERE/../extensions/pibar-return.js}"
 STOP_EXT="${PIBAR_STOP_EXT:-$HERE/../extensions/pibar-stop.js}"
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged,
 # when the engine gives no loading evidence: ~5x the slowest load measured on the
-# tuning box (`docs/results.tsv`) — retune per box in its tune file (SU8).
+# tuning box (`docs/results.tsv`) — retune per box in its tune file.
 WEDGE_S="${PIBAR_WEDGE_S:-180}"
 # The longest step that cannot renew from inside itself (`splash-ctl up`).
 UNATTENDED_S="${PIBAR_UNATTENDED_S:-$WEDGE_S}"
 STARTUP_S="${PIBAR_STARTUP_S:-120}"
 GRACE_S="${PIBAR_GRACE_S:-900}"
 # The guard's poll interval. Was inline `${PIBAR_GUARD_POLL_S:-2}` at its one sleep, so
-# no default reader and no tune file could reach it (SU8).
+# no default reader and no tune file could reach it.
 GUARD_POLL_S="${PIBAR_GUARD_POLL_S:-2}"
-# The comeback's two clocks (SU8: moved up with the other tuning values so one tune-file
+# The comeback's two clocks (moved up with the other tuning values so one tune-file
 # read covers them). SM_CLOSE_S is how long SM may take to close before the leg refuses.
 SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
-# The polite stop's settle bound (PM3.e): how long SM's stop agent waits for an
+# The polite stop's settle bound: how long SM's stop agent waits for an
 # in-flight turn to settle before it refuses the stop. pi exits BETWEEN thoughts, so a
 # parent mid-generation needs patience, not a keystroke — the three evidence legs died on
 # SM_CLOSE_S's 15s against exactly that. The agent's wait is the bound; the conductor's
 # own poll adds a grace of a few POLL_S for the exit to land. Same magnitude as READY_S:
-# a turn is bounded work, and a box that turns slower tunes it (SU8).
+# a turn is bounded work, and a box that turns slower tunes it.
 SM_STOP_S="${PIBAR_SM_STOP_S:-120}"
 # The drain wait (C10, toned by C11): how long the engine stands idle between SM's close
 # and the EM stop's SIGINT, so the last turns' restore points reach the SSD through the
@@ -349,14 +349,14 @@ STOP_DRAIN_S="${PIBAR_STOP_DRAIN_S:-3}"
 # the file lands — so the pane is routinely still the delegate when the reopen asks.
 SM_REOPEN_S="${PIBAR_SM_REOPEN_S:-30}"
 # How long the pre-flight waits for the recorded launcher's OWN in-flight generation to end
-# (PM3.a): the ask carries the session's declaration, the EM serves that session, so a
+#: the ask carries the session's declaration, the EM serves that session, so a
 # mid-turn on the port is the launcher's own generation — patience, not override. A
 # stranger's turn still stands down (ruling 22); the wait is bounded, and the refusal names
-# the bound. Code default what every box shares; a box retunes it in its tune file (SU8).
+# the bound. Code default what every box shares; a box retunes it in its tune file.
 BUSY_WAIT_S="${PIBAR_BUSY_WAIT_S:-300}"
 # A generic prefix: a launchd label carries the box's identity, and a username is a box
 # fact, never a code default — a box that wants its operator's name in its labels tunes
-# it in its tune file (SU8).
+# it in its tune file.
 LABEL_PREFIX="${PIBAR_LABEL_PREFIX:-com.pibar}"
 SUBMIT="${PIBAR_SUBMIT:-launchctl}"
 # The launchd client, as a seam: the suite points it at tests/fake-bin/launchctl so a case
@@ -400,18 +400,18 @@ WRITER=""
 
 now() { date +%s; }
 # The leg timer's own clock, in integer microseconds — the same definition the guard's
-# snapshot clock rides (`state.py` field 6, SU7), so both deadline readers count against
-# one clock instead of two (SU15). A python one-liner like `dur`/`fge`: bash 3.2 has no
+# snapshot clock rides (`state.py` field 6), so both deadline readers count against
+# one clock instead of two. A python one-liner like `dur`/`fge`: bash 3.2 has no
 # sub-second clock of its own.
 now_us() { "$PY" -c 'import time;print(int(time.time()*1e6))'; }
 dur() { "$PY" -c 'import time,sys;print(f"{time.time()-float(sys.argv[1]):.1f}")' "$1"; }
 fge() { "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])>=float(sys.argv[2]) else 1)' "$1" "$2"; }
 # A number with at most one dot and no exponent. The deadline fields take fractions
-# (SU7: the backstop window has to be expressible under a second), and garbage must be
+# (the backstop window has to be expressible under a second), and garbage must be
 # REFUSED here, because awk reads "abc" as 0 and a zero backstop takes the box over at once.
 is_num() { case "$1" in "" | "." | *.*.* | *[!0-9.]*) return 1 ;; *) return 0 ;; esac; }
 # A budget, not a shape: seconds of a leg's life, capped at MAX_BUDGET_S. Epoch fields
-# (sd.started_at) ride is_num alone — they are instants, not budgets (SU14).
+# (sd.started_at) ride is_num alone — they are instants, not budgets.
 is_budget_s() { is_num "$1" || return 1; awk -v v="$1" -v m="$MAX_BUDGET_S" 'BEGIN{exit !(v+0 <= m)}'; }
 
 log() {
@@ -423,7 +423,7 @@ log() {
 
 # ---------------------------------------------------------------- the tune file
 
-# tune.local — the box's own standing values (SU8), read at run time, optional, outside
+# tune.local — the box's own standing values, read at run time, optional, outside
 # git. The shape is splash-ctl's twin (NAME=value, blanks and '#' skipped, last line
 # wins, a value is data and never a script); the verdict differs on purpose: splash-ctl's
 # `up` refuses a half-read tuning file, this seam never refuses — it INVITES values and
@@ -506,7 +506,7 @@ apply_tune_file() {
 
 apply_tune_file
 
-# UNATTENDED_S follows WEDGE_S unless someone declared it — env or file (SU8: a file-tuned
+# UNATTENDED_S follows WEDGE_S unless someone declared it — env or file (a file-tuned
 # WEDGE_S must not leave the unattended window on the old value).
 unattended_declared=0
 [ -n "${PIBAR_UNATTENDED_S:-}" ] && unattended_declared=1
@@ -524,7 +524,7 @@ ENV_ED_MODEL="$ED_MODEL"
 ENV_HOST="$HOST"
 ENV_PORT="$PORT"
 
-# SU14's residual, at the declaration itself: a deadline wider than MAX_BUDGET_S is not a
+# The residual, at the declaration itself: a deadline wider than MAX_BUDGET_S is not a
 # budget anyone meant, from an export or from the tune file alike — it falls to the
 # declared default, with the line that says so (the seam invites, it never refuses).
 if ! is_budget_s "$DEADLINE_S"; then
@@ -639,7 +639,7 @@ log_err() {
 # what to do with them. This replaced nine copies of "ask the port, get a string,
 # decide what the empty string means", each copy answering it differently — one
 # called it "not mine", one "mine to replace", one "nobody home, so `stop` is
-# safe" — which is the SU3 failure: the rule "a refused read never resolves a
+# safe" — which is the refusal-collapse failure: the rule "a refused read never resolves a
 # switch" was written nowhere because the diagnosis was written nine times.
 #
 # `port_check` is NOT run in a command substitution: it answers through these
@@ -718,13 +718,13 @@ leg_transition() { # em_provider, ed_provider -> k=v lines
   printf '%s\n' "$out"
 }
 
-# The DECLARED triple for a provider, as the `k=v` lines `lib/leg.py` prints (PM1.a put the
-# resolver here; PM1.b is where `ask` starts RECORDING what it answers). stdout is the value
+# The DECLARED triple for a provider, as the `k=v` lines `lib/leg.py` prints (the
+# resolver lives here; `ask` RECORDS what it answers). stdout is the value
 # and nothing else, for the same reason the port authority keeps its verdict out of a
 # captured stdout: a caller that captured the verdict would read it as data. The verdict word
 # is `leg.py`'s — no-file,
 # no-provider, no-baseUrl — and it is re-logged, because "that provider is not declared" and
-# "there is no models.json here" are different answers a caller must not collapse (SU3).
+# "there is no models.json here" are different answers a caller must not collapse.
 # `lib/leg.py`'s `no-model` exit code, from the table at the top of that file. Named here
 # because the shell's refusal message differs for it: an undeclared PROVIDER is a typo in the
 # command line, an undeclared MODEL is a leg that would run at the wrong context window.
@@ -757,7 +757,7 @@ triple_field() { # k=v-lines, field -> the value (empty when the line is absent)
 }
 
 # The legs this request was ASKED for, off the record, over the box default — ED by
-# PM1.b (it was empty in the base), EM by the same rule (the record was always
+# the record (it was empty in the base), EM by the same rule (the record was always
 # written with `engine.em.model`, but the restore used to fall back to the box default
 # in a launchd one-shot that inherits none of `ask`'s environment). The ED verbs
 # (`cmd_up`, the exit rule's identity check) read `$ED_MODEL`, and the EM-side verbs
@@ -849,8 +849,8 @@ em_ctl() { # the family's ctl -> the absolute path; non-zero when the family is 
   printf '%s/%s-ctl' "$CTL" "$fam"
 }
 
-# SU11 — the ED side of the same indirection. The cold-start contract's verbs derive from
-# the DECLARATION for any provider, never from a family name in code (R9): the family names
+# The cold-start contract — the ED side of the same indirection. Its verbs derive from
+# the DECLARATION for any provider, never from a family name in code: the family names
 # the ctl, the tier says whether that ctl carries verbs at all. On success the ctl path is
 # the stdout; on failure the stdout carries the refusal's REASON with the non-zero status —
 # a command substitution eats globals, so the reason has to ride the capture itself.
@@ -886,7 +886,7 @@ ed_cold_ctl() { # provider -> the ctl path that can cold-start it; non-zero with
 # re-decide what a mismatch meant; `port_check` answers `match=` and `match_strict=` instead,
 # so the shell reads a verdict rather than re-deriving one. The history of the matcher —
 # VERBATIM first, then the declared-row rule (EM1.e), then the per-provider leniency
-# (PM1.d), then the family/quant signature last and only as a fallback — is in that file.
+#, then the family/quant signature last and only as a fallback — is in that file.
 
 # Decided 13: one provider name for both legs, so the ONLY control that says
 # which box served a round is this line. The pid is the local serve process:
@@ -949,9 +949,9 @@ cmd_restart() {
   printf 'env%s MODEL=%s %s restart %s' "$scrub" "'$1'" "$(em_ctl)" "$PORT"
 }
 
-# The ED-side twins (SU11) — same env scrub as the EM verbs, but aimed at the family's OWN
+# The ED-side twins — same env scrub as the EM verbs, but aimed at the family's OWN
 # ctl on ED's OWN recorded port. pibar knows no engine's argv; it knows `up`/`stop` with
-# MODEL= in the env and the port as the argument, the shape every twin ships (R9).
+# MODEL= in the env and the port as the argument, the shape every twin ships.
 cmd_ed_up() { # ctl, model, port
   local scrub="" name
   for name in $SCRUB; do scrub="$scrub -u $name"; done
@@ -988,7 +988,7 @@ wait_ready() { # timeout [provider] [host] [port] -> served id
     lease_renew
     # THE COST OF THE AUTHORITY, stated so it is not re-litigated here: every poll re-runs
     # the provider's key command, where the old code resolved the key once outside the loop.
-    # Handing a key in from the shell is the exact seam SU3 removes — a caller passing a key
+    # Handing a key in from the shell is the exact seam the rule removes — a caller passing a key
     # it resolved wrong is the bug this file exists to make impossible — and a stateless CLI
     # cannot cache a secret across polls without a cache file to leak it into. The poll
     # already spawned one python process; the delta is the key command, on the slow path
@@ -1045,9 +1045,9 @@ live_sessions() { ps -axo pid=,args= | awk '$2=="pi"{print $1}'; }
 # leg does not own is never a refusal, because the box is fit for the swap whenever EM is
 # live and serving the main leg.
 box_preflight() { # read-only; refuses before anything is stopped. $1 is the ask's
-  # session declaration — PM3.a's wait reads it as an ARGUMENT, not by dynamic scope,
+  # session declaration — the self-busy wait reads it as an ARGUMENT, not by dynamic scope,
   # so the dependency sits in the signature and a future caller can neither inherit
-  # it by accident nor forget it by silence (R1-F1).
+  # it by accident nor forget it by silence.
   local sessions eng decl="${1:-}"
   eng=$(em_engine) || eng=""
   if [ -z "$eng" ] && [ "$EM_FAMILY" = splash ]; then
@@ -1063,7 +1063,7 @@ box_preflight() { # read-only; refuses before anything is stopped. $1 is the ask
   # because nothing here is resolved — a pre-flight refuses a swap that cannot be
   # planned, and an empty port is such a refusal ("nothing to swap away from") even
   # though the same empty port is a START at run time.
-  # PM3.a — the precheck can refuse the launcher its own swap. The launching session calls
+  # The self-busy wait — the precheck can refuse the launcher its own swap. The launching session calls
   # `ask` mid-turn; the EM serves that session, so the port reports the launcher's OWN
   # in-flight generation and `plan` answers `wait` — the swap refusing the session that
   # ordered it. The fix's shape is patience, not override: an ask that carries a session
@@ -1071,7 +1071,7 @@ box_preflight() { # read-only; refuses before anything is stopped. $1 is the ask
   # same fact the record pins as parent.session_id) IS an ask from the session the EM
   # serves, so the mid-turn on the port is the launcher's own generation: poll until the
   # turn ends, bounded by BUSY_WAIT_S, and proceed. A stranger's busy turn still stands
-  # down (ruling 22 — the same column SU10 ruled on): with no declaration the turn is not
+  # down (ruling 22 — the same column an earlier ruling settled): with no declaration the turn is not
   # the launcher's own to wait through, and the refusal says so.
   local wait_t0="" waited=0
   while :; do
@@ -1106,7 +1106,7 @@ box_preflight() { # read-only; refuses before anything is stopped. $1 is the ask
         continue ;;
       stand-down)
         if [ "$PORT_VERDICT" = refused ]; then
-          # The SU3 case, at the gate that runs BEFORE any verb: a live engine holds this
+          # The refusal case, at the gate that runs BEFORE any verb: a live engine holds this
           # port and our credential is not its credential. It is not "no engine answers",
           # and the fix is not `up` — `up` is the verb that would drop it.
           log "PRECHECK FAIL  :$PORT refuses our API key — something IS there and it is not"
@@ -1157,7 +1157,7 @@ box_preflight() { # read-only; refuses before anything is stopped. $1 is the ask
 # triple. They run for every leg that does not swap the box (`stop`, `none`): on a `none` leg
 # pibar never starts ED — its owner starts it — so "is ED there" is a question with an
 # answer before the leg is launched and a refusal that costs nothing; on a `stop` leg the
-# same gate runs first, and an `unanswered` verdict is the cold-start contract's door (SU11)
+# same gate runs first, and an `unanswered` verdict is the cold-start contract's door
 # — `run` resolves the family's ctl and starts ED itself. The `restart` leg's ED is
 # the box's own port mid-swap, so its gates are the ones `run` already asks after `up`.
 #
@@ -1178,7 +1178,7 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
       if [ -z "$PORT_ID" ]; then
         log "LEG-GATE FAIL  no key for provider $provider — its own key command refused (the verdict is above)"
       else
-        # SU3: the port is live and it is not ours. A leg aimed at it would run against
+        # The port is live and it is not ours. A leg aimed at it would run against
         # weights this box cannot even name, and the fix is a key, not a verb.
         log "LEG-GATE FAIL  $host:$port refuses our API key — something IS there and it is not"
         log "  ours to aim a leg at. Fix provider $provider's key command; pibar starts no engine here."
@@ -1187,12 +1187,12 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
       log "LEG-GATE FAIL  $host:$port answers $PORT_ID, not the delegate leg $asked"
     elif [ "$PORT_VERDICT" = unanswered ]; then
       log "LEG-GATE FAIL  no door answers with an id on $host:$port — /api/status, /status, /v1/models (provider $provider)"
-      log "  On a \`stop\` leg with the cold-start contract (SU11) this is the booking door: pibar"
+      log "  On a \`stop\` leg with the cold-start contract this is the booking door: pibar"
       log "  starts ED itself through the family's ctl. Elsewhere ED's owner starts it, and a leg"
       log "  typed against a port nobody answers is a leg that fails in the pane instead of here."
     else
       # The port was never asked: a bad provider name, no declaration. That is not "nobody
-      # home", and saying so is the whole of SU3 at this gate.
+      # home", and saying so is the whole of the rule at this gate.
       log "LEG-GATE FAIL  pibar could not ask $host:$port what it holds (${PORT_REASON:-no answer})"
     fi
     return 1
@@ -1314,7 +1314,7 @@ sm_close() { # the window this request owns — the SM window
     log "  the pane will not leave its mode — refusing: a ctrl+D sent now feeds tmux, not pi"
     log_windows "  windows at the refusal"; return 1; }
 
-  # The polite path (PM3.e): the stop is a REQUEST TO pi, not a keystroke AT pi. The
+  # The polite path: the stop is a REQUEST TO pi, not a keystroke AT pi. The
   # session's stop agent (extensions/pibar-stop.js, registered per session id under
   # state/stop/) saves any draft to a sidecar, waits for the turn to settle up to
   # SM_STOP_S, and calls pi's own graceful exit — the states the keystroke could not
@@ -1355,7 +1355,7 @@ sm_close() { # the window this request owns — the SM window
       if [ -f "$stop_dir/response.$agent_sid" ]; then
         case "$(cat "$stop_dir/response.$agent_sid" 2>/dev/null)" in
           *"\"state\":\"busy\""*\"request_id\":\"$ID\"*|*\"request_id\":\"$ID\"*\"state\":\"busy\"*)
-            log "  the stop agent waited ${SM_STOP_S}s for the turn to settle and pi was still generating — refusing the leg. No keystroke is sent at a session mid-thought: a ctrl+D there is the guess PM3.e exists to remove, and it eats a draft a character at a time"
+            log "  the stop agent waited ${SM_STOP_S}s for the turn to settle and pi was still generating — refusing the leg. No keystroke is sent at a session mid-thought: a ctrl+D there is the guess this wait exists to remove, and it eats a draft a character at a time"
             log_windows "  windows at the refusal"
             rm -f "$stop_dir/request.$agent_sid" "$stop_dir/request.$agent_sid.consumed" \
                   "$stop_dir/response.$agent_sid"
@@ -1365,7 +1365,7 @@ sm_close() { # the window this request owns — the SM window
       # "stopped" means the exit is RUNNING; the pane walk to a shell is the proof, and
       # the bound is the agent's wait plus a counted grace of polls. The grace is a
       # COUNTER, not arithmetic on POLL_S: bash 3.2's $(( )) is integer-only and a tuned
-      # POLL_S is a fraction — the same trap SU15's µs clock exists to avoid.
+      # POLL_S is a fraction — the same trap the µs clock exists to avoid.
       if [ "$(( $(now) - t0 ))" -ge "$SM_STOP_S" ]; then
         grace=$(( grace + 1 ))
         [ "$grace" -gt 2 ] && break
@@ -1443,7 +1443,7 @@ sm_close() { # the window this request owns — the SM window
 # parent wrote the task and the parent is the thing that triages a failed leg. The
 # forward line is `pibar main`, not a frozen `pi --model …`: the new session's
 # provider and model are whatever the port is standing on when pi starts, which is the
-# SU2 rule applied to the one command a person actually types.
+# ask-the-port rule applied to the one command a person actually types.
 # THE HEAD, NOT THE LINE. A resumed pi renders its tool declarations in an order that
 # is a race across launches, and the `<tools>`/`<rules>` head sections follow it; the fix is a
 # payload-level canonicalizer in `~/.pi/agent/extensions/stable-prompt-head.ts`, not a launcher
@@ -1486,7 +1486,7 @@ reopen_cmd() {
 # The return message, on disk, keyed by the parent's session id (C11). The bare resume
 # carries nothing on the line, so the message rides in $PIBAR_HOME/state/return/msg.<sid>
 # and the parent's pibar-return.js injects it ~3 s after its session_start — the same
-# sentinel-keyed-by-sid pattern as the stop agent (PM3.e), and the same discipline around
+# sentinel-keyed-by-sid pattern as the stop agent, and the same discipline around
 # it: a stale message from a previous leg of this parent is deleted before a fresh one
 # goes out (the agent claims what it finds, and a message is not a queue), and the write
 # is a tmp+mv, so a resumed session never reads half a message. Forward mode and the
@@ -1557,7 +1557,7 @@ sm_reopen() { # reopen SM after EM is restored
     fi
     case "$pane" in
       zsh | bash | sh | dash | ksh | login | fish | -zsh)
-        # A mode held at the shell takes the resume line into ITSELF (PM3.b): the walk
+        # A mode held at the shell takes the resume line into ITSELF: the walk
         # reads `pane_current_command`, which still answers the shell, while
         # `send-keys` feeds the mode's key table. The close's discipline again — cancel
         # first; a mode that will not clear refuses the typing with the state named, and
@@ -1824,7 +1824,7 @@ sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has 
     || log "  ! no pane log at $SD_LOG — the leg runs, but nothing will show what the pane printed"
   sd_launch "$id" || return 1
   # A mode held AFTER the close eats this line exactly the way it ate the close's
-  # ctrl+D (PM3.b): `pane_current_command` still answers the shell under the mode, so
+  # ctrl+D: `pane_current_command` still answers the shell under the mode, so
   # the pane LOOKS ready, and `send-keys` feeds the MODE's key table instead — the
   # launch path lands in the mode and the leg never starts. The close's discipline,
   # applied to the next keystroke: cancel first; a mode that will not clear refuses
@@ -1877,7 +1877,7 @@ sd_exit_wait() { # the pane target: wait for the delegate's pi to DEPART, bounde
 
 sd_watch() { # the pane target, the µs epoch the leg must end by
   local target="$1" deadline="$2" pane seen=0 warned="" left gone=0 warn_us now_us_val
-  # The warn threshold rides the same µs seam as the deadline (SU13): awk reads the
+  # The warn threshold rides the same µs seam as the deadline: awk reads the
   # fraction `$(( ))` cannot. Garbage reads as 0 and the warning never fires — the
   # answer a non-integer threshold got from `[ -le ]` all along.
   warn_us=$(awk -v w="$SD_WARN_S" 'BEGIN{printf "%.0f", w*1000000}')
@@ -1941,20 +1941,20 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
       "") ;;   # the target answered nothing on the first confirmation: poll again
       *) seen=1 ;;
     esac
-    # The countdown rides the leg's own µs clock (SU15), the same definition the guard's
+    # The countdown rides the leg's own µs clock, the same definition the guard's
     # snapshot clock uses — `$(( ))` stays integer and exact: both operands are integers,
     # so no awk is needed here (unlike the sums, where the fraction is the point).
     now_us_val=$(now_us)
     left=$(( deadline - now_us_val ))
     if [ "$left" -le 0 ]; then
       # The instant the deadline bit, off the leg's own clock — the record field the
-      # firing-instant test reads (SU15).
+      # firing-instant test reads.
       st_set "sd.fired_us=$now_us_val"
       log "  the leg's deadline (${SD_DEADLINE_S}s) passed with the pane on '${pane:-?}'"
       # Ruling 14: the window is named for the leg and the OPERATOR closes it — the
       # deadline kills nothing. What the flip keeps is the record: SD's pi session
       # writes its transcript to disk as it runs, named for the leg, and it outlives
-      # the pane. The two facts stay distinct (R2-F3) on a FRESH read, not on `$gone`:
+      # the pane. The two facts stay distinct on a FRESH read, not on `$gone`:
       # the poll's own read is one observation old by now, and the directions are not
       # symmetric — calling a standing window gone tells the operator not to come close
       # one that is. `list-panes` has no current-pane fallback (measured on tmux 3.8),
@@ -1972,7 +1972,7 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
       # `[ "$gone" = 0 ]` because `display-message` has the same target fallback the pane
       # query has: on a confirmation poll the warning would surface in SM's OWN pane —
       # "call finish now" in front of a human who closed that window minutes ago — and the
-      # log would say it was warned in-pane when it was not (R2-F2).
+      # log would say it was warned in-pane when it was not.
       warned=1
       tmux display-message -t "$target" "pibar: $(( left / 1000000 ))s left on this leg — call finish now, or the deadline hits and nothing is handed back" 2>/dev/null
       log "  warned in-pane: $(( left / 1000000 ))s left"
@@ -2043,16 +2043,16 @@ sd_record_session() { # the leg's session -> sd.session_id + sd.session_file (C1
 
 sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the deadline
   local id="$1" deadline rc=0
-  # The leg's own t0 in µs, off the same clock the guard's backstop counts against (SU15):
+  # The leg's own t0 in µs, off the same clock the guard's backstop counts against:
   # the whole-second `date +%s` quantized a fractional deadline's fire to the second.
   SD_T0=$(now_us)
   SD_DEADLINE_S=$(st request.deadline_s)
-  # The guard's own validation of the same field (SU13, SU14): fractions are budget;
+  # The guard's own validation of the same field: fractions are budget;
   # garbage — and budgets wider than MAX_BUDGET_S — fall to the declared default.
   is_budget_s "$SD_DEADLINE_S" || SD_DEADLINE_S="$DEADLINE_S"
   # The sum in MICROSECONDS like the guard's backstop: `$(( ))` is integer, so the
   # fraction rides awk. `deadline` is the µs epoch `sd_watch` counts down from — the µs t0
-  # plus the budget converted to µs (SU15: SD_T0 is already µs, so it is not scaled again).
+  # plus the budget converted to µs (SD_T0 is already µs, so it is not scaled again).
   deadline=$(awk -v t0="$SD_T0" -v d="$SD_DEADLINE_S" 'BEGIN{printf "%.0f", t0 + d*1000000}')
   SD_LOG="${RESULT_FILE%/*}/$ID.sd.log"
   local win=""
@@ -2199,7 +2199,7 @@ exit_rule() { # reason, terminal phase (done|failed)
   # row in timings.tsv. Re-checking before the takeover only shrinks that window;
   # this ordering removes it.
   lease_release
-  # R1-F1: the exit code is part of the record. A rule that could not leave EM standing
+  # The exit code is part of the record. A rule that could not leave EM standing
   # is not a success, whichever caller ran it and whichever phase it asked for.
   return "$rc"
 }
@@ -2209,7 +2209,7 @@ exit_rule() { # reason, terminal phase (done|failed)
 # `none` owns a proof that nothing moved. A rule that asked the port instead of the record is
 # how a remote leg ends up issuing local engine verbs, and `restore_em` is the one place every
 # exit path lands.
-# SU11 — the ED pibar cold-started on a `stop` leg, stopped on every exit path. Best effort
+# The contract's ED — pibar cold-started it on a `stop` leg, stopped on every exit path. Best effort
 # and never fatal: the ED is already someone's problem when its stop fails, and the rule's
 # job here is EM — the failure is named, not swallowed, and not dressed as EM's.
 stop_cold_ed() {
@@ -2237,7 +2237,7 @@ restore_em() {
   case "$how" in
     restart) restore_em_restart ;;
     stop)
-      # SU11: a cold-start leg's ED is pibar's — it started it, so the exit rule stops it
+      # The contract: a cold-start leg's ED is pibar's — it started it, so the exit rule stops it
       # before EM comes back, on EVERY exit path, or the box holds both engines and the
       # restore competes with 120 GB of weights for the RAM. The happy path already stopped
       # the ED; a second `stop` on a free port is the family ctl's own no-op.
@@ -2246,7 +2246,7 @@ restore_em() {
     none)    restore_em_none ;;
     "")
       # Decided 9 outranks the tidy answer here. A record with no transition was written by a
-      # hand or by a pibar older than PM1.c, and the exit rule that REFUSES to act is the one
+      # hand or by a pibar older than the transition field, and the exit rule that REFUSES to act is the one
       # that leaves the box without an engine — the outcome Decided 9 exists to make impossible.
       # `restart` is also the only path that ever issues a verb, and it issues none when EM is
       # already standing on the main leg, so the cost of guessing wrong is a probe.
@@ -2431,7 +2431,7 @@ cmd_run() {
   st_set "run.pid=$$" "run.started_at=$(now)" "log=$LOG"
 
   # --- can this record be driven at all, and by which transition? ----------
-  # PM1.b put a PROVIDER on each leg of the record and PM1.c put the PAIR's transition on it,
+  # The record carries a PROVIDER on each leg and the PAIR's transition,
   # and from here on the record is what a leg means. What this file drives with verbs is ONE
   # engine — `$PROVIDER` on `$HOST:$PORT` through `$CTL/<family>-ctl` — which is why EM is still
   # refused at `ask` when it names another provider: an EM this conductor cannot bring back up
@@ -2555,7 +2555,7 @@ cmd_run() {
     stop|none) run_quiet_leg "$transition"; return $? ;;
     "")
       log "REFUSED  the record names no transition — \`engine.em.transition\` is empty"
-      log "  every record \`ask\` writes since PM1.c carries one, derived from the pair; a record"
+      log "  every record \`ask\` writes carries one, derived from the pair; a record"
       log "  without it was written by a hand or by an older pibar, and guessing here is the"
       log "  split-brain this gate exists to refuse. Re-ask the leg. No engine verb has run."
       exit_rule "record names no transition" failed
@@ -2571,7 +2571,7 @@ cmd_run() {
 # THE RULE BOTH SWITCH PATHS APPLY BEFORE THEIR FIRST VERB, in one function instead of two
 # byte-identical copies. `restart` and `stop` both drop the resident weights and every
 # session on them, so both ask the same question of the same authority — and the answer that
-# used to be missing is the one SU3 names: a REFUSAL is not an empty port. An empty port
+# used to be missing is the one the rule names: a REFUSAL is not an empty port. An empty port
 # means there is nothing here to stop and the `up` that follows is a START; a refusal means
 # something IS here, will not show us its name, and is the hand-started engine this whole
 # pre-flight exists to keep standing.
@@ -2624,7 +2624,7 @@ drain_wait() {
 # the same port, run the leg, stop ED, restore EM. It is a function now so that both non-swap
 # transitions can share the lease and the handoff boundary above it, and because a pinned verb
 # sequence (tests/transition-pairs.test.mjs) is the one thing standing between a future edit and a
-# live swap whose shape changed on nobody's purpose. SU3 changed one thing in this body: the
+# live swap whose shape changed on nobody's purpose. The rule changed one thing in this body: the
 # pre-flight below its first verb now stands down on a refusal, which is the one verdict it
 # used to read as "nothing home". Every other verb of the swap is untouched.
 run_restart_leg() {
@@ -2714,11 +2714,11 @@ run_restart_leg() {
   st_set "timing.ed_stop_s=$(dur "$t0")" 
   st_phase em_starting
   EXIT_DONE=0
-  # R1-F1: `exit_rule` now answers whether EM is standing, and a swap that ended with an
+  # `exit_rule` answers whether EM is standing, and a swap that ended with an
   # empty port must not exit 0 while the state file reads `failed`.
   local swap_rc=0
   exit_rule "swap complete (SD ${SD_END:-?}, RESULT ${SD_STATE:-none})" done || swap_rc=1
-  # R1-N3: this line used to be `job_remove "$(label_for "$ID")"` — the run job booting
+  # This line used to be `job_remove "$(label_for "$ID")"` — the run job booting
   # out its OWN label. Booting a label out kills a running job AND its process group
   # (measured twice: the live swap's engine died here, and a self-bootout never reaches
   # the line after it, so the exit code below used to be a fiction). Removing nothing is
@@ -2728,7 +2728,7 @@ run_restart_leg() {
 }
 
 # `stop` and `none`: the two transitions whose ED is another socket. On `none`, ED's owner
-# starts it — pibar starts nothing; on `stop`, a cold-start contract (SU11) makes pibar the
+# starts it — pibar starts nothing; on `stop`, a cold-start contract makes pibar the
 # starter, through the declared family's ctl. Either way ED is asked on its OWN recorded
 # triple and never on the box's. `stop` moves the EM side of the box (the same stop verb the
 # restart path drives), `none` touches nothing at all.
@@ -2750,14 +2750,14 @@ run_quiet_leg() { # stop | none
 
   # ED's own triple, asked AGAIN — and asked BEFORE any verb: `ask` gated it minutes ago and a
   # port changes hands in between, and stopping EM for a leg against a dead ED is the harm
-  # the leg gates exist to prevent. The ONE exception is the cold-start contract (SU11):
+  # the leg gates exist to prevent. The ONE exception is the cold-start contract:
   # a `stop` leg whose record names it and whose ED reads `unanswered` — an exclusive engine
   # cannot answer until EM has stopped and freed the box, so a gate that precedes the verb
   # would deadlock the very leg it protects. That leg stops EM first, then pibar starts ED
   # itself through the declared family's ctl and waits for the recorded id, bounded by
   # READY_S; the exit rule restores EM on every exit path, expiry included — and stops the
   # ED it started (restore_em). A `refused` port is never this case — something IS there and
-  # its key is not ours (SU3) — and neither is a wrong id, nor a `none` leg.
+  # its key is not ours — and neither is a wrong id, nor a `none` leg.
   if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_asked"; then
     id="$LEG_ID"
   else
@@ -2775,7 +2775,7 @@ run_quiet_leg() { # stop | none
       exit_rule "ED $ed_provider cannot be cold-started — $ed_ctl" failed
       return 1
     }
-    log "leg  cold-start contract (SU11): EM stops, pibar starts ED through $ed_ctl, the wait ends on the recorded id or READY_S=${READY_S}s"
+    log "leg  cold-start contract: EM stops, pibar starts ED through $ed_ctl, the wait ends on the recorded id or READY_S=${READY_S}s"
   fi
 
   # --- EM down (`stop` only — the restart path's first verb, against the same port) ----------
@@ -2786,9 +2786,9 @@ run_quiet_leg() { # stop | none
     run_cmd "stop EM" "$(cmd_stop)" || { exit_rule "EM stop failed"; return 1; }
     st_set "timing.em_stop_s=$(dur "$t0")"
     if [ -n "$ed_contract" ]; then
-      # SU11's leg, shaped like the restart leg's: settle the RAM the EM stop freed, watch
+      # The cold-start leg, shaped like the restart leg's: settle the RAM the EM stop freed, watch
       # the floor (it warns, it does not gate — ruling 20), then load ED through its family's ctl. The wait is READY_S on the
-      # RECORDED id — declared, never guessed (SU8's rule) — and the unattended window is
+      # RECORDED id — declared, never guessed — and the unattended window is
       # declared for the load: `up` blocks until the server answers, and nothing in this
       # process renews while the box works.
       t0=$(now)
@@ -2802,8 +2802,8 @@ run_quiet_leg() { # stop | none
       "$PY" "$LIB/state.py" unattended "$STATE_FILE" "$RUNNER" "$UNATTENDED_S" ||
         log "  ! could not declare the unattended window — the guard keeps its default grace"
       # The restart leg's shape, verb for verb: renew after the unattended declaration and
-      # BEFORE the blocking `up`, so the load time rides inside ed_ready_s (R1-F2) and the
-      # lease is live when the verb runs (R1-F4).
+      # BEFORE the blocking `up`, so the load time rides inside ed_ready_s and the
+      # lease is live when the verb runs.
       lease_renew
       t0w=$(now)
       run_cmd "start ED" "$(cmd_ed_up "$ed_ctl" "$ed_asked" "$ed_port")" || {
@@ -2811,10 +2811,10 @@ run_quiet_leg() { # stop | none
       if ! wait_ready "$READY_S" "$ed_provider" "$ed_host" "$ed_port" >/dev/null; then
         # Name the verdict the wait ended on: a refused port ANSWERED, and
         # "never answered" would send the operator hunting the wrong failure
-        # (SU3: a refusal is not an empty port).
+        # (a refusal is not an empty port).
         port_check report "$ed_provider" "" "$ed_host" "$ed_port"
         if [ "$PORT_VERDICT" = refused ]; then
-          exit_rule "ED port refuses our key on $ed_host:$ed_port — the wait ended on a refusal (SU3), not an empty port" failed
+          exit_rule "ED port refuses our key on $ed_host:$ed_port — the wait ended on a refusal, not an empty port" failed
         else
           exit_rule "ED never answered on $ed_host:$ed_port within ${READY_S}s — the cold-start wait expired" failed
         fi
@@ -2844,7 +2844,7 @@ run_quiet_leg() { # stop | none
     exit_rule "delegate leg: SD deadline after $(dur "$leg_t0")s" failed
     return 1
   fi
-  # SU11: pibar started the ED, so pibar stops it — the box gives the RAM back before EM
+  # The contract: pibar started the ED, so pibar stops it — the box gives the RAM back before EM
   # loads on the success path too. The failure paths' answer is the exit rule's (restore_em
   # stops a cold-start ED before EM comes back); a second `stop` on a free port is the ctl's
   # own no-op, so the two never fight. The phase walk says what the verbs did: ED stops on
@@ -2890,13 +2890,13 @@ cmd_guard() {
   # backstop came from a different environment could not take a swap over before the leg
   # still working had reached the deadline it was given. The grace is the guard's, on
   # top. The leg timer (sd_leg) reads the same field through this same validation
-  # (SU13) — one answer for both readers, cap included (SU14).
+  # — one answer for both readers, cap included.
   req_dl=$(st request.deadline_s)
   is_budget_s "$req_dl" || req_dl="$DEADLINE_S"
   grace_s="$GRACE_S"
   is_budget_s "$grace_s" || grace_s=900 # the declared default, as at PIBAR_GRACE_S's own :-
   # The sum is computed in MICROSECONDS, once: `$(( ))` is integer, so a fractional
-  # deadline or grace cannot go through it (SU7), and `$deadline` stays the decimal
+  # deadline or grace cannot go through it, and `$deadline` stays the decimal
   # display string the log lines quote.
   deadline_us=$(awk -v a="$req_dl" -v b="$grace_s" 'BEGIN{printf "%.0f", (a+b)*1000000}')
   deadline=$(awk -v a="$req_dl" -v b="$grace_s" 'BEGIN{d=a+b; if (d==int(d)) printf "%d", d; else printf "%g", d}')
@@ -2935,7 +2935,7 @@ cmd_guard() {
           return 0
         fi
         log "guard: the record reads $ph and :$PORT is not serving the main leg — the exit rule did not hold"
-        # R1-F3: `em_standing` has already named WHICH failure this is (dead port, or the
+        # `em_standing` has already named WHICH failure this is (dead port, or the
         # delegate leg standing where EM belongs); this line must not re-diagnose it as
         # "nothing answering" and send the operator looking for a dead port.
         EXIT_DONE=0
@@ -3395,7 +3395,7 @@ cmd_ask() {
   local sd_session=""
   sd_session_file=""
   local mode=return handoff="" no_measure="" arg spec
-  # The two legs and what each is ASKED of (PM1.b). The defaults are today's box: both legs
+  # The two legs and what each is ASKED of. The defaults are today's box: both legs
   # are `$PROVIDER` (Decided 13) and the delegate model is `$ED_MODEL`. A flag moves the LEG,
   # never the box: `$HOST`/`$PORT`/`$CTL` still say which engine this process can drive.
   local em_provider="$EM_PROVIDER" ed_provider="$ED_PROVIDER" ed_model="$ED_MODEL"
@@ -3444,7 +3444,7 @@ cmd_ask() {
           --session) session="$1" ;;
           # C14 T2: the chain id this leg resumes — the SD session a prior leg stamped.
           --sd-session) sd_session="$1" ;;
-          # PM1.b: the provider each leg resolves its declaration through, and the id the
+          # The provider each leg resolves its declaration through, and the id the
           # delegate leg asks for. Validated against the declaration file below, before
           # anything is written or probed.
           --em-provider) em_provider="$1"; em_from='--em-provider' ;;
@@ -3575,12 +3575,12 @@ cmd_ask() {
   case "$prof_dl" in "" | *[!0-9]*) prof_dl="" ;; esac
   [ -n "$deadline" ] || deadline="${prof_dl:-$DEADLINE_S}"
 
-  # --- the legs, resolved from the declaration (PM1.b) ----------------------
+  # --- the legs, resolved from the declaration ----------------------
   # A leg may name ONLY a provider the declaration file declares, because that file is what
   # pi itself reads to reach a provider: a name absent from it is a leg pibar could record
-  # and no session could ever answer. `lib/leg.py` answers (PM1.a put the resolver there) and
+  # and no session could ever answer. `lib/leg.py` answers (the resolver lives there) and
   # its verdict WORD is the refusal — `no-file`, `no-provider`, `no-baseUrl` are three
-  # different answers and are logged as three (SU3's shape is collapsing two of them). The
+  # different answers and are logged as three (collapsing two of them is the failure shape). The
   # exit code is ask's own 2, the bad-call code the header names, because naming an
   # undeclared provider IS a bad call; the word that says which is leg.py's line above it.
   # This runs BEFORE `held` and BEFORE the gates: it is a fact about the command line, not
@@ -3643,7 +3643,7 @@ cmd_ask() {
   # ED may name a leg this conductor cannot drive at all — another box, an engine it has no
   # verb for — and the RECORD is what makes that safe: `ask` derives the transition from the
   # pair, writes it, and `run` branches on `engine.em.transition` read back from the record, so
-  # a leg recorded `none` never reaches an engine verb in either direction. PM1.e's live leg
+  # a leg recorded `none` never reaches an engine verb in either direction. The live leg
   # has to leave the same record behind as its proof.
   EM_PROVIDER="$em_provider"
   ED_PROVIDER="$ed_provider"
@@ -3723,7 +3723,7 @@ cmd_ask() {
   local result_file="$HOME_DIR/result/$ID.md"
   log "pibar $ID — schema B, EM $PROVIDER on :$PORT"
 
-  # --- the transition the PAIR implies (PM1.c) -----------------------------
+  # --- the transition the PAIR implies -----------------------------
   # Derived HERE, at the moment both legs are known, and RECORDED, because every later verb —
   # run, guard, restore, doctor — reads the record and none of them re-derives. Re-deriving at
   # the verb is a second opinion about which machine a leg is on, and a second opinion that can
@@ -3758,7 +3758,7 @@ cmd_ask() {
       esac ;;
   esac
 
-  # R3 — the cache decides the arms: `return` resumes the SM session on its cache, so
+  # The cache decides the arms: `return` resumes the SM session on its cache, so
   # it is offered only when the EM declares a cache that survives the swap (tier 3 —
   # docs/engines.md). An EM that declares none offers forward-only: a fresh SM at the
   # end, no cache needed. Refused here, at the keyboard, before the record exists and
@@ -3786,12 +3786,12 @@ cmd_ask() {
       if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model"; then
         :
       elif [ "$PORT_VERDICT" = unanswered ]; then
-        # SU11: unanswered becomes "start it" — pibar cold-starts the ED through its
-        # DECLARED family's ctl (R9: never a family name in code). The booking question is
+        # The contract: unanswered becomes "start it" — pibar cold-starts the ED through its
+        # DECLARED family's ctl (never a family name in code). The booking question is
         # the declaration's: the family names the ctl, the tier says whether it carries
         # verbs. A tier-0 row, or a family with no ctl `up`, is refused by name, and a
         # REFUSED port is never this case — something IS there and its key is not ours
-        # (SU3) — and neither is a wrong id; both refusals stand.
+        # — and neither is a wrong id; both refusals stand.
         local ed_cold_out
         if ed_cold_out=$(ed_cold_ctl "$ed_provider"); then
           ed_contract=cold-start
@@ -3838,7 +3838,7 @@ cmd_ask() {
     log "  ! pibar drives NO engine on this leg: $(em_ctl) is not named, ED's owner starts"
     log "    ED, and every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT."
   elif [ "$transition" = stop ] && [ -n "$ed_contract" ]; then
-    log "  ! pibar drives EM and the cold-started ED (SU11): $(em_ctl) stops and restarts EM on $HOST:$PORT,"
+    log "  ! pibar drives EM and the cold-started ED: $(em_ctl) stops and restarts EM on $HOST:$PORT,"
     log "    $ed_ctl starts and stops ED on $ed_host:$ed_port — the family's own ctl, never a name in code"
   elif [ "$transition" = stop ]; then
     log "  ! pibar drives EM only: $(em_ctl) stops and restarts EM on $HOST:$PORT"
@@ -4116,7 +4116,7 @@ cmd_ask() {
   log "state: $STATE_FILE"
   log "log:   $LOG"
 
-  # R1-N3: sweep the labels of FINISHED requests before submitting. `job_prune` boots out
+  # Sweep the labels of FINISHED requests before submitting. `job_prune` boots out
   # only a label whose request is TERMINAL *and* whose record names no live pid — a
   # terminal request can still own a running conductor (the guard mid-restore, the run
   # between `st_phase done` and its release, either one in the milliseconds between its
@@ -4390,7 +4390,7 @@ cmd_status() {
   else
     ID=$(basename "$latest" .json)
     STATE_FILE="$latest"
-    # A record written before PM1.b names no host for either leg; the box's is the honest
+    # A record written before the per-leg fields names no host for either leg; the box's is the honest
     # fallback for one of those, and every record written since carries its own. Read HERE,
     # after the record is open: `st` before `STATE_FILE` is set answers nothing, and a
     # fallback computed there is dead code that spawns two subprocesses to be overwritten.
@@ -4412,7 +4412,7 @@ cmd_status() {
     # The transition rides in the base, written by `ask` from the PAIR, and it is the field
     # every exit path reads — so it belongs beside the two legs it was derived from, and a
     # record that predates it says so rather than printing an empty word.
-    echo "  transit  $(st engine.em.transition | awk '{print ($0==""?"(none recorded — pre-PM1.c record)":$0)}')"
+    echo "  transit  $(st engine.em.transition | awk '{print ($0==""?"(none recorded — pre-transition record)":$0)}')"
     echo "  exit     $(st result.exit)"
     echo "  log      $LOG_DIR/$ID.log"
   fi
@@ -4522,7 +4522,7 @@ cmd_restore() {
 # It used to exec the engine launcher with every argument — HISTORY, and no launcher is
 # called anywhere in this file now: provider, model id and thinking level came out of
 # that launcher's resolution rules, while every other engine question in pibar is asked
-# of the engine itself. SU4 changed that contract (a bare launch now stops at the engine)
+# of the engine itself. A ruling changed that contract (a bare launch now stops at the engine)
 # and the old call walked past it only because it always passed arguments. The launchers
 # are named in tests/fake-bin/{splash-up,strata-up}, the stubs that refuse the call.
 #
@@ -4547,7 +4547,7 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
   [ -n "$MAIN_PROVIDER" ] || MAIN_PROVIDER="$PROVIDER"
   # 2. The port, asked in EVERY path: it is the only party that knows what it holds, and a
   #    record naming a weight the engine no longer serves must not read as resident — the
-  #    SU2 rule pointed at this file. A disagreement is SAID, never silently followed: this
+  #    ask-the-port rule pointed at this file. A disagreement is SAID, never silently followed: this
   #    command starts the main session, and starting it on the delegate weights is the
   #    silent wrong leg this schema exists to make impossible.
   now_id=""
@@ -4567,7 +4567,7 @@ pi_resolve() { # MAIN_MODEL / _FROM / _PROVIDER / _WARN: the record, the port, t
     fi
   fi
   if [ "$PORT_VERDICT" = refused ]; then
-    # SU3, at the line that advises the operator: a refused port is NOT an empty one, and
+    # The rule, at the line that advises the operator: a refused port is NOT an empty one, and
     # the advice must never be the verb that drops whatever is standing there.
     MAIN_WARN=":$PORT refuses our API key — something IS there and it is not the engine this "
     MAIN_WARN="$MAIN_WARN line names. Not a bring-up: $(em_ctl) status $PORT names the pid."
@@ -4653,7 +4653,7 @@ cmd_handoff() {
   for a in "$@"; do
     # `--` ENDS the scan. After it every word is a FILE to the lint mode, so a handoff whose
     # name is literally `--body` has to be lintable or the verb's own escape hatch ("a file
-    # whose name starts with a dash goes after --") is a lie — R1-F1: the switch read the
+    # whose name starts with a dash goes after --") is a lie — the switch read the
     # whole argv and hijacked that one name into writer mode.
     [ "$a" = "--" ] && break
     case "$a" in
@@ -4728,8 +4728,8 @@ handoff_write() {
   local id_no="pibar handoff: the pen owns the id (h-<timestamp>); --id is publish.py's plumbing, not the verb's"
   # A scan, not a parse: it reads the caller's LAST --role, --repo, --session, --out and
   # --body so the paths and the defaults can be RESOLVED before anything runs. `--out` is in
-  # the scan because the receipt is named after the file it receipts, and R1-F2 is what that
-  # pays for: with a per-second id and one receipt path, a second call in the same second to
+  # the scan because the receipt is named after the file it receipts, and what that naming
+  # cost: with a per-second id and one receipt path, a second call in the same second to
   # a DIFFERENT --out wrote a linted handoff and then failed to record it. `--body` is read
   # only to hand the write path its positional; the token itself is rotated back like every
   # other, so the argv that reaches `publish.py` is the one that was typed.
@@ -4752,7 +4752,7 @@ handoff_write() {
         # The value may not be the one flag this verb refuses (SW1): `--role --id x` used
         # to swallow `--id` as the role's value, so the refusal above never fired and
         # argparse answered `expected one argument` in the pen's place — the one answer
-        # that says WHY gone. Same check as `--body`'s slot (R1-F1), same reasoning: a
+        # that says WHY gone. Same check as `--body`'s slot, same reasoning: a
         # value slot that swallows a refusal moves an answer this commit may not move.
         case "$1" in
           --id | --id=*) echo "$id_no" >&2; return 2 ;;
@@ -4772,7 +4772,7 @@ handoff_write() {
         #
         # The capture does not swallow a refusal: `--body --id X` used to be the `--id`
         # refusal above, and reading `--id` as a filename answered it with argparse's usage
-        # error instead (R1-F1: exit code same, the pen's answer gone). `--id` is the ONE
+        # error instead (exit code same, the pen's answer gone). `--id` is the ONE
         # flag this verb refuses, so `--id` is the one checked here; every other value,
         # `-` (stdin) included, is a filename and not a flag.
         if [ "$left" -gt 0 ]; then
@@ -4834,7 +4834,7 @@ handoff_write() {
 #
 # Exit 3 is the half-state and the only one worth a number of its own: the file is sendable
 # and only the record of the write is missing. The receipt is asked for BEFORE the measures
-# run, so the common way into that half-state (a receipt already taken, R1-F2) never reaches
+# run, so the common way into that half-state (a receipt already taken) never reaches
 # the write at all.
 #
 # The extra args go to `publish.py` AFTER this function's own flags, so a caller that repeats
@@ -4869,7 +4869,7 @@ handoff_commit() {
   [ "$WHO" = pibar ] && who="pibar handoff:"
   # The contract is that the five HANDOFF_ names are SET, so a caller that returns early
   # still cannot trip `set -u` reading them — which is why they are set BEFORE the shape of
-  # the call is checked (R1-F2: the arity guard used to return 2 with the names still unset).
+  # the call is checked (the arity guard used to return 2 with the names still unset).
   HANDOFF_FILE="" HANDOFF_RECEIPT="" HANDOFF_BYTES="" HANDOFF_VERDICT="" HANDOFF_STAMP=""
   if [ "$#" -lt 7 ]; then
     echo "$who handoff_commit wants <id> <body> <repo> <role> <session>" \
@@ -4889,7 +4889,7 @@ handoff_commit() {
   local file="$out"
   # Resolved with the SAME two calls `publish.py` makes on the value it writes and records
   # (`os.path.abspath(os.path.expanduser(...))`), so both sides of every comparison below
-  # are the same kind of thing. R3-D1 is what the raw value cost: the receipt records the
+  # are the same kind of thing. That is what the raw value cost: the receipt records the
   # RESOLVED path, so `held != file` was true for every relative, `~`, or `..` --out, which
   # made "is this the handoff I already wrote?" dead — one file collected two receipts and
   # the stale-receipt branch could never be reached. Python and not a $PWD splice because
@@ -4899,7 +4899,7 @@ handoff_commit() {
   local receipt="$HOME_DIR/handoff/$(basename -- "${file%.md}").json" held
   # Asked BEFORE the measures run, because a receipt that already exists means the gate is
   # not worth running again — and asked of the RECORD, not of the filename: a basename is not
-  # an identity, and `x.md` in two directories is two handoffs (R2-D1, where the second one
+  # an identity, and `x.md` in two directories is two handoffs (where the second one
   # was refused although its own file was free). A name held by a DIFFERENT handoff is
   # disambiguated with a digest of the path rather than refusing the write.
   if [ -e "$receipt" ]; then
@@ -4910,7 +4910,7 @@ handoff_commit() {
       held=$("$PY" "$LIB/state.py" get "$receipt" handoff.path 2>/dev/null)
     fi
     if [ -e "$receipt" ]; then
-      # Every branch says WHICH half-state this is, because the advice differs (R2-D2: the
+      # Every branch says WHICH half-state this is, because the advice differs (the
       # message used to assert the file was still there without looking, which lied exactly
       # when the user had deleted it and needed to know what to clear).
       if [ -z "$held" ]; then
@@ -5025,7 +5025,7 @@ Escape hatches, in the order you reach for them:
 
 Seams and defaults:
   PIBAR_HOME=$HOME_DIR
-  tune file: $TUNE_FILE — this box's standing values (SU8), optional;
+  tune file: $TUNE_FILE — this box's standing values, optional;
     env > file > code default; knobs it may set: $TUNE_NAMES
   PIBAR_CTL=$CTL
   PI_PROVIDER=$PROVIDER  PI_MODEL=$EM_MODEL   the SM session's own declaration — the ONLY EM source;

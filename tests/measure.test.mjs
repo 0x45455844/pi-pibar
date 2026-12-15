@@ -187,7 +187,7 @@ test("a death by signal is the signal, not a shell's arithmetic", () => {
 
 // A sleep nobody else on this box is running. `pgrep -f "sleep 30"` fails this suite for
 // an unrelated `sleep 30` in a terminal, so every kill case draws its duration at run time
-// and matches only that one (R1-F7). The range starts at 40 minutes because
+// and matches only that one. The range starts at 40 minutes because
 // `conductor-prune.test.mjs` sleeps 120 in its own cases and runs in PARALLEL with this
 // file under `npm test` (one process per test file): a draw of 120 makes `gone(120)` match
 // the sibling suite's sleep and fail a runner that killed its own group correctly (D1).
@@ -201,7 +201,7 @@ const gone = (n) => assert.equal(spawnSync("pgrep", ["-f", `sleep ${n}`]).status
 // The runner's own documented tail: two TERM_GRACE waits inside kill_group, the WAIT_GRACE
 // reap, and a second kill_group if that reap is what expired — 9 s past the deadline. An
 // assertion tighter than the thing the code promises fails a correct runner on a frozen
-// box, which is a worse test than a loose one. (R1-F6)
+// box, which is a worse test than a loose one.
 const TAIL_S = 9;
 
 test("a hang is stopped at its timeout, and no exit code is invented for it", () => {

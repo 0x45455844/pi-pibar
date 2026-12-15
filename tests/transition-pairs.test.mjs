@@ -1,6 +1,6 @@
 /**
- * The derived pair's verbs — clause 1, clause 2, the `stop` leg — and SU11's
- * cold-start contract. A shard of the transition suite; see transition-harness.mjs.
+ * The derived pair's verbs — clause 1, clause 2, the `stop` leg — and the cold-start
+ * contract. A shard of the transition suite; see transition-harness.mjs.
  */
 import { test } from "node:test";
 import {
@@ -16,7 +16,7 @@ import {
 // ---------------------------------------------------------------- clause 2: row 1
 
 test("row 1: the swap's ctl verbs are pinned line for line, and so is the phase walk", async () => {
-  // THE regression pin of PM1.c. Everything else in this commit is a branch, and a branch is
+  // THE regression pin of the transition derivation. Everything else in this commit is a branch, and a branch is
   // only safe while the path it did not take is byte-identical to the path it replaced: stop
   // EM, load ED on the SAME port, run the leg, stop ED, bring EM back — four verbs, one port,
   // the two models in the right order. A future edit that "just reorders" one of them stops a
@@ -76,7 +76,7 @@ test("a `none` leg issues no verb of any kind and leaves EM exactly where it was
 // ---------------------------------------------------------------- a stop leg
 
 test("a `stop` leg stops EM, runs on ED's own triple, and restores EM — verb for verb", async () => {
-  // The transition ST1.c replaces unload with: EM stops clean (the restart path's first
+  // The transition that replaces unload: EM stops clean (the restart path's first
   // verb), ED answers on its own socket (its owner started it; pibar starts nothing), the
   // leg runs against ED's RECORDED triple, and the exit rule brings EM back.
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
@@ -132,7 +132,7 @@ test("the drain wait stands before the stop leg's EM stop, and changes no verb (
 test("a `stop` leg refuses a busy EM at `ask`, before the box gates let anything through", async () => {
   // The box gate exists to protect the engine stop; a leg that stops EM under a mid-turn
   // clamps the same stop the restart leg refuses. Nothing is stopped, nothing is composed.
-  // PM3.a: the ask carries the session's declaration, so the busy turn gets the WAIT — and
+  // The ask carries the session's declaration, so the busy turn gets the WAIT — and
   // a turn that never ends refuses at the bound, the refusal naming it.
   writeFileSync(join(stateDir, `busy-${emPort}`), "one request in service");
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL],
@@ -161,17 +161,17 @@ test("a `stop` leg whose ED is dead at run is refused before EM is stopped", asy
   assert.equal(readState(id).phase, "failed");
 });
 
-// ---------------------------------------------------------------- SU11: the cold-start contract
+// ---------------------------------------------------------------- the cold-start contract
 
 // An exclusive engine cannot answer until EM has stopped and freed the box, so a
 // gate that precedes the verb would deadlock the very leg it protects. The contract
 // books the dead ED anyway — the record names it — and `run` stops EM first, then
 // pibar starts ED itself through the declared family's ctl, waits READY_S for the
 // recorded id, and stops ED again before EM comes back. pibar starts nothing that is
-// not its own to start: a refused key and a foreign id stay refusals (SU3), and a
+// not its own to start: a refused key and a foreign id stay refusals, and a
 // family with no ctl is refused by name.
 
-test("SU11: a `stop` leg against a dead ED books the contract — EM stops, pibar cold-starts ED through the family ctl, ED stops, EM comes back", async () => {
+test("cold-start: a `stop` leg against a dead ED books the contract — EM stops, pibar cold-starts ED through the family ctl, ED stops, EM comes back", async () => {
   writeFileSync(join(stateDir, String(edLocalPort)), ""); // dead at ask
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, `a dead-ED stop leg was refused at ask:\n${asked.stdout}${asked.stderr}`);
@@ -212,7 +212,7 @@ test("SU11: a `stop` leg against a dead ED books the contract — EM stops, piba
   assert.equal(served(emPort), EM, "EM is not back after the leg");
 });
 
-test("SU17: a `stop` leg whose settle answers below the RAM floor warns and cold-starts ED anyway — the floor observes, it does not gate", async () => {
+test("a `stop` leg whose settle answers below the RAM floor warns and cold-starts ED anyway — the floor observes, it does not gate", async () => {
   // The stop leg's floor check lives in the cold-start branch: the settle is taken, the floor
   // is an OBSERVATION on it (ruling 20), and a low settle warns and PROCEEDS — ED is
   // cold-started through the family's ctl exactly as at a healthy floor. The old refuse
@@ -236,7 +236,7 @@ test("SU17: a `stop` leg whose settle answers below the RAM floor warns and cold
   assert.equal(served(emPort), EM, "the box ends on the main leg, EM restored by the exit rule");
 });
 
-test("SU11: the cold-start wait expires — ED never answers, the leg fails, and the exit rule stops the ED and restores EM", async () => {
+test("cold-start: the wait expires — ED never answers, the leg fails, and the exit rule stops the ED and restores EM", async () => {
   writeFileSync(join(stateDir, String(edLocalPort)), "");
   const asked = await pibar(["ask", "--ed-provider", "Local27B", "--ed-model", ED_LOCAL]);
   assert.equal(asked.status, 0, asked.stderr);
@@ -260,8 +260,8 @@ test("SU11: the cold-start wait expires — ED never answers, the leg fails, and
   assert.equal(readState(id).phase, "failed");
 });
 
-test("SU11: a REFUSED ED at ask is still a refusal — the contract is for the unanswered, not the not-ours", async () => {
-  // SU3's boundary of the new branch: a 401 says something IS there and its key is
+test("cold-start: a REFUSED ED at ask is still a refusal — the contract is for the unanswered, not the not-ours", async () => {
+  // The rule's boundary of the new branch: a 401 says something IS there and its key is
   // not ours. Booking THAT under a contract would wait forever on an engine pibar
   // has no business waiting for — and the refusal it replaces stood the box down.
   writeFileSync(join(stateDir, `foreign-key-${edLocalPort}`), "x");
@@ -273,8 +273,8 @@ test("SU11: a REFUSED ED at ask is still a refusal — the contract is for the u
   assert.deepEqual(ctlCalls(), [], "a refused stop asked the box for a verb");
 });
 
-test("SU11: a port that turns REFUSED during the cold-start wait ends the wait on a refusal — the log names the verdict, EM is restored", async () => {
-  // SU3's distinction inside the wait: pibar starts THE WRONG engine (or a foreign one
+test("cold-start: a port that turns REFUSED during the cold-start wait ends the wait on a refusal — the log names the verdict, EM is restored", async () => {
+  // The rule's distinction inside the wait: pibar starts THE WRONG engine (or a foreign one
   // lands on the recorded port), and the port 401s. The wait must end saying "refused",
   // not "never answered" — a refusal is not an empty port, and the two send the operator
   // to different fixes. The gate freeze makes the moment deterministic: the foreign key
@@ -305,7 +305,7 @@ test("SU11: a port that turns REFUSED during the cold-start wait ends the wait o
   assert.equal(readState(id).phase, "failed");
 });
 
-test("SU11 follow-on: the wait reads the LOADED row — a flagged list whose first row is a candidate still resolves the leg", async () => {
+test("cold-start follow-on: the wait reads the LOADED row — a flagged list whose first row is a candidate still resolves the leg", async () => {
   // The mlx-vlm ED trial, end to end: the engine answers in the shape that lists
   // every cache candidate beside a loaded:true row. Without the loaded-row read, the
   // wait passes on rows[0] (the candidate), the lenient leg-side re-check
@@ -342,10 +342,10 @@ test("SU11 follow-on: the wait reads the LOADED row — a flagged list whose fir
   assert.equal(readState(id).phase, "done");
 });
 
-test("SU11: an ED whose family carries no ctl verbs is refused by name at ask — tier 0, before any booking", async () => {
+test("cold-start: an ED whose family carries no ctl verbs is refused by name at ask — tier 0, before any booking", async () => {
   // Tier 0 is HTTP-only — no ctl verbs to spend. The refusal names the tier and the
   // missing verbs, writes no record, and asks no ctl. "Any tier engine as ED" does not
-  // mean a tier that ships nothing to start with. Since SU6c the row is synthetic:
+  // mean a tier that ships nothing to start with. Since the step-up the row is synthetic:
   // OMLX stepped up, and the fixture's tier-0 arm (Splash2) is remote — a remote ED
   // derives `none` before this gate, so only a declared row can reach it.
   const asked = await pibar(["ask", "--ed-provider", "HttpOnly27B", "--ed-model", "httponly-27b-dead"]);
@@ -356,7 +356,7 @@ test("SU11: an ED whose family carries no ctl verbs is refused by name at ask �
   assert.deepEqual(ctlCalls(), [], "a refused cold-start asked the box for a verb");
 });
 
-test("SU11: a tier-1 family with no ctl on the box is refused by name — the ctl's absence, not the tier", async () => {
+test("cold-start: a tier-1 family with no ctl on the box is refused by name — the ctl's absence, not the tier", async () => {
   // The other half of the booking question: the declaration says tier 1, but $CTL has
   // no twin for the family. The refusal names the family and the path that is missing.
   const asked = await pibar(["ask", "--ed-provider", "Local57B", "--ed-model", "nowhere-57b-dead"]);

@@ -272,7 +272,7 @@ test("a mode that comes back and will not clear stops the wait, and the line nam
   // and no present tense about pi: the last pane check is stale at the break
   assert.doesNotMatch(log, /pi stayed: its editor holds text/);
   // THE BREAK IS THE THING THIS CASE IS ABOUT. Without it the loop re-logs the same
-  // sentence every ~2*POLL_S for the rest of the window — R1-F3's repetition, back.
+  // sentence every ~2*POLL_S for the rest of the window — the repetition, back.
   assert.equal((log.match(/went back into a mode mid-window/g) || []).length, 1,
     "the mid-window line is said once, because the wait ends there");
   assert.equal((at.match(/-X cancel/g) || []).length, 1,
@@ -305,7 +305,7 @@ test("a mode found at the timeout, after the bound ran out, is named as a scroll
   assert.deepEqual(verbs().filter((v) => ["up", "stop", "restart"].includes(v)), []);
 });
 
-// ------------------------------- the post-close keystrokes (PM3.b)
+// ------------------------------- the post-close keystrokes
 //
 // The close's mode discipline stopped the CLOSE from being eaten; the keystrokes
 // AFTER it had the same blind spot: `sd_open` typed the launch line and `sm_reopen`
@@ -376,7 +376,7 @@ test("a mode held at the reopen is cancelled out before the resume line is typed
   assert.match(log, /typed into pi:@1 — Enter sent/);
 });
 
-// ---------------------------------------------------------------- the polite stop (PM3.e)
+// ---------------------------------------------------------------- the polite stop
 //
 // The stop is a request TO pi, not a keystroke AT pi: the session's stop agent
 // (extensions/pibar-stop.js, pinned at the factory in pibar-stop-agent.test.mjs) saves
@@ -433,7 +433,7 @@ test("the drain wait stands the engine idle between SM's close and the stop verb
 });
 
 test("a leading-zero wait is a plain integer and sleeps — only exactly 0 is off (C10)", async () => {
-  // The R1-F1 pin: the off case is `0)`, not `0*`, so `00` — leading zero, not
+  // The pin: the off case is `0)`, not `0*`, so `00` — leading zero, not
   // exactly 0 — falls to the sleep. `00` exercises the same case edge as `07`
   // without paying a 7-second wait: sleep 00 is 0 seconds.
   const asked = await pibar(["ask"]);

@@ -69,7 +69,7 @@ before(async () => {
   writeFileSync(join(fix, "README.md"), "# Fix\n\n## Gates\n\n`npm test`.\n");
   // The gate file a §4 line can inherit: the protocol's `§4 stamps inherited: <path>`.
   writeFileSync(join(fix, ".gate"), "#!/bin/sh\nnpm test -q\n");
-  // R5: a gate whose NAME contains a bracket — legal on every filesystem we run on, and the
+  // A gate whose NAME contains a bracket — legal on every filesystem we run on, and the
   // excluded-character class used to truncate it to `weird` and refuse the real file.
   writeFileSync(join(fix, "weird].gate"), "#!/bin/sh\nnpm test -q\n");
   git(["init", "-q"]);
@@ -227,7 +227,7 @@ function env(over = {}) {
     PIBAR_PY: PY,
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
-    // The declaration file a leg's key is resolved from (PM1.a): the fixture, so no
+    // The declaration file a leg's key is resolved from: the fixture, so no
     // case authenticates with the operator's key and no edit to the box's models.json
     // can fail the suite for a reason no case is about.
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
@@ -419,14 +419,14 @@ test("a §4 that is a paste is refused: every line carries its own command and s
 test("a fence that never closes is refused: it would hide the rest of the file", () => {
   // Verbatim output is not linted, so an unclosed fence is a way to stop the checker
   // reading anything below it — a bypass of every rule in the file, and a validator with
-  // a bypass is not a gate. R1-F8: found as a `noted` line and fixed, not rejected.
+  // a bypass is not a gate. Found as a `noted` line and fixed, not rejected.
   refuses(GOOD() + "\n```\n- the sky is green and the gate is red\n",
     /a code fence opens here and never closes/);
 });
 
 test("a §4 `inherited: <path>` line is the protocol's own shape, and its own stamp", () => {
   // The protocol: "§4 stamps `inherited: <path>`" — the marker IS the stamp, and the
-  // command lives in the file it names. R1-F1: the first implementation refused every
+  // command lives in the file it names. The first implementation refused every
   // shape of it (the bullet was still on the line when `startswith` was tested, and the
   // timestamp rule fired on a line the protocol says needs no timestamp).
   const gate = "- `git rev-parse --short HEAD -> " + sha + "` at 2026-11-27T10:11:12Z";
@@ -435,9 +435,9 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
     "inherited: .gate",                         // unbulleted
     "- `npm test -q -> 12 passed` (inherited: .gate)",  // with a command beside it
     "- (inherited: .gate)",                     // a parenthetical of its own
-    '- inherited: ".gate,"',                    // R3-F1: punctuation inside the quotes
+    '- inherited: ".gate,"',                    // punctuation inside the quotes
     "- inherited: .gate.",                      // the sentence's own full stop
-    "- inherited: weird].gate",                 // R5: `]` is a legal character in a name
+    "- inherited: weird].gate",                 // `]` is a legal character in a name
   ]) {
     accepts(cut(GOOD(), gate, `${shape}\n${gate}`));
   }
@@ -455,7 +455,7 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
     dodge);
   assert.match(reason1, /stamps a line; it does not measure one/,
     "the refusal names the marker as the dodge it is");
-  // R3-D1: the shape that still got through the "anywhere on the line" waiver — the marker
+  // The shape that still got through the "anywhere on the line" waiver — the marker
   // hidden inside a code span, where the span itself satisfies the command rule and the
   // marker waived the stamp. A marker counts in STAMP POSITION (leading the line, or a
   // parenthetical of its own) and nowhere else.
@@ -474,7 +474,7 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
   accepts(cut(GOOD(), gate,
     "- `python3 -m pytest -q -> 12 passed` (inherited: .gate)\n" + gate));
 
-  // R4-F1: the command waiver belongs to a stamp that SURVIVED, not to text that looks like
+  // The command waiver belongs to a stamp that SURVIVED, not to text that looks like
   // one. These four reached the `continue` on shape alone and passed §4 with nothing
   // measured and no gate verified — a hand can type any of them, and each was refused at
   // 5cee94c, so this is a bypass my own position fix opened.
@@ -483,7 +483,7 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
     "- (inherited: .",             // unclosed bracket AND an empty gate
     "- (inherited: .no-such",      // unclosed bracket: no stamp, so no existence check
     "- [inherited: .no-such",      // the same with a square bracket
-    "- (inherited: .gate]",        // R4-F2: the closer must match the opener
+    "- (inherited: .gate]",        // the closer must match the opener
     "- [inherited: .gate)",        // ... and a real gate does not excuse a mismatch
   ]) {
     const r = check(cut(GOOD(), gate, `${shape}\n` + gate));
@@ -498,7 +498,7 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
 });
 
 test("a long number list does not hang the checker", () => {
-  // R1-F2, and D2 on top of it: the first fix guarded MULT per LINE, so one `1x` anywhere
+  // Two findings on top of each other: the first fix guarded MULT per LINE, so one `1x` anywhere
   // on the line re-armed the quadratic path for the whole rest of it (measured: the bare
   // 200 KB list 0.017 s, the same list after a `1x ` 79.4 s). The pattern is now linear by
   // construction — the run is matched, its tail is tested in code — so BOTH shapes have to
@@ -552,7 +552,7 @@ test("a file that is not UTF-8 is a cannot-check (2), and an internal error is (
 });
 
 test("a refusal names the line the number is on, not one that contains it", () => {
-  // R1-F4: `locate` substring-searched the token, so `48` was found inside `480` on the
+  // `locate` substring-searched the token, so `48` was found inside `480` on the
   // line above and the writer was sent to the wrong line. The offset maps back now.
   const text = GOOD().replace(CEILING, "- The count is 480\n  and the other is 48");
   const r = check(text);
@@ -688,7 +688,7 @@ test("pibar handoff is the same program: same exit code, same reasons, repo defa
   assert.equal(nothing.status, 2);
   assert.match(nothing.stderr, /wants FILE/);
 
-  // R1-F5: a file whose name starts with a dash is a file, and `--` is the only way to
+  // A file whose name starts with a dash is a file, and `--` is the only way to
   // say so. `handoff.py check -dash.md` always allowed one; the wrapper ate it. The name
   // has to be RELATIVE for the dash to be the first character the wrapper sees.
   const dashed = join(root, "-dash.md");
@@ -701,7 +701,7 @@ test("pibar handoff is the same program: same exit code, same reasons, repo defa
   assert.equal(eaten.status, 2, "without the -- it is still an unknown argument");
   assert.match(eaten.stderr, /goes after --/, "and it says what to do instead");
 
-  // R1-F7: two files is a guess about which one the caller meant.
+  // Two files is a guess about which one the caller meant.
   const two = await pibar(["handoff", good, bad], { cwd: fix });
   assert.equal(two.status, 2);
   assert.match(two.stderr, /one handoff per call/);
@@ -798,7 +798,7 @@ test("ask refuses a handoff it cannot read, and submits nothing", async () => {
 });
 
 test("run tells a handoff that cannot be CHECKED apart from one that is refused", async () => {
-  // R1-F3: the boundary used to read any nonzero exit as a shape failure, so a handoff
+  // The boundary used to read any nonzero exit as a shape failure, so a handoff
   // deleted between `ask` and `run` was logged as a malformed brief. The checker's own
   // contract (exit 2 = cannot check, never "the writer wrote a bad handoff") has to
   // survive its second caller too, or the next reader hunts for a defect that is not there.

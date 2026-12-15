@@ -108,7 +108,7 @@ function env(over = {}) {
     HOME: process.env.HOME,
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
-    // The declaration file a leg's key is resolved from (PM1.a): the fixture, so no
+    // The declaration file a leg's key is resolved from: the fixture, so no
     // case authenticates with the operator's key and no edit to the box's models.json
     // can fail the suite for a reason no case is about.
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
@@ -455,12 +455,12 @@ test("ask refuses a call that names no brief, and --dry-run stays available", as
 });
 
 test("a flag with no value is a bad call, not a crash from `set -u`", async () => {
-  // `ask` reads its flags under `set -u`, and until PM1.b's fix round only `--measure` asked
+  // `ask` reads its flags under `set -u`, and until the leg-flag work only `--measure` asked
   // whether a value was there: `pibar ask --role` at the end of a line died with bash's
   // `unbound variable`, which is a crash where the header promises exit 2 and a reason. The
   // pen (`pibar handoff`) already answers this way — same words, pinned in
   // handoff-write.test.mjs — so this is one rule for the verb that had ten unguarded flags,
-  // three of them new in PM1.b. Nothing is written and no engine is asked, either.
+  // three of them new with the leg flags. Nothing is written and no engine is asked, either.
   for (const flag of ["--role", "--task", "--handoff", "--repo", "--deadline", "--temp", "--mode",
                       "--session", "--em-provider", "--ed-provider", "--ed-model"]) {
     const r = await pibar(["ask", flag], { brief: false });

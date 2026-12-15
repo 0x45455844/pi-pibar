@@ -421,7 +421,7 @@ test("a date in a gate command is not the receipt's stamp", () => {  // `handoff
 // ────────────────────────────────────────────────────── the round-1 findings, pinned
 
 test("a future date in a command's OUTPUT is not the receipt's stamp either", () => {
-  // R1-F3: the whole reading — command AND quoted output — sits inside one pair of
+  // The whole reading — command AND quoted output — sits inside one pair of
   // backticks, so a timestamp the command PRINTED used to out-rank the reading's own stamp
   // and date the receipt three years out. The stamp that counts is the one in stamp
   // position, after the closing backtick.
@@ -451,16 +451,16 @@ test("§4 stamps are read in stamp position: a unit pin on the two shapes the li
        const epoch = "## 4. STATE\n\n- `uptime -> exit 0` at @1764230472 (wall 0.02s)\n";
        assert.equal(newestStamp(epoch), "@1764230472",
          "an epoch is reported AS THE FILE CARRIES IT, not converted into a stamp the "
-         + "handoff does not contain (R1-F5)");
+         + "handoff does not contain");
        const pair = "## 4. STATE\n\n- `a -> exit 0` at @1764230472 (wall 0.02s)\n"
          + "- `b -> exit 0` at @999999999 (wall 0.01s)\n";
        assert.equal(newestStamp(pair), "@1764230472",
          "epochs compare as NUMBERS: @999999999 is Sep 2001 and sorts above a 2025 stamp "
-         + "as text (R2-D4)");
+         + "as text");
      });
 
 test("two writes in the same second, two --out, two receipts", () => {
-  // R1-F2: the id is per-second and the receipt used to be named after the ID, so the
+  // The id is per-second and the receipt used to be named after the ID, so the
   // second call of a pair wrote a linted handoff and then failed to record it — exit 3 and
   // a file with no receipt. The receipt is named after the FILE it receipts now.
   const home = freshHome();
@@ -478,7 +478,7 @@ test("two writes in the same second, two --out, two receipts", () => {
 });
 
 test("a file literally named --body is still a file the linter reads", () => {
-  // R1-F1: the mode switch scanned the WHOLE argv, so the verb's own escape hatch — "a file
+  // The mode switch scanned the WHOLE argv, so the verb's own escape hatch — "a file
   // whose name starts with a dash goes after --" — was a lie for exactly this name, and the
   // lint mode turned into a writer that died on a usage error.
   const { dir } = wrote(["--body", brief, "--scope", sha, "--measure", "gate::true"]);
@@ -494,7 +494,7 @@ test("a file literally named --body is still a file the linter reads", () => {
 });
 
 test("the id is the pen's: a caller cannot desync §0, the file and the receipt", () => {
-  // R1-F4: `--id` is publish.py's plumbing and the verb forwards its argv verbatim, so a
+  // `--id` is publish.py's plumbing and the verb forwards its argv verbatim, so a
   // caller could put one id in §0 over a file named with another — and `--id ../../x` would
   // have made a record field into a path. Refused, not silently overridden.
   const home = freshHome();
@@ -512,7 +512,7 @@ test("a value slot cannot swallow the one flag the pen refuses", () => {
   // SW1: `--role --id x` and `--out --id x` read `--id` as the VALUE of the flag before
   // it, so the refusal above never fired and argparse answered `expected one argument`
   // instead — exit 2 either way, but the reason that says WHY was gone. `--body` got the
-  // check in the R1-F1 round because its commit introduced the swallow; these four slots
+  // check because its commit introduced the swallow; these four slots
   // behave exactly as `ecc6b03` does, and a commit whose whole claim is that the pen's
   // answers do not move may not move one. Every slot, both spellings.
   const home = freshHome();
@@ -529,7 +529,7 @@ test("a value slot cannot swallow the one flag the pen refuses", () => {
 });
 
 test("a path that would break the receipt line is refused before anything is written", () => {
-  // R1-F6: the receipt arrives from the pen as ONE 0x1f-separated line and `read` stops at
+  // The receipt arrives from the pen as ONE 0x1f-separated line and `read` stops at
   // a newline, so a path carrying either shifts every field after it — a record whose
   // `bytes` holds the verdict is a record that lies about its own file.
   const home = freshHome();
@@ -543,7 +543,7 @@ test("a path that would break the receipt line is refused before anything is wri
 });
 
 test("the same basename in two directories is two handoffs, not one taken name", () => {
-  // R2-D1: keying the receipt on the BASENAME made `x.md` in one directory hold a name for
+  // Keying the receipt on the BASENAME made `x.md` in one directory hold a name for
   // `x.md` in another, and the second write — whose own file was free — was refused. The
   // ask goes to the record now, and a name held by a different handoff is disambiguated
   // with a digest of the path instead of refusing.
@@ -572,7 +572,7 @@ test("the same basename in two directories is two handoffs, not one taken name",
 });
 
 test("a stale receipt is named as one, and clearing it unblocks the write", () => {
-  // R2-D2: the refusal used to assert "the file it receipts is still where it was" without
+  // The refusal used to assert "the file it receipts is still where it was" without
   // looking. When the handoff had been deleted the message was false AND the advice was the
   // wrong one — the record is what has to go, not the file.
   const home = freshHome();
@@ -594,7 +594,7 @@ test("a stale receipt is named as one, and clearing it unblocks the write", () =
 });
 
 test("a path that can never hold a receipt is refused BEFORE the gate runs", () => {
-  // R2-D3: the R1-F6 check sat after the measures ran, so a four-minute gate ran, the
+  // The earlier check sat after the measures ran, so a four-minute gate ran, the
   // path was rejected, and the reading was thrown away. This pins the ORDER, not the
   // refusal: the measure leaves a file behind if it ran, and it must not be there — and
   // the ladder did not change it, because rung 1 is the only rung that execs and the whole
@@ -611,7 +611,7 @@ test("a path that can never hold a receipt is refused BEFORE the gate runs", () 
 });
 
 test("a relative --out is the same handoff as its absolute spelling", () => {
-  // R3-D1 [major]: the receipt RECORDS the resolved path while the verb compared it against
+  // The receipt RECORDS the resolved path while the verb compared it against
   // the RAW --out, so every relative, `~`, or `..` spelling was "a different file" — the
   // same-file refusal died, the stale-receipt branch became unreachable, and one handoff
   // collected two receipts. Both sides are resolved now, by the same two calls publish.py
@@ -638,7 +638,7 @@ test("a relative --out is the same handoff as its absolute spelling", () => {
   assert.match(again.stderr, /which is still there — one/);
   assert.deepEqual(receipts(), ["review.json"], "and no second receipt was minted for it");
 
-  // And with the handoff deleted, the STALE branch — the one R2-D2 named and R3-D1 made
+  // And with the handoff deleted, the STALE branch — the one an earlier finding named and made
   // unreachable for exactly this spelling.
   rmSync(target);
   const stale = penIn(home, [...base, "--out", "rel/./review.md"], { cwd: root });
@@ -756,7 +756,7 @@ test("pibar help still prints the whole verb list, both handoff modes included",
   assert.equal(h.status, 0, h.stderr);
   assert.match(h.stdout, /^  pibar ask \[--dry-run\] \[--print\]/m,
                "ask's usage line, or a new flag is not in help");
-  // The leg flags (PM1.b) are in the same line: a flag that exists but is not in help is a
+  // The leg flags are in the same line: a flag that exists but is not in help is a
   // flag nobody finds at 2 a.m.
   assert.match(h.stdout, /\[--em-provider P\] \[--ed-provider P\] \[--ed-model M\]/,
                "the leg flags are not in ask's usage line");
@@ -766,11 +766,11 @@ test("pibar help still prints the whole verb list, both handoff modes included",
   // The LAST line of the block, restated whenever the block grows: this is the pin that fails
   // when `usage()`'s `sed` range stops short of the header it is printing.
   assert.match(h.stdout, /the id the engine actually served, beside/);
-  assert.match(h.stdout, /A LEG NAMES ITS PROVIDER \(PM1\.b\)/);
-  // PM1.c's paragraph is inside the same range: the transition is the thing an operator needs
+  assert.match(h.stdout, /A LEG NAMES ITS PROVIDER/);
+  // The derivation paragraph is inside the same range: the transition is the thing an operator needs
   // from help at the moment a leg names a second provider, and a range that stops short of it
   // is the same silent cut this case exists to catch.
-  assert.match(h.stdout, /THE PAIR DERIVES A TRANSITION \(PM1\.c\)/);
+  assert.match(h.stdout, /THE PAIR DERIVES A TRANSITION/);
   assert.match(h.stdout, /PIBAR_LOCAL_HOSTS=/, "the local-hosts seam is not in the seam list");
 });
 

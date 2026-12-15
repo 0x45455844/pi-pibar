@@ -680,7 +680,7 @@ def inherited_line(path):
 
     Nothing is added to it, not even the command the file names: `handoff.py` waives the
     command rule only for a line that is NOTHING BUT the stamp, and a marker with a
-    sentence attached is prose about a gate — the bypass R3-D1 closed. The command the file
+    sentence attached is prose about a gate — the bypass now closed. The command the file
     holds is reported to the human (`gate_command`), never pasted into the record.
     """
     return f"- inherited: {path}"

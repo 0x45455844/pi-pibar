@@ -289,7 +289,7 @@ test("a §4 spelled by name only is still §4 — the linter's own section_of de
 });
 
 test("a §5 inside a code fence is not a seam — §4 there would be QUOTED, not read", () => {
-  // R1-F1. The linter does not lint a fenced line, so a §4 written at a fenced heading is
+  // The linter does not lint a fenced line, so a §4 written at a fenced heading is
   // a §4 that passes the gate with NOTHING measured — `state=0` and a clean exit. The
   // refusal is cheap; the silent handoff is not.
   const fenced = BODY.replace("## 5. RULINGS\n\n"
@@ -342,11 +342,11 @@ test("a fenced `## 4. STATE` is a collision too, and the message says it is quot
   assert.match(refused.reasons.join("\n"), /inside a code fence — a quoted §4 collides just/);
   assert.match(refused.reasons.join("\n"), /delete the quote, or make it not a heading/);
   assert.ok(!/pass the measures in/.test(refused.reasons.join("\n")),
-    "'pass the measures in' is advice for a typed section, not for a code sample (R2-F2)");
+    "'pass the measures in' is advice for a typed section, not for a code sample");
 });
 
 test("a §5 under a fence that never closes: the refusal blames the fence, not the heading", () => {
-  // R2-F1. The closed-fence refusal says the gate would pass the file unread and tells the
+  // The closed-fence refusal says the gate would pass the file unread and tells the
   // writer to move the heading — both false when the fence has no far end: the linter
   // refuses an unclosed fence itself, and there is nowhere to move a heading out of.
   const unclosed = BODY.replace("## 5. RULINGS\n", "```\n## 5. RULINGS\n");
@@ -452,7 +452,7 @@ test("a measure record with no line refuses; a bare §4 line composes", () => {
   assert.equal(paste.ok, false, "one reading is one line, and a paste is refused");
 
   // A `line` that arrives as BYTES is the same reading, and refusing it while saying the
-  // record "carries nothing it took" is a message that lies (R1-F3): decode it, and refuse
+  // record "carries nothing it took" is a message that lies: decode it, and refuse
   // only what will not decode.
   const asBytes = composeOf(RECORD,
     [{ label: "gate", lint: "checked", b64: true, line: btoa(MEASURES[1].line) }], BODY);
@@ -580,7 +580,7 @@ for (const [name, sep] of [["U+2028", "\u2028"], ["U+2029", "\u2029"], ["NEL U+0
 }
 
 test("relocate translates the reference a reason is ABOUT, and never edits a quote", () => {
-  // R1-F2. A §4 reason quotes the line it refused, and that quote is command output which
+  // A §4 reason quotes the line it refused, and that quote is command output which
   // may well contain the words `line 5`. Translating it would rewrite evidence — the rule
   // `lib/measure.py` holds for its own quotes — so only the first reference moves.
   const { reasons } = py("relocate", { map: { 12: 3, 15: null }, reasons: [

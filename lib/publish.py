@@ -37,7 +37,7 @@ WHAT THIS MODULE OWNS, and the list is short on purpose:
     thing named three ways. `bin/pibar` owns the directory, the id and the receipt — the
     receipt is named after the FILE it receipts, because the id is per-second (`ask` mints
     its request ids the same way) and two writes in one second to two different `--out`
-    would otherwise share one receipt path, which is how R1-F2 left a linted handoff with
+    would otherwise share one receipt path, which is how a linted handoff was left with
     no record at all. This module never invents a path it was not handed, which is why
     `--out` is required. Because the receipt lands AFTER the file, the file is created
     `O_EXCL`: one handoff, one receipt, and a second write to a taken path is a refusal
@@ -185,7 +185,7 @@ def newest_stamp(text):
         # inside one pair of backticks, and `quote()` has already replaced any backtick the
         # output carried with a lookalike, so the last backtick on the line IS its closing
         # one. Everything before it is what the command SAID, and a date the command printed
-        # (`2030-01-01T00:00:00Z` out of a log) is not the reading's time — R1-F3, where a
+        # (`2030-01-01T00:00:00Z` out of a log) is not the reading's time, where a
         # gate whose output was a future timestamp dated the receipt three years out.
         tail = line.rsplit("`", 1)[-1] if "`" in line else line
         for match in H.STAMP.finditer(tail):
@@ -193,7 +193,7 @@ def newest_stamp(text):
             if token.startswith("@"):
                 # Returned AS THE FILE CARRIES IT. Converting `@1764230472` to a `…Z` string
                 # would put a stamp in the receipt that the handoff does not contain, which
-                # is the one thing a receipt of a stamp must not do (R1-F5).
+                # is the one thing a receipt of a stamp must not do.
                 epoch.append(token)
             elif HAS_TIME.match(token):
                 precise.append(token)
@@ -216,7 +216,7 @@ def newest_stamp(text):
     if epoch:
         # NUMERIC, not lexicographic: `@999999999` (Sep 2001, nine digits) sorts ABOVE
         # `@1764230472` (Nov 2025, ten) as text, so a max over strings can pick the older
-        # reading out of two (R2-D4). Unreachable from the CLI — `run_measure` always writes
+        # reading out of two. Unreachable from the CLI — `run_measure` always writes
         # a `…Z` — but the function answers for whatever the linter accepted.
         return max(epoch, key=lambda token: int(token[1:]))
     if loose:
@@ -400,10 +400,10 @@ def main(argv=None):
     # value `write()` writes and the receipt records: a cwd carrying a newline would
     # otherwise pass a check on the raw flag and still break the line the check exists to
     # protect. `bin/pibar` resolves the same way before it compares a path against a
-    # receipt, and these are the two calls it mirrors (R3-D1).
+    # receipt, and these are the two calls it mirrors.
     args.out = os.path.abspath(os.path.expanduser(args.out))
     # Asked HERE, beside the other bad-call checks, and not in `write`: a path that can
-    # never hold a receipt must be refused BEFORE the gate it would have measured (R2-D3 —
+    # never hold a receipt must be refused BEFORE the gate it would have measured (
     # the check used to sit after the measures ran, so a four-minute `npm test` ran, and
     # then the path was rejected, and the reading was thrown away). The same order holds now
     # that the measures sit behind `measure.ladder`: rung 1 is the only rung that execs, and
@@ -412,7 +412,7 @@ def main(argv=None):
     # The receipt line is ONE 0x1f-separated line and `read` stops at a newline, so a path
     # carrying either shifts every field after it — a record whose `bytes` holds the verdict
     # and whose `verdict` holds part of a filename is a record that lies about its own file
-    # (R1-F6).
+    #.
     if any(ch in args.out for ch in ("\n", "\r", US)):
         print("publish.py: the output path carries a newline or the 0x1f separator — the "
               "receipt is one 0x1f-separated line, and a path that breaks that line breaks "

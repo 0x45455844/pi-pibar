@@ -3,7 +3,7 @@
 
 `bin/pibar` used to ask a port what it serves in nine places, and each copy
 answered the empty string differently: one treated it as "not mine", one as
-"mine to replace", one as "nothing home, so `stop` is safe". That is the SU3
+"mine to replace", one as "nothing home, so `stop` is safe". That is the refusal-collapse
 failure shape, and it could not be fixed at the call sites because the call
 sites were the bug — nine diagnoses of the same read, nine vocabularies, one
 rule ("a refused read never resolves a switch") written nowhere.
@@ -119,7 +119,7 @@ DECISION_EXIT = {PROCEED: EXIT_PROCEED, ALREADY_UP: EXIT_PROCEED, REPORT: EXIT_P
 # The verbs whose switch drops the resident weights and every session on them.
 DROP_WEIGHTS = ("plan", "restart", "stop")
 # The lenient side: a leg is launched on ED, and ED's owner started it, so an identity
-# the matcher cannot judge is a warning (PM1.d), not a refusal.
+# the matcher cannot judge is a warning, not a refusal.
 LENIENT = ("leg",)
 
 ACCEPTS_STRICT = ("exact", "sig", "cannot-tell")
@@ -157,7 +157,7 @@ def identity(asked, served, declared):
     sibling finetune. Only then the signature, which is a FALLBACK: two families
     by keyword times a quant, so it is blind by construction, and where a side
     sigs to family `other` the answer says so instead of pretending to a judgement
-    (PM1.d's hole, said out loud rather than widened into a gate).
+    (the matcher's hole, said out loud rather than widened into a gate).
 
     `declared` outranks the blind case on purpose: the declaration CAN judge two
     rows it names, whatever the signature says about them.
@@ -209,7 +209,7 @@ def decide(verb, verdict, match, idle, replacing_served, single_model):
             return PROCEED_START, "nothing answers, so the verb is a start, not a switch"
         if verb == "leg":
             return STAND_DOWN, ("ED does not answer — the gate stands down; whether anything "
-                                "starts it is the caller's contract (SU11), not this table's")
+                                "starts it is the caller's cold-start contract, not this table's")
         return STAND_DOWN, "no engine answers this port"
     # verdict == id. The liveness column: `busy` refuses only the verbs that DROP the
     # resident weights and every session on them. On a leg it is normal concurrency —
@@ -223,7 +223,7 @@ def decide(verb, verdict, match, idle, replacing_served, single_model):
         if match in ("cannot-tell", "quant-blind"):
             return PROCEED, "the identity matcher cannot tell and says so (a side sigs other/?)"
         return PROCEED, ""
-    # PM1.d's leniency is a property of the PROVIDER, not of the pair: a provider that
+    # The matcher's leniency is a property of the PROVIDER, not of the pair: a provider that
     # declares exactly one model has exactly one answer, so the served row IS the model.
     # The leg side's only, and it outranks `declared` because the gate it came from asked
     # it first. The strict side never takes it — a one-row EM declaration would otherwise

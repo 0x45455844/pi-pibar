@@ -93,26 +93,26 @@ CALL = re.compile(r"=\s*[A-Za-z_][\w.]*\(")
 MEASURE = re.compile(r"[\w.-]+::\s*[^\s`]")
 # The protocol's §4 shape for a gate the repo declares: `§4 stamps inherited: <path>`.
 # The marker is a STAMP in two positions only — leading the line, or a parenthetical that
-# holds nothing else — and that position test is the whole answer to R3-D1: a marker that
+# holds nothing else — and that position test is the whole answer to that shape: a marker that
 # counts anywhere it appears is a marker you can hide in a code span, and
 #     - `the gate is inherited: .gate and it passed`
 # passed with nothing measured, because the span satisfied the command rule and the marker
 # waived the stamp. Prose ABOUT a gate is not a stamp ON a line.
-# `]` is NOT in the excluded classes, and R5 is why: a gate name may legally contain one
+# `]` is NOT in the excluded classes, and that is why: a gate name may legally contain one
 # (`weird].gate`), and excluding it truncated the name so the real file was refused as
 # missing. It was never load-bearing for the mismatched-bracket case — with the closer
 # required to match the opener, and the command waiver gated on a surviving stamp, `(x]` and
 # `[x)` fall through to the normal rules whatever the path class swallows.
 INHERITED = re.compile(r"\binherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
 INHERITED_LEAD = re.compile(r"^inherited:\s*[`'\"]*([^\s`'\",;)]+)", re.I)
-# The closer must MATCH the opener (R4-F2): one character class for both brackets let
+# The closer must MATCH the opener: one character class for both brackets let
 # `(inherited: .gate]` read as a parenthetical of its own.
 INHERITED_PAREN = re.compile(
     r"(?:\(\s*inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*\)"
     r"|\[\s*inherited:\s*[`'\"]*([^\s`'\",;)]+)[`'\"]*\s*\])", re.I)
 # The line IS nothing but the stamp, so the command lives in the file it names and the
 # command rule is waived too. Trailing punctuation is allowed on EITHER side of the closing
-# quote (R3-F1: `- inherited: ".gate,"` was refused while `- inherited: .gate,` passed), and
+# quote (`- inherited: ".gate,"` was refused while `- inherited: .gate,` passed), and
 # the pattern is lazy so a sentence's own full stop does not end up inside the path.
 INHERITED_ONLY = re.compile(
     r"^inherited:\s*[`'\"]*([^\s`'\",;)]+?)[.,;]?[`'\"]*[.,;]?\s*$", re.I)
@@ -656,7 +656,7 @@ def check(text, repo="."):
             # `inherited: <path>` is the protocol's own §4 shape for a gate the repo
             # declares — "§4 stamps `inherited: <path>`", so the marker IS the stamp and
             # the command lives in the file it names. THREE tests, because every waiver has
-            # cost a round: the marker counts only in STAMP POSITION (R3-D1 — leading the
+            # cost a round: the marker counts only in STAMP POSITION (leading the
             # line, or a parenthetical of its own), it waives the TIMESTAMP (and the named
             # gate file is then checked to EXIST), and it waives the COMMAND only when the
             # line is nothing but the stamp. A marker you may mention anywhere is a
@@ -672,12 +672,12 @@ def check(text, repo="."):
                 if not os.path.isfile(resolve_path(repo, gate)):
                     # "looked for as written" for an absolute path: resolve_path hands an
                     # absolute path straight through, so naming the repo would point the
-                    # reader at a directory that was never searched (R4-F3).
+                    # reader at a directory that was never searched.
                     where = "as written" if os.path.isabs(gate) else f"from {repo}"
                     reasons.append(f"line {at} (§4 STATE): inherited: {gate} is not a file "
                                    "the leg can run — the gate this line inherits has to "
                                    f"be there (looked for {where})")
-            # The command waiver belongs to a stamp that SURVIVED: R4-F1 was a bypass where
+            # The command waiver belongs to a stamp that SURVIVED: one bypass was where
             # `- inherited: .` (path strips to nothing) and `- (inherited: .no-such` (an
             # unclosed bracket, so no stamp at all) reached this `continue` on the shape of
             # the text alone and passed §4 with nothing measured and no gate verified. A

@@ -1,5 +1,5 @@
 /**
- * SU8's seam: $PIBAR_HOME/tune.local — the box's own standing values, read at run time
+ * The seam: $PIBAR_HOME/tune.local — the box's own standing values, read at run time
  * by every verb, launchd one-shots included.
  *
  * A shard of the conductor suite — see conductor-harness.mjs for the setup and the seams.
@@ -118,7 +118,7 @@ test("an unreadable file says so, and the defaults stand", async () => {
   }
 });
 
-test("the deadline declaration is a budget like every other field (SU14's residual)", async () => {
+test("the deadline declaration is a budget like every other field", async () => {
   const r = await pibar(["status"], { env: { PIBAR_DEADLINE_S: "999999999999999999999" } });
   assert.equal(r.status, 0);
   assert.match(r.stderr, /DEADLINE_S='999999999999999999999' is not a budget \(wider than MAX_BUDGET_S=172800s, or not a number\) — falling back to the declared default 3600s/);

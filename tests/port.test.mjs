@@ -1,5 +1,5 @@
 /**
- * SU3 — THE TABLE, tested where it lives.
+ * THE TABLE, tested where it lives.
  *
  * `lib/port.py` is the one place that answers "may this verb run against this
  * port?", so the contract is testable here, verb by verb and verdict by verdict,
@@ -136,8 +136,8 @@ test("another model on the port stands `restart` down — it is not ours to swit
   assert.equal(r.match_strict, "no", "the mismatch was not named a mismatch to the strict side");
 });
 
-test("A REFUSAL STANDS `restart` DOWN — the row SU3 exists to write", async () => {
-  // The engine is UP, serving, answering — and it will not read our key. Before SU3 this
+test("A REFUSAL STANDS `restart` DOWN — the row the rule exists to write", async () => {
+  // The engine is UP, serving, answering — and it will not read our key. Before the rule this
   // was the empty string, and the empty string was "nothing home, so `stop` is safe".
   knob("foreign-key");
   const r = await check("restart");
@@ -288,7 +288,7 @@ test("a port with no status door is not a busy port", async () => {
   assert.equal(r.decision, "proceed");
 });
 
-// ------------------------------------------------- what the matcher cannot see (R1-F4)
+// ------------------------------------------------- what the matcher cannot see
 
 test("a family-`other` pair whose quants differ is BLIND, not a mismatch: the leg proceeds", async () => {
   // The pair the moved matcher nearly broke. Neither id names a family the signature
@@ -331,7 +331,7 @@ test("two rows the declaration names are two models, even on the lenient side", 
   assert.equal(r.match, "declared", JSON.stringify(r));
 });
 
-// ------------------------------------------- the provider's shape is not the pair's (R1-N2)
+// ------------------------------------------- the provider's shape is not the pair's
 
 test("a single-model provider does not silence the signature on the strict side", async () => {
   // The regression the round-1 reviewer called "arguably more correct" and was not: `single`
@@ -371,7 +371,7 @@ test("a provider whose key command fails is REFUSED, not unanswered", async () =
 });
 
 test("an undeclared provider is a BAD CALL, and no verdict about an engine is printed", async () => {
-  // The engine was never asked. Printing `verdict=unanswered` here would be the SU3
+  // The engine was never asked. Printing `verdict=unanswered` here would be that
   // conflation wearing a different hat: "I could not ask" is not "nobody answered".
   const r = await check("restart", { provider: "Nope" });
   assert.equal(r.code, 2, JSON.stringify(r));

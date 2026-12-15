@@ -82,7 +82,7 @@ FACT_MAX = 4096
 # an EXACT name beats a subtree: `result.exit` stays the exit rule's inside `run`'s
 # `result.`. `ask` owns the base and writes it once at `new`, so it owns nothing here.
 #
-# The per-leg triple PM1.b put in the base (`engine.em.provider/host/port/model`, and the
+# The per-leg triple the record carries (`engine.em.provider/host/port/model`, and the
 # same four under `engine.ed.`) is the case that table cannot express: `run` owns the
 # `engine.ed.` subtree and `exit` owns `engine.em.model`, so a writer CAN move a leg's
 # declared provider, host or port, and nothing here would stop it. What each field MEANS is
@@ -363,8 +363,7 @@ def lease_cas(path, expect, new):
 
     WHO MAY DELETE A SLOT: its creator, and nobody else. A loser that unlinks the slot it
     collided with deletes the WINNER's in-flight round as well — the winner's rename then
-    finds no slot and both takers lose a round that had exactly one winner (this was
-    R1-F1, found in review). So a loser leaves the slot standing and only its own
+    finds no slot and both takers lose a round that had exactly one winner (found in review). So a loser leaves the slot standing and only its own
     candidate file goes away.
 
     The case that has to be handled instead of deleted is the taker that CRASHED between
@@ -679,7 +678,7 @@ def cmd_snapshot(rec):
     # bash would have kept a guard polling a finished request.
     # Field 6 is the READ's own clock in integer microseconds: the guard's deadline
     # backstop compares sub-second bounds, and a second clock asked for apart would be
-    # a second read — the straddle `snapshot` exists to remove (SU7).
+    # a second read — the straddle `snapshot` exists to remove.
     print("\x1f".join([str(rec.get("phase") or ""), str(lease.get("holder") or ""),
                         str(lease.get("expires_at") or 0),
                         str(lease.get("unattended_max_s") or ""),

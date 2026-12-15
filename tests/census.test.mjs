@@ -1,5 +1,5 @@
 /**
- * SU6a — the census harness, tested on the two clauses that need no engine.
+ * The census harness, tested on the two clauses that need no engine.
  *
  * `tests/live/census.sh` measures a switch, and a switch needs a window with no engine
  * resident, so the third clause of the row's gate ("a run in a no-engine window emits one
@@ -321,11 +321,11 @@ test("the dry run names every verb and every port, and touches none", async () =
   assert.doesNotMatch(calls(), / (up|restart|stop) /, "a dry run shelled a switch verb");
   assert.ok(!existsSync(resultsFile), "a dry run wrote results.tsv");
   assert.match(o, /rows written this run: 0/);
-  // R1-F2: the tally must not count what it only WOULD measure — a line saying
+  // The tally must not count what it only WOULD measure — a line saying
   // "measured 3" above a table of "unmeasured" is a message that lies by default.
   assert.match(o, /would measure \d+, would refuse \d+, would fail \d+/);
   assert.doesNotMatch(o, /^ {2}measured \d+, refused/m, "a dry run tallied families as measured");
-  // R1-F3: it stopped nothing, so it must not claim an empty box or ask for a bring-up.
+  // It stopped nothing, so it must not claim an empty box or ask for a bring-up.
   assert.match(o, /Nothing was stopped and nothing was started/);
   assert.doesNotMatch(o, /The census leaves the box with NO engine/);
   // The remote arm is answered, not measured.
@@ -334,8 +334,8 @@ test("the dry run names every verb and every port, and touches none", async () =
 });
 
 test("--check reads the box, writes nothing, and does not claim it emptied it", async () => {
-  // R1-F5: the read-only mode had no case at all. Its whole promise is that a GET is not
-  // a verb — and R1-F3: that it never tells the operator to bring an engine back it did
+  // The read-only mode had no case at all. Its whole promise is that a GET is not
+  // a verb — and that it never tells the operator to bring an engine back it did
   // not stop.
   const r = await census(["--check"],
     { FAKE_RESIDENT: String(p1), FAKE_PS: "/sbin/splash serve --port 8100" });
@@ -365,7 +365,7 @@ exit 0` },
 }
 
 test("the dynamic rung is timed when the server lists two ids, and its verdict follows its own numbers", async () => {
-  // The beats/loses path had no case at all (R1-F5), which is how R1-F1 slipped through.
+  // The beats/loses path had no case at all, which is how the first miss slipped through.
   writeFileSync(join(state, `ids-${p3}`), "two-b\n");
   try {
     const env = rungFixture("rung-ok");
@@ -386,9 +386,9 @@ test("the dynamic rung is timed when the server lists two ids, and its verdict f
 });
 
 test("a failed in-process switch is n-a: a switch that never happened never 'beats' the restart", async () => {
-  // R1-F1, the major. The to2 request fails (the second model's load does not complete)
+  // The major. The to2 request fails (the second model's load does not complete)
   // and the back direction is fast. max() over the two used to take the fast one and
-  // print `beats` — a win for a switch that never happened, in the row SU6e carries into
+  // print `beats` — a win for a switch that never happened, in the row the census carries into
   // docs/engines.md. A failed request has no seconds, so there is no verdict to compute.
   writeFileSync(join(state, `ids-${p3}`), "two-b\n");
   writeFileSync(join(state, `fail-${p3}`), "two-b\n");
@@ -411,7 +411,7 @@ test("a failed in-process switch is n-a: a switch that never happened never 'bea
 });
 
 test("a failed warm ask is not a 0-second warm: the survival arms answer unknown, not lost", async () => {
-  // The sibling of R1-F1 at the same root: the served id's own ask fails, so the prefix
+  // The sibling at the same root: the served id's own ask fails, so the prefix
   // was never served. `lost` would blame the switch for a cache that was never written.
   writeFileSync(join(state, `fail-${p3}`), "two-a\n");
   try {

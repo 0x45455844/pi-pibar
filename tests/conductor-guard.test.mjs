@@ -126,7 +126,7 @@ test("a load in progress is evidence, not a wedge: the guard holds off while the
   // Each poll also sleeps PIBAR_GUARD_POLL_S, so four more probes put a FLOOR of four
   // seconds on the window — the sleep term alone guarantees it, rate-independent, and
   // overhead only adds. The wedge grace is two seconds, so a guard without the evidence
-  // rule would have taken over inside the floor at any poll speed. (SU7: this replaces
+  // rule would have taken over inside the floor at any poll speed. (this replaces
   // a bare 3.5 s sleep that proved the same absence by sitting still.)
   const probes = () => callsText().split("\n").filter((l) => l.startsWith("cmd=status port=")).length;
   const n0 = probes();
@@ -359,7 +359,7 @@ test("state.py refuses to rewrite a terminal phase and to steal a live lease", (
   assert.match(fields[2], /^\d+$/, "expires_at is a number, not a blank");
   assert.equal(fields[3], "", "unattended_max_s is empty until the conductor declares it");
   assert.equal(fields[4], "1", "`done` is terminal, and the reader does not keep the enum");
-  assert.match(fields[5], /^\d{16}$/, "the read's own clock, integer microseconds (SU7)");
+  assert.match(fields[5], /^\d{16}$/, "the read's own clock, integer microseconds");
 });
 
 test("one field, one writer: a write names who is writing, and the record refuses the rest", () => {
@@ -472,11 +472,11 @@ test("a fact names its writer whether or not the writer remembered to, and no st
   assert.equal(pidsOf(f).length, 4, "a fact written with no --pid still names its writer");
   assert.equal(stateRun(["set", f, "--as", "run", "--pid", "not-a-pid", "timing.x=1"]).status, 2,
     "a stamp that names no process is refused, not stored");
-  // SU11 R1-F1: the cold-start leg's second settle writes `timing.em_settle_s` — the run
+  // The cold-start leg's second settle writes `timing.em_settle_s` — the run
   // writer owns it. A field absent from WRITERS exits 2 on EVERY successful cold-start leg,
   // which is why the pin names the field and not just the shape.
   assert.equal(stateRun(["set", f, "--as", "run", "timing.em_settle_s=2.5"]).status, 0,
-    "timing.em_settle_s must be in the run writer's tuple (SU11 R1-F1) — without it every cold-start leg errors");
+    "timing.em_settle_s must be in the run writer's tuple — without it every cold-start leg errors");
 
   // A record an older pibar wrote is one file with everything in it, and the prune's
   // liveness question still has to be answered from that alone.
@@ -613,7 +613,7 @@ print(json.dumps([won, lost, state.lease_load(path, {})[0]["holder"]]))
     "a spent vote slot must not outlive its round — a reader cannot tell it from a live one");
 });
 
-// A round is a slot, and a slot belongs to whoever linked it. R1-F1 was a loser unlinking
+// A round is a slot, and a slot belongs to whoever linked it. The finding was a loser unlinking
 // the slot it collided with, which deletes the WINNER's in-flight round too: the winner's
 // rename then finds no slot, and a round with exactly one winner ends with nobody holding
 // the lease and the guard walking away from the engine. The other half is the taker that

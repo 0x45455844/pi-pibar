@@ -16,7 +16,7 @@ import {
 
 
 test("a fractional deadline_s is the LEG timer's budget too, not only the guard's", async () => {
-  // SU13: one field, one validation, two readers. `ask` writes integers today, so the
+  // One field, one validation, two readers. `ask` writes integers today, so the
   // fraction is planted on the record — the seam is the reader's, not the writer's. The
   // leg timer must answer with the fraction it was given: no arithmetic error, no silent
   // fall to the default, a deadline that lands where 1.5 s says.
@@ -39,26 +39,26 @@ test("a fractional deadline_s is the LEG timer's budget too, not only the guard'
 });
 
 test("a fractional deadline fires within one POLL_S of the declared instant, off the leg's own µs clock", async () => {
-  // SU15: SU13 pinned the BUDGET the leg used; this pins WHEN it fires. The leg timer now
+  // The budget guard pinned the BUDGET the leg used; this pins WHEN it fires. The leg timer now
   // counts down its own µs clock (`sd.t0_us`, the same `time.time()*1e6` definition the
   // guard's snapshot rides), so a fractional deadline bites at t0 + deadline, not quantized
   // to the whole-second `date +%s` grid. `sd.fired_us` is the instant the deadline bit, off
   // that same clock — the leg's own record, so the delay is measured without the harness's
   // wall clock. The whole-second countdown this replaces could not express a sub-second
   // fire at all; the bound below is one POLL_S plus the loop's per-poll spawns — MEASURED
-  // on the box running the test (SU18), not assumed idle-fast.
+  // on the box running the test, not assumed idle-fast.
   const id = requestId((await pibar(["ask", "--deadline", "300"])).stdout);
   const record = readState(id);
   record.request = { ...(record.request || {}), deadline_s: "1.5" };
   writeState(id, record);
   paneSeq("pi", "zsh", "pi");
-  // The slack is MEASURED, not assumed (SU18). A fixed spawn slack is an idle-machine
+  // The slack is MEASURED, not assumed. A fixed spawn slack is an idle-machine
   // number: under the full parallel suite the conductor's own loop iterations stretch,
   // and the leg fires on the first stretched iteration PAST the deadline — a bound that
-  // does not carry the stretch is a bound that flakes (reviewer R1 of su8-tune-file:
+  // does not carry the stretch is a bound that flakes (reviewer-measured:
   // 2.2/2.8/2.6 s against the old fixed 1.85 s, 3/3 under load, green in isolation and
-  // with the tune-file shard excluded — SU8 did not cause it). So the bound carries
-  // budget + one POLL_S + K clock-read spawns measured HERE + margin, SU7's doctrine
+  // with the tune-file shard excluded — the shard exclusion did not cause it). So the bound carries
+  // budget + one POLL_S + K clock-read spawns measured HERE + margin, the doctrine
   // again — an observed quantity in place of a fixed sleep. Idle, the bound stays under
   // the worst second-grid fire (~2.0 s at this budget), so the precision pin still kills
   // its mutation; loaded, it stretches with the measured cost. K=4 covers the loop's two

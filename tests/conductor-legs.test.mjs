@@ -58,7 +58,7 @@ test("a settle below the RAM floor warns and proceeds — the leg runs, EM ends 
   assert.match(log, /RAM floor: .* below the 4096 GB floor — proceeding/);
   // The marker the old refuse never wrote: the ED load is ACCEPTED despite the floor. Two
   // shapes carry `ACCEPT leg=ED` — the `ask` preview (`pid=? planned`) and the run's real
-  // acceptance (`pid=<digits>`); only the second means the ED came up (R1-F1).
+  // acceptance (`pid=<digits>`); only the second means the ED came up.
   assert.match(log, /ACCEPT  leg=ED .*pid=\d+/,
     "the floor warned but did not refuse — ED loaded and the leg ran");
   assert.equal(readState(id).phase, "done");

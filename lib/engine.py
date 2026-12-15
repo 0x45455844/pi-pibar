@@ -5,11 +5,11 @@ Every answer here is read from the live server, because a model id does not
 identify a box: a local 27B on :8100 carries the same id string as the other
 box's 27B, so "which engine served this" is answered by port and pid, and
 "which weights" by what the port currently serves — the resident model, not
-the first model in whatever list was configured. The release door is retired
-(ST1.b): nothing here releases weights, and no `weights`/`release` verb
+the first model in whatever list was configured. The release door is retired:
+nothing here releases weights, and no `weights`/`release` verb
 remains. `served-id` and `busy` are the two questions that survive.
 
-THREE VERDICTS, AND THE THIRD IS THE ONE THAT KILLS. (SU3.) A read answers:
+THREE VERDICTS, AND THE THIRD IS THE ONE THAT KILLS. A read answers:
 
   id          the engine spoke and named a model
   refused     something IS there and our credential is not its credential —
@@ -17,7 +17,7 @@ THREE VERDICTS, AND THE THIRD IS THE ONE THAT KILLS. (SU3.) A read answers:
   unanswered  no connection, no model row, a body this file cannot read
 
 `refused` and `unanswered` are DIFFERENT EVENTS and were folded into one empty
-string, which is the SU3 failure: a refusal read as "nobody home" and the
+string, which is the refusal-collapse failure: a refusal read as "nobody home" and the
 conductor stopped the hand-started engine standing there. `splash-ctl`'s
 `served_model` is the reference implementation and this file mirrors its codes
 and its words, so one box speaks one verdict vocabulary:
@@ -126,7 +126,7 @@ def read_id(host, port, key, timeout=10):
 
     A door that 404s is NO DOOR and the next one is asked; a door that answers
     with an id ENDS the probe, even if another door refused — an id is a read,
-    and SU3 is about what a read may resolve. Only when no door produced an id
+    and the rule is about what a read may resolve. Only when no door produced an id
     does a refusal decide the verdict, and only when nothing refused is the
     answer `unanswered`.
     """
@@ -234,7 +234,7 @@ def cmd_busy(args):
     they had: only the word `busy` refuses a swap, because an engine that cannot
     say is not an engine that is busy. A `refused` here is a fact for the log,
     not a second refusal — the read that resolves the switch is the ID read, and
-    a refused id already stood the switch down (SU3). What changed is the word:
+    a refused id already stood the switch down. What changed is the word:
     a 401 used to print `unknown no-status (HTTPError)`, which read as "this
     engine has no status door" when the truth was "someone else's engine is
     answering this port"."""

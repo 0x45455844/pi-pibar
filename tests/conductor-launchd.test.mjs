@@ -157,7 +157,7 @@ test("an engine that answers ready and then dies is not `restored`", async () =>
   assert.match(r.stdout, /EM IS DOWN on/);
   assert.equal(readState(id).phase, "failed",
     "the record may not read better than the box does");
-  // R1-F1: the exit code is part of the record too — a rule that could not leave EM
+  // The exit code is part of the record too — a rule that could not leave EM
   // standing is not a success for whoever ran it.
   assert.equal(r.status, 1, `a failed restore must not exit 0:\n${r.stdout}${r.stderr}`);
 });
@@ -204,7 +204,7 @@ test("the guard checks the port, not just the record, before standing down from 
   assert.equal(readState(id).phase, "done",
     "a verify restores the box; it does not rewrite a finished request");
 
-  // R2-noted: the verify's own FAILURE path. When the guard cannot bring EM back, the
+  // The verify's own FAILURE path. When the guard cannot bring EM back, the
   // exit code is the only thing the operator sees that is not a log line it already
   // scrolled past, so it has to say so.
   serve("");

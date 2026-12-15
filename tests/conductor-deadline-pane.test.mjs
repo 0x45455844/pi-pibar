@@ -59,7 +59,7 @@ test("a deadline that lands on a window the human already closed says the window
 });
 
 test("the fire-instant read, not the poll's, decides gone vs standing", async () => {
-  // R2-F1's pin (R2's major): the walk flips the head to `gone` BETWEEN the poll's
+  // The pin: the walk flips the head to `gone` BETWEEN the poll's
   // own list-panes and the deadline's fresh re-read — the poll saw the window, the
   // fire instant did not — so the stale `$gone` fact would log "left standing" and
   // the fresh read logs "already gone". The log must carry the fresh one: a

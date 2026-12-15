@@ -1,5 +1,5 @@
 /**
- * pibar-stop — the polite self-stop agent (PM3.e), pinned at the factory.
+ * pibar-stop — the polite self-stop agent, pinned at the factory.
  *
  * The four files under state/stop/ are the whole contract, so the suite drives
  * `createStopAgent` directly with injected clock and editor seams: what the
@@ -146,7 +146,7 @@ test("a malformed sentinel is still a request to stop — the bound falls to the
 
 // ---------------------------------------------------------------- the busy wait
 
-test("a mid-generation stop waits for the settle, then exits — the folded PM3.d patience", async () => {
+test("a mid-generation stop waits for the settle, then exits — the folded wait", async () => {
   // The settle flips INSIDE the injected sleep — the wait loop runs on the fake
   // clock, and a real-timer flip could never be observed by a loop that never
   // yields to the real one. Four fake polls in, the turn goes quiet.
@@ -181,7 +181,7 @@ test("busy past the bound is a refusal: named, no exit forced, sentinel consumed
   const resp = readJson(h.paths.responseFile);
   assert.equal(resp.state, "busy", "the conductor's refusal names the observed state");
   assert.equal(resp.waited_s, 10);
-  assert.equal(h.calls.shutdown, 0, "closing mid-thought is the guess PM3.e exists to remove");
+  assert.equal(h.calls.shutdown, 0, "closing mid-thought is the guess this wait exists to remove");
   assert.ok(!existsSync(h.paths.requestFile));
 });
 

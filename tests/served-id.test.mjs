@@ -14,12 +14,12 @@
  * The fake's /api/status route is behind a marker file (no api-status, no route),
  * because an engine without it answers 404, and 404 silence is the floor's own case.
  *
- * SU3 — THE THREE VERDICTS, AND THE CODES ARE THE CONTRACT. `id` answers 0 with the
+ * THE THREE VERDICTS, AND THE CODES ARE THE CONTRACT. `id` answers 0 with the
  * id on stdout; `refused` answers 1 (something IS there and our credential is not its
  * credential); `unanswered` answers 2 (no connection, no model row, nothing readable).
  * The codes mirror `splash-ctl served_model`, the reference implementation, so one box
  * speaks one vocabulary. The two non-zero codes are DIFFERENT EVENTS and the whole of
- * SU3 is that a caller may not read the first as the second: a refusal is a live
+ * The rule is that a caller may not read the first as the second: a refusal is a live
  * engine holding the port, and stopping it is the operator's harm.
  */
 import assert from "node:assert/strict";

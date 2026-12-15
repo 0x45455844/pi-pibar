@@ -33,7 +33,7 @@ test("a garbage deadline_s falls to the declared default in the leg timer too", 
 });
 
 test("a 24-digit deadline_s is too wide to be a budget — the leg timer falls to the default", async () => {
-  // SU14: `is_num` checks shape, not width — a 24-digit integer rides through and the µs
+  // `is_num` checks shape, not width — a 24-digit integer rides through and the µs
   // sum is garbage (bash 3.2 wraps silently; awk loses low digits past 2^53), a backstop
   // that fires at once or never. Too wide to sum is too wide to be budget: the reader
   // refuses it and falls to the declared default, the same answer garbage gets.
@@ -62,7 +62,7 @@ test("a garbage GRACE_S falls back to the declared default, never to zero", asyn
 });
 
 test("a 24-digit deadline_s is too wide to be a budget — the guard's backstop falls to the default", async () => {
-  // SU14, the guard's arm of the same cap: the record carries the wide field, the reader
+  // The guard's arm of the same cap: the record carries the wide field, the reader
   // refuses it, and the backstop is the declared default plus the grace — not a sum of
   // garbage that fires at once or never.
   const id = requestId((await pibar(["ask", "--deadline", "1"])).stdout);

@@ -43,7 +43,7 @@ test("the guard's backstop runs from the LEG's start, not from the guard's", asy
   // From the guard's start it would fire at t0+6. The wait is seven probes, not a
   // sleep: probes begin within a second of the guard's start (the lease expires at
   // the take), and seven 1 s poll sleeps floor the window at seven seconds — past
-  // the defect's six, well before the correct guard's ten. (SU7: this replaces a
+  // the defect's six, well before the correct guard's ten. (this replaces a
   // bare 7.5 s sleep that proved the same absence by sitting still.)
   const probes = () => callsText().split("\n").filter((l) => l.startsWith("cmd=status port=")).length;
   const n0 = probes();
@@ -59,7 +59,7 @@ test("the guard's backstop runs from the LEG's start, not from the guard's", asy
 });
 
 test("the backstop is a sum of fractions, in microseconds, off the snapshot's own clock", async () => {
-  // SU7: `deadline=$((req_dl + GRACE_S))` was integer bash, so 1 s was the finest window
+  // `deadline=$((req_dl + GRACE_S))` was integer bash, so 1 s was the finest window
   // the guard tests could express — which is what pinned the 7.5 s absence wait above.
   // The bound now travels in microseconds and the snapshot carries its own fractional
   // clock, so the window is expressed as what it is: a fraction of a second. A fractional

@@ -1,8 +1,8 @@
 /**
- * PM1.d — the quirks: the matcher is per-provider, and the `no-status` door is allowed.
+ * The quirks: the matcher is per-provider, and the `no-status` door is allowed.
  * The row's other two halves live where their verdict lives now: a busy ED is a warning,
  * pinned in `transition-refusals.test.mjs`, and the bystander refusal is gone, pinned in
- * `conductor-box.test.mjs` — both subsume the cases this file used to carry (R1-F7).
+ * `conductor-box.test.mjs` — both subsume the cases this file used to carry.
  *
  * The gate is the matcher's own cases, plus one half the row leaves lying in the seat:
  * the multi-model refusal path must stay UNCHANGED while the single-model path is added —
@@ -30,7 +30,7 @@ const FAKE_BIN = join(REPO, "tests", "fake-bin");
 
 const EM = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
 // The single-model fixture row. Its model sigs to `27b/?` — the oMLX-family id, so it is not
-// the shape PM1.d is about; what it carries is the one-row declaration that makes the served
+// the shape the matcher is about; what it carries is the one-row declaration that makes the served
 // row the confirmation.
 const ED_LOCAL = "Qwen3.8-27B-oQ6e-fp16-mtp";
 // Two rows: the single-model case must not leak into a provider with a matcher-relevant

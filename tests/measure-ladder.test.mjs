@@ -247,7 +247,7 @@ test("a declared measure is the first rung, and it wins over a gate the repo dec
 
 test("a declared measure splits on the FIRST `::`, because a command may legally carry one",
      () => {
-  // R1-F4, the pin the row's round named as missing (untested before the move too, so this
+  // The pin the row's round named as missing (untested before the move too, so this
   // is not new surface — it is surface that finally has a case). `grep -n 'A::B'` is a real
   // command with a real `::` inside it, and a splitter that took the LAST separator would
   // name half a program: the label would swallow the pipeline and the command would start

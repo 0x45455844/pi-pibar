@@ -286,7 +286,7 @@ test("EM1.d: a restart round driven off the session-driven EM shells the session
 });
 
 test("EM1.e: a cacheless EM is refused `--mode return`, naming the forward arm", async () => {
-  // R3: the cache decides the arms. A tier-1 EM (Strata) declares no cache that
+  // The cache decides the arms. A tier-1 EM (Strata) declares no cache that
   // survives the swap, so `return` — which resumes the SM session on that cache —
   // is refused here, before the record exists and before any probe. Forward is the
   // arm this EM offers.
@@ -352,8 +352,8 @@ test("EM1.e: a cacheless EM's none leg is refused `--mode return` too — forwar
   assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
 });
 
-test("SU6c: a tier-0 EM is refused at ask for a verb-needing transition, naming the verbs it cannot shell", async () => {
-  // SU6c moved the owner: OMLX stepped up to the tier its shim earns, and the arm that
+test("a tier-0 EM is refused at ask for a verb-needing transition, naming the verbs it cannot shell", async () => {
+  // The owner moved: OMLX stepped up to the tier its shim earns, and the arm that
   // genuinely is tier 0 is the remote one. Splash2 as the session's EM: the pair derives
   // `restart` (EM and ED are one declared socket), and the tier gate refuses before the
   // record exists — naming stop, up and restart, the verbs a remote engine cannot be
@@ -371,14 +371,14 @@ test("SU6c: a tier-0 EM is refused at ask for a verb-needing transition, naming 
   assert.deepEqual(callsText().trim(), "", "a refused ask asked no engine verb");
 });
 
-test("SU6c: the step-up — OMLX resolves at the censused tier and the round shells omlx-ctl verb for verb", async () => {
-  // R8: tier 0 was a fact about the missing omlx-ctl shim, not the engine. SU6b shipped
-  // the shim, SU6a's census measured the restart switch (9.6 s) and refused the family
+test("the step-up — OMLX resolves at the censused tier and the round shells omlx-ctl verb for verb", async () => {
+  // Tier 0 was a fact about the missing omlx-ctl shim, not the engine. The shim shipped
+  // and the census measured the restart switch (9.6 s) and refused the family
   // from the dynamic rung (in-process 16.3 s loses) — so the fixture declares the tier
   // the shim earns, and this round pins the loop DRIVING it: the stop leg's verbs and
   // the exit rule's restart, asserted on the fake ctl's recorded argv, not on the prose
   // of a log line. Tier 1 declares no cache that survives the swap, so the arm is
-  // `--mode forward` (R3 — the cache decides the arms).
+  // `--mode forward` (the cache decides the arms).
   const omlxEM = "Qwen3.8-27B-oQ6e-fp16-mtp";
   const modelsFile = join(root, "omlx-models.json");
   writeFileSync(modelsFile, JSON.stringify({
@@ -530,7 +530,7 @@ test("run refuses a hand-edited record naming an EM the declaration does not dec
   const r = await pibar(["run", id]);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout + r.stderr, /not drivable/);
-  // SU3 changed this row. The exit rule used to PROBE EM, fail to (the provider is
+  // The refusal rule changed this row. The exit rule used to PROBE EM, fail to (the provider is
   // unkeyable), and re-assert its stand with a no-op `up` — but a port that could not be
   // read is not a port proven empty, and `up` is the verb that replaces whatever is standing
   // there. A read that could not be made resolves no verb, so the exit rule now says it
@@ -662,17 +662,17 @@ test("pre-flight refuses before touching anything, and says why", async () => {
   }
 });
 
-// ---------------------------------------------------------------- PM3.a: the self-busy wait
+// ---------------------------------------------------------------- the self-busy wait
 
 test("a busy port whose mid-turn is the recorded launcher's own gets a wait — the leg proceeds when the turn ends", async () => {
-  // The evidence (PM3.a): the launching session calls `ask` mid-turn; the EM serves that
+  // The evidence: the launching session calls `ask` mid-turn; the EM serves that
   // session, so the port reports the launcher's OWN in-flight generation and the precheck
   // stands down — the swap refusing the session that ordered it. The fix's shape is
   // patience, not override: the ask carries the session's declaration, so the wait runs to
   // the turn's end and the leg proceeds.
   writeFileSync(join(stateDir, "busy"), "1");
   const child = pibar(["ask"], { env: { PIBAR_BUSY_WAIT_S: "10" } });
-  // SU7's doctrine: the release waits on an OBSERVED quantity, not a fixed sleep. The
+  // The doctrine: the release waits on an OBSERVED quantity, not a fixed sleep. The
   // log line that names the wait is the proof the pin's premise — the busy read
   // happened and the wait began — is in the tree before the turn ends, so the case
   // cannot pass on a machine too slow to have observed the busy at all.

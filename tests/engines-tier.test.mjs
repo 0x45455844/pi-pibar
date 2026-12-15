@@ -18,8 +18,8 @@
  * Tiers (docs/engines.md):
  *   tier 0 readable   — models + /status, no ctl verbs at all;
  *   tier 1 restart    — tier 0 + a sibling ctl with up/stop/restart;
- *   tier 3 cache-aware — tier 1 + persistent-cache semantics (the cache decides the arms — R3).
- * The release door is retired (ST1.b): the fake engine answers no weights block and no
+ *   tier 3 cache-aware — tier 1 + persistent-cache semantics (the cache decides the arms).
+ * The release door is retired: the fake engine answers no weights block and no
  * release route — the shape of every tier this fake serves. The tiers are distinguished by
  * what the declarations say (engines.json) and by the ctl twins the providers own.
  */

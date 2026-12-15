@@ -1,5 +1,5 @@
 /**
- * SU3 (a refusal is not an empty port) and the record-shaped refusals: no transition,
+ * A refusal is not an empty port, and the record-shaped refusals: no transition,
  * an unknown one, a busy ED, and the derivation itself. A shard of the transition suite;
  * see transition-harness.mjs.
  */
@@ -14,7 +14,7 @@ import {
   callsText, ctlCalls, served, serve, waitFor, editTransition,
 } from "./transition-harness.mjs";
 
-// ------------------------------------------------- SU3: a refusal is not an empty port
+// ------------------------------------------------- a refusal is not an empty port
 
 // THE HARM THIS WHOLE ROW IS ABOUT, pinned at the one moment it can still be prevented.
 // `ask` checked the port; between then and `run` the box got a server nobody here started —
@@ -23,7 +23,7 @@ import {
 // drops the operator's own engine; read as `refused`, it is a conductor that stands down and
 // issues nothing. `foreign-key-<port>` is the fake's knob for it: every route 401s whatever
 // bearer arrives, while the port keeps serving its id.
-test("SU3: a port that turns foreign between `ask` and `run` sees NO `stop` and NO `up`", async () => {
+test("a port that turns foreign between `ask` and `run` sees NO `stop` and NO `up`", async () => {
   const asked = await pibar(["ask"]);
   assert.equal(asked.status, 0, asked.stderr);
   const id = requestId(asked.stdout);
@@ -44,7 +44,7 @@ test("SU3: a port that turns foreign between `ask` and `run` sees NO `stop` and 
   assert.equal(served(emPort), EM, "the stranger's engine stopped serving");
 });
 
-test("SU3: `ask` refuses a port that will not answer our key, before it plans a swap", async () => {
+test("`ask` refuses a port that will not answer our key, before it plans a swap", async () => {
   // The same verdict at the gate that runs before ANY verb: the box pre-flight used to read
   // a 401 as "no engine answers", which is both the wrong diagnosis and the wrong advice —
   // it printed `start it first: … up`, the verb that would have dropped the engine that had
@@ -58,7 +58,7 @@ test("SU3: `ask` refuses a port that will not answer our key, before it plans a 
   assert.deepEqual(ctlCalls(), [], "the ask issued an engine verb");
 });
 
-test("SU3: an empty port still resolves a start — the two verdicts, and the verbs they differ on", async () => {
+test("an empty port still resolves a start — the two verdicts, and the verbs they differ on", async () => {
   // The pair that makes the contract legible, run against the case above with one fact
   // changed: nothing answers this port, so `stop` drops nothing and the `up` that follows is
   // a START, which is the one thing an `unanswered` read may resolve. If this test ever
@@ -121,7 +121,7 @@ test("a record with no transition is refused at `run`, before a single engine ve
 });
 
 test("a finished record with no transition takes the box path at the exit rule, and issues no verb", async () => {
-  // The 2 a.m. shape: a record from before PM1.c, the leg long finished, and a human typing
+  // The 2 a.m. shape: a record from before the transition field, the leg long finished, and a human typing
   // `pibar restore` against it. The fallback is the CHEAPEST path when the box is already right
   // — `restart` proves EM is standing with reads and issues nothing.
   const asked = await pibar(["ask"]);
@@ -157,7 +157,7 @@ test("a record naming a transition this file does not know refuses, and touches 
 // ---------------------------------------------------------------- the leg gate
 
 test("a busy ED is a logged wait, not a refusal — and still no engine verb at `ask`", async () => {
-  // The asymmetry SU3 states: `admission.waiting`/`scheduler.queued` are requests that are
+  // The asymmetry the rule states: `admission.waiting`/`scheduler.queued` are requests that are
   // WAITING, so a leg aimed at a busy ED queues and answers later — slower, which is what a
   // shared engine is for. The row above pins the opposite verdict for a busy EM, where the
   // verb is `stop` and a mid-turn session is dropped rather than made to wait. What this

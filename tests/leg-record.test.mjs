@@ -1,11 +1,11 @@
 /**
- * PM1.b — the record names BOTH legs, and each one's triple comes from the declaration.
+ * The record names BOTH legs, and each one's triple comes from the declaration.
  *
  * Before this commit `ask` wrote ONE provider into `engine.em.provider` and `engine.ed.provider`
  * (both `$PROVIDER`, both `$PORT`) and left `engine.ed.model` EMPTY: the record could not tell
  * you which engine the delegate leg was asked of, and "which provider served this round" was
  * answerable only from a log line. Now each leg carries its own `provider/host/port/model`,
- * resolved by `lib/leg.py` out of the file pi itself reads (PM1.a put the resolver there), and
+ * resolved by `lib/leg.py` out of the file pi itself reads (the resolver lives there), and
  * `engine.ed.model` carries the id the call ASKED for.
  *
  * Two boundaries hold this up and each has its own cases:
@@ -18,12 +18,12 @@
  *     — `$PROVIDER` on `$HOST:$PORT` through `$CTL/splash-ctl` — so an EM naming another
  *     provider is refused by `ask` (a record whose EM is not the box's engine is one
  *     `pibar restore` away from an engine verb aimed at the wrong server). An ED naming another
- *     provider is DERIVED INTO A TRANSITION (PM1.c): the pair says `stop` or `none`, the
+ *     provider is DERIVED INTO A TRANSITION: the pair says `stop` or `none`, the
  *     record carries that word, and the leg runs against ED's own declared triple with no
  *     `$CTL` verb anywhere. What still refuses is an ED that does not ANSWER — except the
- *     cold-start contract (SU11), which books an unanswered ED on a `stop` leg whose declared
+ *     cold-start contract, which books an unanswered ED on a `stop` leg whose declared
  *     family ships a ctl; every other case the ask-time leg gate refuses it, and the `run`
- *     refusal is ST1.c's to rewrite with the stop leg.
+ *     refusal waits for the stop-leg rewrite.
  *
  * The refusal is the load-bearing case, not the happy path: a record naming `:8000` while
  * every verb went to `:8100` is a record that describes a swap nobody ran, and the box paying
@@ -34,7 +34,7 @@
  * THE DECLARATION THESE CASES READ IS GENERATED, not the fixture verbatim: it is the fixture
  * with ONE row's `baseUrl` rewritten to the port of a second fake engine this suite owns. The
  * fixture declares `OMLX` on the box's own `:8000` and a suite may not bind a fixed port it
- * does not own: oMLX runs on `:8000` on the box that runs this suite. PM1.c added a gate that
+ * does not own: oMLX runs on `:8000` on the box that runs this suite. The transition gate
  * ASKS ED's declared triple before it records a leg, so the declared port has to be a port
  * something answers, and the record then
  * carries the port the leg was really gated on. Every other row, every id, and every key
@@ -239,7 +239,7 @@ test("the default leg records its own provider, host, port, and the model it ask
   assert.equal(s.engine.ed.host, "localhost");
   assert.equal(s.engine.ed.port, 8100);
 
-  // The claim this task is named for: `engine.ed.model` was EMPTY in the base before PM1.b,
+  // The claim this task is named for: `engine.ed.model` was EMPTY in the base before the record named providers,
   // so a record could not say which weights the delegate leg was asked for.
   assert.equal(s.engine.ed.model, ED, "engine.ed.model carries the ASKED id");
   assert.equal(s.engine.em.model, EM, "EM's model stays the id the engine answered");
@@ -248,7 +248,7 @@ test("the default leg records its own provider, host, port, and the model it ask
   const log = readLog(id);
   assert.match(log, new RegExp(`legs  EM Splash/${re(EM)} @ 127\\.0\\.0\\.1:${port}`));
   assert.match(log, new RegExp(`ED Splash/${re(ED)} @ localhost:8100`));
-  // PM1.c: the pair EM=Splash ED=Splash is ONE socket, so the transition is the swap the box
+  // The pair EM=Splash ED=Splash is ONE socket, so the transition is the swap the box
   // has always done, and the quiet-leg warning — "pibar drives no engine on this leg" — is the
   // thing that must NOT print here. It is the warning for a leg that issues no verbs, and this
   // leg issues four.
@@ -278,7 +278,7 @@ test("--ed-provider names the delegate's provider, and the record carries two po
   assert.equal(s.engine.ed.model, OMLX_MODEL,
     "the record names an engine and a model that were never declared together");
 
-  // PM1.c: two different sockets on a local host derive `stop`, and the derivation answers
+  // Two different sockets on a local host derive `stop`, and the derivation answers
   // from the pair of declarations and the seam — no door is probed and no door is recorded.
   assert.equal(s.engine.em.transition, "stop");
 
@@ -349,7 +349,7 @@ test("a provider the declaration does not name is refused before anything is wri
     assert.equal(r.status, 2, `${flag} Nope did not answer the bad-call code: ${r.stdout}${r.stderr}`);
     assert.match(r.stderr, new RegExp(`${flag} Nope is not a provider`));
     // `lib/leg.py`'s verdict WORD survives into the refusal: "not declared" and "no
-    // models.json here" and "declared with no baseUrl" are three answers (SU3's shape).
+    // models.json here" and "declared with no baseUrl" are three answers (collapsing any two is the failure).
     assert.match(r.stderr, /no-provider/, `${flag}: the verdict word did not reach the caller`);
     assert.deepEqual(recorded(), [], `${flag} wrote a state file`);
     assert.equal(existsSync(join(home, "handoff")), false, `${flag} composed a handoff`);

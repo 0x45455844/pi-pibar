@@ -1,5 +1,5 @@
 /**
- * PM1.a — a leg's triple comes from the DECLARATION, not from the word `Splash`.
+ * A leg's triple comes from the DECLARATION, not from the word `Splash`.
  *
  * `lib/leg.py` is the first place pibar reads pi's `models.json`. Two claims hold
  * this up and each has its own cases:
@@ -14,7 +14,7 @@
  *
  * Refusals are cases of their own because the roadmap names them: `no file`,
  * `no provider`, `no baseUrl`, `key refused`, `resolver missing` are five answers,
- * and collapsing any two of them is the SU3 failure shape ("refused" read as
+ * and collapsing any two of them is the refusal-collapse shape ("refused" read as
  * "nobody home"), which is a bug this file exists to avoid rather than inherit.
  *
  * The box's own `~/.pi/agent/models.json` is read for the five-provider claim —
@@ -222,7 +222,7 @@ test("REGRESSION: the default leg is the SM session's own declaration, not a box
   assert.equal(got.provider, provider, "the session's default leg resolved a different provider");
   assert.equal(got.port, port, "the session's default leg's port is not $PORT");
   // The HOST is not asserted: `pibar` still connects on `$HOST` (127.0.0.1) while the
-  // declaration says `localhost`, and PM1.a moves the key seam only. The next seam map
+  // declaration says `localhost`, and the resolver move touches the key seam only. The next seam map
   // row moves host/port; until then a socket that resolves either is the same engine.
 });
 
@@ -450,7 +450,7 @@ test("no model: --model names a row the provider does not declare, and the ids a
     `the refusal named neither the asked id nor the declared ones: ${r.stderr}`);
   assert.equal(leg(["resolve", "--provider", "Empty", "--file", file]).status, NO_MODEL);
   // `key` refuses the same way: a leg may not authenticate for a model the provider
-  // never declared, which is the boundary PM1.b puts on the record.
+  // never declared, which is the boundary the record enforces.
   assert.equal(leg(["key", "--provider", "P", "--model", "third", "--file", file]).status, NO_MODEL);
 });
 
@@ -458,7 +458,7 @@ test("key timeout: a key command that never answers is its own verdict", () => {
   // The old `splash-ctl key --show` call had NO ceiling, so a ctl that hung hung the
   // conductor inside `wait_ready`'s loop. The resolver caps the command, and the cap
   // is a verdict of its own — `key-timeout`, not `key-refused` — because "it did not
-  // answer" and "it answered no" are the two answers SU3 refuses to collapse.
+  // answer" and "it answered no" are the two answers the rule refuses to collapse.
   const dir = join(root, "timeout");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "models.json");
@@ -635,11 +635,11 @@ test("the conductor's key comes from the declaration, not from the ctl it hardco
 test("a leg declared on a SECOND provider keys with THAT provider's ctl, not splash-ctl's", () => {
   // The fixture's Strata row and `tests/fake-bin/strata-ctl` exist to be ASKED here.
   // The shell once had one key reader, for one ctl and one port; the whole claim of
-  // PM1.a is that a leg's credential comes from the row ITS provider declares, so the
+  // the resolver is that a leg's credential comes from the row ITS provider declares, so the
   // proof is a conductor run whose provider is not Splash, read off which ctl was
   // called and with what. Port 1 again: pre-flight resolves the key, then refuses an
   // unanswered port with 3, and no engine verb runs. The session declares Strata — and
-  // the ask carries `--mode forward`: a Strata EM is cacheless (tier 1), and R3 refuses
+  // the ask carries `--mode forward`: a Strata EM is cacheless (tier 1), and the cache rule refuses
   // the default `--mode return` (forward-only is the arm this EM offers).
   const dir = join(root, "shell-strata");
   mkdirSync(dir, { recursive: true });
@@ -671,7 +671,7 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
 test("an undeclared $PI_PROVIDER is refused by name at the leg boundary, before a key is asked", () => {
   const r = rig("shell-nokey", "!$PIBAR_CTL/marker key --show 8100");
   const res = askPreview(r, { PI_PROVIDER: "Nope", CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
-  // PM1.b moved this refusal EARLIER. `ask` now resolves each leg's declaration before it
+  // This refusal moved EARLIER. `ask` now resolves each leg's declaration before it
   // writes, keys, or probes, so an undeclared provider is a bad call (2) and no longer a
   // pre-flight failure (3) — the name is wrong at the keyboard, and answering it before the
   // box is touched is the whole point of the boundary. The verdict WORD is still `leg.py`'s.
@@ -694,7 +694,7 @@ test("an undeclared $PI_PROVIDER is refused by name at the leg boundary, before 
 });
 
 test("an ask with NO declaration is refused by name — pibar will not guess the session's engine", () => {
-  // PM3.c, the refusal half: the declaration is the session's SELF-description — pi is
+  // The refusal half: the declaration is the session's SELF-description — pi is
   // launched --provider/--model, so a session's env CARRIES it, and an outside launcher
   // (a terminal, a script) must carry it too. The case above pins a name that is wrong;
   // this one pins the absence — the contract the outside launcher can drift through.
@@ -725,9 +725,9 @@ test("a declaration with no EM model is refused by name at the same door", () =>
 });
 
 test("a DECLARED provider whose key command fails: a verdict about the credential, not a new verdict for the verb", () => {
-  // The half the case above could no longer reach once PM1.b moved the undeclared-name
+  // The half the case above could no longer reach once the undeclared-name
   // refusal in front of it: a provider that IS declared, whose own key command says no.
-  // SU3 gives that event a verdict of its own: with no credential to ask with we cannot
+  // The rule gives that event a verdict of its own: with no credential to ask with we cannot
   // prove nobody is home, so it is `refused` — the same word a 401 answers, exactly as
   // `splash-ctl served_model` rules it. Two things this case still pins, both unchanged:
   // the VERB's answer is pre-flight's own refusal (3), because a credential is not a new
@@ -747,7 +747,7 @@ test("a DECLARED provider whose key command fails: a verdict about the credentia
   assert.match(lines, /key-refused/, "the log file lost the credential verdict");
 });
 
-test("PM1.a reads: no verb here writes, mints, or starts anything", () => {
+test("the resolver: no verb here writes, mints, or starts anything", () => {
   // The clause the task carries is READ-ONLY: `leg.py` resolves and prints. A writer
   // in this file is a swap behaviour that moved inside a resolver.
   const src = readFileSync(LEG, "utf8");

@@ -27,7 +27,7 @@ Common options:
   --timeout S  (`key` only) how long the key command may take   10
 
 Verdicts, each its own exit code and its own word. `refused` and `nobody home`
-being ONE answer is the SU3 failure shape, so nothing here collapses two of them:
+being ONE answer is the refusal-collapse shape, so nothing here collapses two of them:
 
   2 bad-call           the command line is wrong (argparse's own code)
   3 no-file            no models.json there, or not JSON, or no `providers` object
@@ -39,7 +39,7 @@ being ONE answer is the SU3 failure shape, so nothing here collapses two of them
   9 key-timeout        the key command never answered
  10 no-stop            the pair derives `stop` and EM is declared on a box pibar drives no engine
 
-`transition` is the derivation of PM1.c (docs/transition.md): given the two declared legs, it
+`transition` is the pair derivation (docs/transition.md): given the two declared legs, it
 answers `restart`, `stop`, or `none`, plus the reason. It is READ-ONLY like the rest of this
 file — it opens no socket and mints no key, and the pair that derives `stop` is refused when
 EM is declared on a box pibar drives no engine. The five lines of the derivation, in order:
@@ -49,7 +49,7 @@ same_engine = EM.host==ED.host and EM.port==ED.port      # verbatim; localhost !
 local(h)    = h in $PIBAR_LOCAL_HOSTS                    # default: localhost 127.0.0.1 ::1
 restart  if same_engine
 none     if not local(ED.host)                           # another box: pibar owns no engine there
-stop     if local(ED.host) and not same_engine           # EM stops clean; ED starts under the contract (SU11) or by its owner
+stop     if local(ED.host) and not same_engine           # EM stops clean; ED starts under the cold-start contract or by its owner
 refuse naming `stop`   if EM is not local                # invariant 3: name what is missing
 ```
 
@@ -342,8 +342,8 @@ def cmd_transition(args):
                             "there and EM does not move")
     else:
         # `stop` is the only transition that acts on EM's engine, so it is the only one that
-        # asks whether EM's box is one pibar can act on at all. EM is local by construction in
-        # PM1.c (`ask` refuses another EM provider), which is WHY this is a refusal and not a
+        # asks whether EM's box is one pibar can act on at all. EM is local by construction
+        # (`ask` refuses another EM provider), which is WHY this is a refusal and not a
         # fourth derivation: an EM this conductor cannot drive has no stop to issue here.
         if em_host not in hosts:
             raise Verdict(NO_STOP, "no-stop",
@@ -353,7 +353,7 @@ def cmd_transition(args):
         values["transition"] = "stop"
         values["reason"] = (f"ED is local ({ed_host}:{ed_port}) and not the EM socket "
                             f"({em_host}:{em_port}): `stop` — EM stops clean, ED starts under "
-                            "the cold-start contract (SU11) or by its owner, EM restarts on "
+                            "the cold-start contract or by its owner, EM restarts on "
                             "every exit path")
 
     for field in ("transition", "reason", "em_host", "em_port", "ed_host", "ed_port"):
