@@ -42,7 +42,6 @@ tier), and `resolve --model` answers that pair's tier; a model nobody moved answ
 | `OMLX` :8000 | 1 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | resume + cache, both | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
 | `MlxVlm` :8300 — the 120B VL, **parked as an ED** (dykzei; nemotron reviews run on Kapitsa) | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |
 | `Kapitsa` :8013 — the go-to reviewer (nemotron 120B, dykzei's designation) | 1 | `kapi-ctl` `up`/`stop`/`restart` | nothing pibar needs | resume + cache across a full stop→start — Qwen3.5-family measured (unsloth-27b: 8773/8778 tokens read back, 803 MB in 68 ms, resumed answer correct); nemotron not covered — runs COLD | resume from SSD 0.15 s TTFT @ 8.8K vs 10.7 s cold; decode ~57 tok/s (DFlash2); gate leg `r-2026-12-07-162725`: ED_rss 73.8 GB under the 107.5 GB Metal ceiling; the pibar-leg switch cycle still owed |
-| `Splash2` remote | 0 | reads only — key resolution, served id, `/status` liveness | `up`/`stop`/`restart` — refused by name at the ask, never guessed | n/a — no switch exists here | n/a — the refusal is the answer; tier 0 there states reach, not capability |
 
 The tier is the ceiling the shim earns: `omlx-ctl` ships the tier-1 verbs, so `OMLX` is
 declared 1 — its surviving caches are the fact in the row, not a tier claim, and `--mode

@@ -1,27 +1,46 @@
 /**
- * The two reviewer profiles, named and pinned (T5).
+ * The SD leg's policy source, pinned at its own home.
  *
- * profiles/sd.json — the conductor's own policy — and the box's
- * agent/pi-delegator.json — the box's delegate policy — declare THE SAME REVIEWER
- * SURFACE on purpose: a leg is a review leg, and a legacy delegate leg is a
- * review leg. That duplication is a deliberate artifact (the conductor's profile
- * is never the box's config: it cannot read the box's per-box choices, and the
- * two systems never meet) — and it is otherwise invisible, so a drift in either
- * direction reads as "the two routes happen to agree" when they have drifted.
+ * profiles/sd.json is the conductor's own policy and the ONE role source: this suite
+ * used to pin a duplication between this file and the box's pi-delegator.json, and the
+ * duplication is retired — the box's delegate install is gone, and with it the second
+ * surface. What stays load-bearing is pinned here, against this repo's file and the
+ * box's guard maps (PI_CODING_AGENT_DIR when set, else ~/.pi/agent — the box's own
+ * rule for where its config lives).
  *
- * This test is the name. It reads both files and asserts the same reviewer:
- * same tool allowlist, same thinking level, same deadline, same extension paths,
- * same prompt file, same description. The one intentional difference is the
- * "model" key: the box's profile may declare a provider for the legacy remote
- * arm; sd.json must NOT — a profile that names a model puts the leg there
- * silently (the leg's provider resolves off the port), and no shipped profile may
- * carry one. The file pibar actually launches from is the one `bin/pibar` resolves
- * (profiles/sd.json); the test reads that same file, never a copy.
+ * What is pinned, and why each piece is load-bearing:
  *
- * Where the box config lives is the box's own rule: PI_CODING_AGENT_DIR when set,
- * else this box's ~/.pi/agent. No pi-delegator means the duplication cannot be
- * pinned — a FAIL here is a failure, never a skip (the same honesty as the
- * box's profile-parity suite).
+ *  - the reviewer surface carries no model, provider, base url, or sampling key. A
+ *    profile that names a model puts the leg there silently (the leg's provider
+ *    resolves off the port), and a sampling key is dead config: sampling is a
+ *    catalogue field (models.json's samplingParams), and no reader takes it from a
+ *    profile.
+ *  - deadlineMs: an unbounded run is stopped only by a human noticing. The floor is
+ *    the measured clean maximum of the legacy route's reviewer runs — 74 m over 143
+ *    terminal results; a deadline inside that range kills work instead of disasters,
+ *    and the deaths sit at 5.8–79 m, INSIDE the honest range, so no wall-clock number
+ *    separates them. The ceiling (3x) is where a bound stops being a bound (the 4 h 20 m
+ *    run that started this was 3.5x the maximum). Rule (dykzei): 2 x the clean maximum,
+ *    rounded up — "hope we never hit it". A new maximum raises the floor HERE and in
+ *    the profile; a deadline at or under a maximum is a guillotine on work that succeeds.
+ *  - the prompt file: exists (profile.py refuses the ask without it) and carries the
+ *    contract — output contract, effort budget, stop rules, the thinking-only failure
+ *    signature, the four tiers named in order (a tier list out of order is a ranking
+ *    nobody follows), and EVERY finding rather than a top N (the finding a cap drops is
+ *    the one the next round pays to rediscover). The no-count-cap scan over the files
+ *    that ASK for findings lives in pi-home's suite — those texts are that suite's.
+ *  - the extensions: a role with a guard-map line must name the shim by full path (the
+ *    path is how a child knows its role), the shim must exist, and the file at that path
+ *    must bind THIS role — a same-basename copy elsewhere passes a path check and serves
+ *    every leg at the wrong number. Gated on ext-delegation being present: a box without
+ *    it runs no SD route, and there is nothing here to pin.
+ *  - the box's repeat guard: a reviewer with no line loops to its deadline unguarded —
+ *    the file exists to catch that, so its absence is a failure, not a skip. warn/stop
+ *    are integers above the measured ceiling on legitimate repetition (3 in a row, once,
+ *    in 239 recorded sessions) and below the point where a "stop" is documentation.
+ *    The temperature map is provider-first: absent is the default, a row must be a
+ *    number in [0, 2], and every non-underscore key must name a role (a stale or typo'd
+ *    key is a number nobody reads; `_`-prefixed keys are prose).
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -32,46 +51,136 @@ import { test } from "node:test";
 const REPO = resolve(import.meta.dirname, "..");
 const SD = join(REPO, "profiles", "sd.json");
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-const DELEGATOR = join(AGENT_DIR, "pi-delegator.json");
+const EXT_DELEGATION = join(homedir(), ".pi-pkgs", "ext-delegation");
 
 const sd = JSON.parse(readFileSync(SD, "utf8"));
-const sdReviewer = sd?.profiles?.reviewer;
-const boxExists = existsSync(DELEGATOR);
-const box = boxExists ? JSON.parse(readFileSync(DELEGATOR, "utf8")) : null;
-const boxReviewer = box?.profiles?.reviewer;
+const reviewer = sd?.profiles?.reviewer;
+const roles = Object.keys(sd?.profiles ?? {}).filter((n) => sd.profiles[n]);
 
-test("the box config exists — the duplication cannot be pinned without it", () => {
-  assert.ok(boxExists,
-    `no pi-delegator.json at ${DELEGATOR} — this test pins the sd.json ↔ pi-delegator.json ` +
-    "reviewer-profile duplication; its absence is a failure, not a skip");
+// Longest CLEAN run per role, snapshot of the legacy route's terminal results: CLEAN =
+// not an error, exit 0, not truncated, real output. n grows with every run — the maxima
+// do not, unless a run beats one.
+const CLEAN_MAX_MIN = { reviewer: 74 };
+const CAP_CEILING = 3;
+
+test("sd.json declares a reviewer — `ask` defaults to that role", () => {
+  assert.ok(reviewer, `${SD} declares no reviewer profile`);
 });
 
-test("both profiles declare a reviewer", () => {
-  assert.ok(sdReviewer, `${SD} declares no reviewer profile — \`ask\` defaults to that role`);
-  assert.ok(boxReviewer, `${DELEGATOR} declares no reviewer profile — the box is not a delegating box`);
+test("the reviewer surface carries no model, provider, base url, or sampling key", () => {
+  for (const banned of ["model", "provider", "baseUrl", "apiBase", "base_url",
+                        "sampling", "samplingParams"]) {
+    assert.ok(reviewer && !(banned in reviewer),
+      `sd.json's reviewer names "${banned}" — the leg's provider resolves off the port and ` +
+      "sampling is the catalogue's field; a profile that names one is silence or dead config");
+  }
 });
 
-test("the reviewer surface is identical across both profiles", () => {
-  if (!boxReviewer) return; // the box-exists test above already failed loudly
-  const surface = (p) => ({
-    description: p.description,
-    thinking: p.thinking,
-    deadlineMs: p.deadlineMs,
-    tools: p.tools,
-    extensions: p.extensions,
-    prompt: p.prompt,
-  });
-  assert.deepEqual(surface(sdReviewer), surface(boxReviewer),
-    "sd.json's reviewer and the box's reviewer have drifted — the two routes are the same role, " +
-    "and a drift here makes them different legs that share a name. If the split is intentional, " +
-    "change both files and say why in the commit");
+test("the reviewer declares a deadlineMs above the measured clean maximum and below 3x it", () => {
+  const ms = reviewer?.deadlineMs;
+  assert.equal(typeof ms, "number",
+    "sd.json's reviewer declares no deadlineMs — an unbounded run is stopped only by a human noticing");
+  assert.ok(ms > 0, `deadlineMs ${ms} is not a bound`);
+  const floor = CLEAN_MAX_MIN.reviewer;
+  assert.ok(ms > floor * 60_000,
+    `deadlineMs ${Math.round(ms / 60_000)} m sits at or under the measured clean maximum ` +
+    `(${floor} m) — inside that range it kills work instead of disasters`);
+  assert.ok(ms <= floor * CAP_CEILING * 60_000,
+    `deadlineMs ${Math.round(ms / 60_000)} m is more than ${CAP_CEILING}x the clean maximum — ` +
+    "past that a cap is a number, not a bound");
 });
 
-test("the reviewer's surface carries no model, provider, or base url", () => {
-  for (const [key, obj] of [["sd.json", sdReviewer]]) {
-    for (const banned of ["model", "provider", "baseUrl", "apiBase", "base_url"]) {
-      assert.ok(obj && !(banned in obj),
-        `${key} names "${banned}" — the leg's provider resolves off the port; a profile that names one puts the leg there silently`);
+test("the prompt file exists and carries the contract", () => {
+  const file = reviewer?.prompt;
+  assert.ok(file, "sd.json's reviewer declares no prompt file");
+  assert.ok(existsSync(file), `the prompt file is gone: ${file} — profile.py refuses the ask without it`);
+  const text = readFileSync(file, "utf8");
+  const REQUIRED = [
+    ["output contract", /## Output contract/, "tells the run what shape counts as an answer"],
+    ["effort budget", /## Effort budget/, "bounds turns; wall clock is mostly turn count"],
+    ["stop rules", /## Stop rules/, "names the boundary to report instead of running on"],
+    // The death signature: a completion that is all reasoning, so the run ends with exit 0
+    // and no answer.
+    ["thinking-only is a failure", /internal thinking/, "the missing_terminal_answer signature"],
+  ];
+  for (const [label, re, why] of REQUIRED) {
+    assert.ok(re.test(text), `the prompt lacks its ${label} — ${why} (${file})`);
+  }
+  const TIERS = ["blocker", "major", "minor", "trivial"];
+  const at = TIERS.map((t) => text.indexOf(`\`${t}\``));
+  assert.ok(at.every((i) => i >= 0), `the prompt names no tier list (${file})`);
+  assert.ok(at.every((k, i) => i === 0 || k > at[i - 1]),
+    "the prompt's tier list is out of order — a ranking nobody follows");
+  assert.ok(/every\*\*\s+finding/i.test(text),
+    "the prompt does not ask for EVERY finding — the finding a cap drops is the one the " +
+    "next round pays to rediscover");
+  // The file's own banner cap (≤ 8 KB), not a taste number: a prompt that grows past it
+  // gets MOVE'd, never compressed.
+  assert.ok(text.length < 8192, `the prompt is bloated: ${text.length} B`);
+});
+
+test("the reviewer's guard shims exist and bind it — gated on ext-delegation being present", () => {
+  if (!existsSync(EXT_DELEGATION)) {
+    // A box without the package runs no SD route; there is nothing here to pin.
+    return;
+  }
+  const exts = reviewer?.extensions ?? [];
+  const repeatMap = existsSync(join(AGENT_DIR, "delegate-repeat.json"))
+    ? JSON.parse(readFileSync(join(AGENT_DIR, "delegate-repeat.json"), "utf8")) : null;
+  for (const family of ["role-temperature", "delegate-repeat-guard"]) {
+    const named = exts.find((p) => p.endsWith(`/${family}-reviewer.ts`));
+    if (family === "delegate-repeat-guard" && repeatMap?.reviewer) {
+      // The shim demand rides the LINE: a role with a repeat-guard line must name it.
+      // (Whether the line exists at all is the map test's failure, not this one's.)
+      assert.ok(named,
+        "the reviewer has a repeat-guard line but its profile names no shim for it — " +
+        "the path is how a child knows its role");
     }
+    if (!named) continue;
+    assert.ok(existsSync(named), `the named shim is gone: ${named}`);
+    const bound = readFileSync(named, "utf8");
+    const fn = family === "role-temperature" ? "roleTemperature" : "delegateRepeatGuard";
+    assert.ok(new RegExp(`${fn}\\(\\s*"reviewer"\\s*\\)`).test(bound),
+      `the file at ${named} binds another role — a swapped shim is invisible to a path check`);
+  }
+});
+
+test("the box's repeat guard has a reviewer row, in bounds", () => {
+  const path = join(AGENT_DIR, "delegate-repeat.json");
+  assert.ok(existsSync(path),
+    `no repeat map at ${path} — a role with no line loops to its deadline unguarded, ` +
+    "which is what this file exists to catch");
+  const map = JSON.parse(readFileSync(path, "utf8"));
+  for (const key of Object.keys(map)) {
+    if (key.startsWith("_")) continue;
+    assert.ok(roles.includes(key),
+      `repeat map key "${key}" names no sd.json role — a stale key guards nobody`);
+  }
+  const entry = map.reviewer;
+  const usable = entry && Number.isInteger(entry.warn) && Number.isInteger(entry.stop);
+  assert.ok(usable, `the reviewer's repeat row is not integer warn/stop: ${JSON.stringify(entry)}`);
+  assert.ok(entry.warn >= 3,
+    `warn ${entry.warn} is below 3 — sessions legitimately repeated once, and a nag on a ` +
+    "retry trains the model to ignore the guard");
+  assert.ok(entry.stop > 3,
+    `stop ${entry.stop} is at or under the longest identical run a real session made — ` +
+    "at or under it the guard kills work, not loops");
+  assert.ok(entry.stop <= 12,
+    `stop ${entry.stop} is past 12 — a loop that needs more identical calls than that is ` +
+    "never stopped, only counted");
+  assert.ok(entry.stop > entry.warn, "stop <= warn — a pair that refuses before it warns is a typo, not a ladder");
+});
+
+test("the temperature map is provider-first: absent or valid deltas, keys naming roles", () => {
+  const path = join(AGENT_DIR, "delegate-temperature.json");
+  if (!existsSync(path)) return; // provider-first is the default, not a gap
+  const map = JSON.parse(readFileSync(path, "utf8"));
+  assert.ok(map && typeof map === "object" && !Array.isArray(map), "the map is not a flat object");
+  for (const [name, value] of Object.entries(map)) {
+    if (name.startsWith("_")) continue;
+    assert.ok(roles.includes(name),
+      `map key "${name}" names no sd.json role — a number nobody reads`);
+    assert.ok(typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 2,
+      `the map line for "${name}" is not a number in [0, 2] — a quoted number is a broken delta`);
   }
 });

@@ -75,7 +75,7 @@ never inferred afterwards.
 | scout | claims with a source each, and what was not found |
 
 The four tiers (`blocker`, `major`, `minor`, `trivial`) and what each means are
-`agent/delegates/reviewer.md`'s — this table names the **shape**, not the definition. The
+`profiles/reviewer.md`'s — this table names the **shape**, not the definition. The
 conductor's `finish` validator checks the shape (a tier tag and a `file:line` per finding,
 one verdict line) and never a count: a count is a cap, and a cap is what drops the finding
 that round 2 would have fixed.

@@ -158,7 +158,7 @@
 #   PIBAR_SD_WINDOW the SD session's name prefix (the session is <prefix>-<id>)  pibar
 #   PIBAR_DELEGATOR the role profiles the leg's surface is read from
 #                   default <repo>/profiles/sd.json — the conductor's own policy,
-#                   never the box's pi-delegator.json
+#                   never the box's config
 #   PIBAR_FINISH_EXT the extension that gives SD its `finish` tool
 #                   default <repo>/extensions/pibar-finish.js
 #   PIBAR_RETURN_EXT the extension a CHAINED leg's resume line loads by its explicit

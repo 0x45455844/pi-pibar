@@ -25,9 +25,9 @@ wins and the doc is stale — fix the doc, do not fork the word.
   own fields (`engine.em.model`, `engine.ed.model`), the conductor's own refusals ("no EM
   model"). No standalone two-letter model term exists — the old `MD` is retired: it collided
   with the role terms (SM/SD/EM/ED).
-- **role** — the delegate's policy (tools, prompt, thinking, extensions, deadlineMs), read from
-  this repo's `profiles/sd.json`, never the box's `pi-delegator.json`. The role names
-  (scout/reviewer/worker) belong to pi-home's delegates registry.
+- **role** — the SD's policy (tools, prompt, thinking, extensions, deadlineMs), read from
+  this repo's `profiles/sd.json` — the conductor's own policy, never the box's config. The
+  one role shipped is `reviewer`.
 - **main leg** — what EM serves: the box's port answering the session's own provider.
   **delegate leg** — what ED serves. `port.py --for main-leg` asks the first question with no
   verb behind it.
@@ -50,8 +50,8 @@ wins and the doc is stale — fix the doc, do not fork the word.
   ed_ready → running → ed_stopped → em_starting → done/failed/abandoned. The terminal three are
   earned only by the exit rule (`PHASE_WRITER`).
 - **box** — this box (the one pibar conducts on) vs another box; `PIBAR_LOCAL_HOSTS` is the seam
-  that says which host names are this box. **M2** — the remote box (branch `m2`, provider
-  `Splash2`, tier 0 here): reads only, never serves a same-box leg.
+  that says which host names are this box. **M2** — the other box (pi-home's `m2` branch);
+  this box declares no provider for it.
 
 ## Transitions — how EM gets out of ED's way
 

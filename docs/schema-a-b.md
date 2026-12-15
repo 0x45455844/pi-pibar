@@ -63,7 +63,7 @@ schema does not own and does not restore it (`KEEP_PORTS=<port>` exempts one).
 
 ## Two traps
 
-- A local 27B carries the **same model id string** as `Splash2` → `models-json.md`.
+- A local 27B carries the **same model id string** as the other box's 27B → `models-json.md`.
 - `MODEL` unset is not "what this port usually serves": `splash-ctl` falls back
   to the first `models.list` entry, and on this box that is the abliterated 27B —
   a forgotten `MODEL=` on B's main leg makes the daily driver a 27B, slowly.

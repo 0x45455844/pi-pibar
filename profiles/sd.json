@@ -11,7 +11,7 @@
         "/Users/dykzei/.pi-pkgs/ext-delegation/extensions/delegate-repeat-guard-reviewer.ts"
       ],
       "skills": [],
-      "prompt": "/Users/dykzei/.pi/agent/delegates/reviewer.md"
+      "prompt": "/Users/dykzei/.pi-pkgs/pibar/profiles/reviewer.md"
     }
   }
 }

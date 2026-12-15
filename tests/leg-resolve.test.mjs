@@ -112,7 +112,7 @@ const keyMaker = (dir, name, prints) => {
   return { path, calls };
 };
 
-// ---------------------------------------------------------------- the box's five
+// ---------------------------------------------------------------- the box's declared set
 
 const boxDeclared = (() => {
   try {
@@ -122,12 +122,12 @@ const boxDeclared = (() => {
   }
 })();
 
-const FIVE = ["Splash", "Splash2", "OMLX", "MTPLX", "Strata"];
+const BOX_PROVIDERS = ["Splash", "OMLX", "MTPLX", "MlxVlm", "Kapitsa", "Strata"];
 
-test("the box's five providers each resolve their own triple and key command", {
+test("the box's six providers each resolve their own triple and key command", {
   skip: boxDeclared ? false : `no models.json at ${BOX_MODELS} to resolve`,
 }, () => {
-  for (const name of FIVE) {
+  for (const name of BOX_PROVIDERS) {
     assert.ok(boxDeclared[name], `${name} is not declared in ${BOX_MODELS} — the box changed`);
   }
   const declared = Object.keys(boxDeclared);

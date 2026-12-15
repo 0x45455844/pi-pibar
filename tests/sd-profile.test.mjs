@@ -93,7 +93,7 @@ test("the reviewer leg's surface is the review allowlist, not whatever the box d
   // The one thing standing between a reviewer and a cold engine held indefinitely.
   assert.ok((reviewer.extensions ?? []).some((e) => e.includes("session-runaway-guard")),
     `${SD}: no session-runaway-guard — a leg nobody can stop holds ED for its whole budget`);
-  assert.match(String(reviewer.prompt), /delegates\/reviewer\.md$/,
+  assert.match(String(reviewer.prompt), /profiles\/reviewer\.md$/,
     `${SD}: the leg's prompt is not the reviewer delegate prompt`);
   // The deadline is enforced on a run nobody is watching; 0 or absent means no budget.
   assert.ok(Number(reviewer.deadlineMs) > 0, `${SD}: reviewer has no positive deadlineMs`);

@@ -62,7 +62,7 @@ Then:
   where two providers share a port the credential is the only discriminator, and
   a stale key makes the cache-guard read "reachable but unknown" and go inert.
 - **A model id does not identify a box.** A local 27B on `:8100` carries the
-  same id string as `Splash2`'s remote 27B, so a profile that names the *model*
+  same id string as the other box's 27B, so a profile that names the *model*
   can run on either without saying so. **Each leg names its own provider** —
   `Splash` for EM on `:8100`, `OMLX` (or any other declared provider) for ED
   on its own socket — and the control is the conductor logging the resolved

@@ -2,8 +2,8 @@
 """Engine questions pibar asks over HTTP — never through a session.
 
 Every answer here is read from the live server, because a model id does not
-identify a box: a local 27B on :8100 carries the same id string as the remote
-Splash2 27B, so "which engine served this" is answered by port and pid, and
+identify a box: a local 27B on :8100 carries the same id string as the other
+box's 27B, so "which engine served this" is answered by port and pid, and
 "which weights" by what the port currently serves — the resident model, not
 the first model in whatever list was configured. The release door is retired
 (ST1.b): nothing here releases weights, and no `weights`/`release` verb

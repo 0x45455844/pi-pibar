@@ -13,7 +13,7 @@ tree two different things): a rule with two implementations drifts, and the drif
 invisible until a run is decided differently on the two sides of the swap.
 
 The shape is `docs/handoff-protocol.md`'s RESULT, and the tiers are
-`agent/delegates/reviewer.md`'s. WHAT IS CHECKED IS SHAPE, NEVER A COUNT: a run with
+`profiles/reviewer.md`'s. WHAT IS CHECKED IS SHAPE, NEVER A COUNT: a run with
 zero findings and one verdict line is a clean review, and a minimum number of
 findings is a cap wearing the other sign.
 

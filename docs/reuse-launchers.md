@@ -32,8 +32,8 @@ three traps below, and the one policy source.
 No new launcher, no new session machinery, no new engine protocol. **One policy
 source stays:** the conductor *interprets* a profile JSON (`tools[]`, `prompt`,
 `thinking`, `extensions[]`, `deadlineMs`) into those flags, so the launch line is
-derived and never typed. The file it reads is its own `profiles/sd.json`, not
-the box's `pi-delegator.json`, which stays the `delegate` tool's source.
+derived and never typed. The file it reads is its own `profiles/sd.json` — the conductor's
+own policy, never the box's config.
 
 The engine verbs stay the launchers' verbs; the session start is pibar's own act. `pibar
 main` builds `pi --provider <p> --model <id>` out of its record and the port and execs it,
