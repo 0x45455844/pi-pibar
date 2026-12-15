@@ -1,5 +1,5 @@
 /**
- * pibar-stop — the polite self-stop agent (PM3.e).
+ * pibar-stop — the polite self-stop agent.
  *
  * SM's close used to be a keystroke AT pi: one ctrl+D and a poll of
  * `pane_current_command`, blind to the two states that swallow it (a held tmux
@@ -31,7 +31,7 @@
  *
  * Doctrine this file keeps:
  *   - The gesture is pi's OWN exit (`ctx.shutdown()`), the same call SD's
- *     `finish` tool has used since T3 — no new exit path, one mechanism, two
+ *     `finish` tool has used all along — no new exit path, one mechanism, two
  *     callers.
  *   - The busy wait rides `agent_settled`, not `agent_end`: pi may retry,
  *     compact and retry, or run queued messages after `agent_end`, so
@@ -41,7 +41,7 @@
  *
  * Loaded globally (~/.pi/agent/extensions), so every interactive session on
  * the box carries the poller; the sentinel is addressed by session id, so a
- * session acts only on a request written FOR it. SD carries it too (C25): the
+ * session acts only on a request written FOR it. SD carries it too: the
  * conductor's launch line loads it by explicit -e path — --no-extensions drops
  * discovery, never -e — so the delegate's departure is draft-safe and
  * settle-bounded as well, on the one protocol both legs speak.
@@ -138,7 +138,7 @@ export function createStopAgent({
       // The turn is in flight. pi exits BETWEEN thoughts, so the wait is for
       // `agent_settled` — the only signal that pi will not continue running —
       // up to the bound. Past it this is a refusal, named, and no exit is
-      // forced: closing a session mid-thought is the guess PM3.e exists to
+      // forced: closing a session mid-thought is the guess the polite stop exists to
       // remove, not to move.
       const deadline = now() + waitS * 1000;
       while (busy && now() < deadline) await sleep(pollMs);

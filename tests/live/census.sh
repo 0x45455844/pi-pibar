@@ -5,13 +5,13 @@
 #   stop -> RAM settle -> up   the tier-1 restart in wall seconds (stop_s, ram_settle_s,
 #                              up_s, and their sum switch_s — the price of the rung)
 #   the in-process switch      the same box's seconds where the SERVER changes what it
-#                              serves without dying — R8's dynamic rung (inproc_s) and the
+#                              serves without dying — the dynamic rung (inproc_s) and the
 #                              verdict dynamic_rung: beats / loses / n-a. Placement on the
 #                              rung must BEAT the restart, not merely differ from it.
 #   what survives it           the served id (served_id), the prefix cache (cache_survives)
 #                              and a resumed session (resume_survives)
 # It appends rows to docs/results.tsv AND prints the lines docs/engines.md's table will
-# carry, so the ladder (SU6e) is written from a measurement instead of an argument.
+# carry, so the ladder is written from a measurement instead of an argument.
 #
 # WHY IT REFUSES A RESIDENT ENGINE: measured beside a live engine the number is the memory
 # guard under contention, not the switch. So --go ends the run while ANY engine port
@@ -53,8 +53,8 @@
 # command that brings an engine back; the census never brings one back itself, because a
 # census that starts an engine on the way out has become the bystander it refuses.
 #
-# EXIT CODES: 0 the run said what it had to say — a REFUSED family is an answer SU6e
-# carries, not a failure; 2 a bad call; 3 the residency gate refused the run, or the
+# EXIT CODES: 0 the run said what it had to say — a REFUSED family is an answer the
+# table carries, not a failure; 2 a bad call; 3 the residency gate refused the run, or the
 # declarations are not there; 4 a family was attempted and did not come back — the rows
 # it wrote are real, and the run is incomplete.
 set -uo pipefail
@@ -123,7 +123,7 @@ tbl() { # family tier shim restart inproc survives
   printf '| %s | %s | %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" "$5" "$6" >> "$TBL"
 }
 print_table() {
-  echo "  the docs/engines.md table lines (SU6e carries them; these numbers are this run's):"
+  echo "  the docs/engines.md table lines (these numbers are this run's):"
   echo '  | family | tier | shim | restart (stop + settle + up) | in-process switch | survives |'
   echo '  |---|---|---|---|---|---|'
   cat "$TBL"
@@ -337,11 +337,11 @@ for r in sorted(rows, key=rank):
     print("\x1f".join(r))
 PY
 
-# The family's ctl twin (R9): the shim in $CTL first, so the census measures the verb the
+# The family's ctl twin: the shim in $CTL first, so the census measures the verb the
 # loop will shell; the engine's own launcher only where no twin exists yet and the engine
-# actually runs here — that is the fact SU6b exists to remove. A family with neither is
+# actually runs here — that is the fact this census exists to remove. A family with neither is
 # refused naming its verbs: MTPLX is parked (dykzei, 2026-12), so it has no entry here and
-# no invented argv, and the refusal is the line SU6e carries for it.
+# no invented argv, and the refusal is the line the table carries for it.
 shim_of() { # family -> "path kind", kind in {ctl, native}; empty for no shim
   local f="$1"
   if [ -x "$CTL/$f-ctl" ]; then echo "$CTL/$f-ctl ctl"; return 0; fi
@@ -430,7 +430,7 @@ gate_resident() { # -> 0 clear, 1 something is resident
 
 # -------------------------------------------------------------------- one family
 # The verdicts and the rows, in the order the numbers are taken. The return code is the
-# tally the run reports: 0 measured, 1 REFUSED (an answer SU6e carries — no shim, no
+# tally the run reports: 0 measured, 1 REFUSED (an answer the table carries — no shim, no
 # credential, weights unnamed), 2 attempted and the engine did not come back.
 measure_family() { # family provider tier host port model shim kind
   local fam="$1" prov="$2" tier="$3" host="$4" port="$5" model="$6" shim="$7" kind="$8"
@@ -614,7 +614,7 @@ measure_family() { # family provider tier host port model shim kind
   fi
   fi
 
-  # 5. the dynamic rung (R8): only a server that lists more than one id can switch
+  # 5. the dynamic rung: only a server that lists more than one id can switch
   # in-process, and the census asks the SERVER that question rather than assuming it.
   ids=$(ids_of "$host" "$port" "$key")
   n=$(printf '%s\n' "$ids" | sed '/^$/d' | wc -l | tr -d ' ')
@@ -694,7 +694,7 @@ STOP_CMD=""
 reach=local
 FIRST_UP=""
 # Three outcomes, and they are not one counter: MEASURED is a number for the table,
-# REFUSED is an answer SU6e carries (no shim, remote arm, weights unnamed), and FAILED is
+# REFUSED is an answer the table carries (no shim, remote arm, weights unnamed), and FAILED is
 # a run that tried and did not get an engine back — which is the one that must not exit 0.
 measured=0
 would=0

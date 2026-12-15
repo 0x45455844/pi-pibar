@@ -16,7 +16,7 @@ release door is retired: a declared door is a stale-able copy of a fact the engi
 answers, and the stop transition has no door to declare — a row declaring one is
 refused, not read.
 
-TIER IS A FACT ABOUT THE PAIR (C14 T2, dykzei): a provider's engine can serve
+TIER IS A FACT ABOUT THE PAIR (dykzei): a provider's engine can serve
 different weights with different cache semantics — Kapitsa warm-resumes the
 unsloth-27B import (measured: SSD prefix cache survives a restart, 8773/8778
 tokens) and runs nemotron COLD — so a row may declare `model_tiers`, an object

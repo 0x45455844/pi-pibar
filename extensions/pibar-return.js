@@ -1,5 +1,5 @@
 /**
- * pibar-return — the warm-return injector (C11).
+ * pibar-return — the warm-return injector.
  *
  * The cold class is the message-carrying resume: `pi --session <id> 'msg'` renders its
  * history unlike the birth process's live streaming, so the resumed parent's first
@@ -26,7 +26,7 @@
  * of injection — the operator typed ahead — takes the message as a `followUp`, queued
  * to land when the turn in flight finishes; nothing is dropped and nothing steers.
  *
- * Doctrine this file keeps (the stop agent's, PM3.e):
+ * Doctrine this file keeps (the stop agent's):
  *   - Sid-keyed files: a session acts only on a message written FOR it.
  *   - Claim before work: rename, then inject — a malformed or empty message is still
  *     claimed, and the response says what happened; a guess is never made in its place.

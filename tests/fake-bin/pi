@@ -5,7 +5,7 @@
 # provider, model id, and the operator's own flags in order. Nothing here launches a
 # session, so a case cannot open one on the box running the suite.
 #
-# It is ALSO the fake SD (T3): when the conductor launches the delegate leg it types
+# It is ALSO the fake SD: when the conductor launches the delegate leg it types
 # `env PIBAR_RESULT=… pi …` into the pane, the fake tmux runs that line (FAKE_TMUX_EXEC),
 # and this script is what answers. So the same argv recording pins the SD surface, and
 # `PIBAR_RESULT` names the file the delegate is supposed to finish into:
@@ -29,12 +29,12 @@
 #   FAKE_SESSIONS_ROOT  when set, the fake pi ALSO writes the session file the real pi
 #                     writes at startup — header + the `session_info` entry carrying
 #                     --name — under the encoded cwd (pi's own directory rule), so the
-#                     conductor's find-session discovery (C14 T1) runs against a file
+#                     conductor's find-session discovery runs against a file
 #                     that looks like the real thing. A launch line that carries --tools
 #                     ALSO gets the system entry the real pi records: a `message` with a
 #                     `sections.tools` section listing the allowlist's names in order —
-#                     what `session.py tools` reads back, and what the chain guard (C14
-#                     T2) compares against the CURRENT profile's tools. No knob, no file:
+#                     what `session.py tools` reads back, and what the chain guard
+#                     compares against the CURRENT profile's tools. No knob, no file:
 #                     the suite's other cases never write into an agent dir they did not
 #                     declare, and a fake that wrote into the REAL ~/.pi/agent would pollute
 #                     the box running the suite.
@@ -44,12 +44,12 @@ for a in "$@"; do line="$line arg=$a"; done
 printf '%s\n' "$line" >> "${FAKE_CALLS:-/dev/null}"
 if [ -n "${FAKE_PI_ENV:-}" ]; then
   printf 'TMPDIR=%s\n' "${TMPDIR-<unset>}" >> "${FAKE_PI_ENV}"
-  # C14 T2: the chained leg's env carries PIBAR_HOME (pibar-return.js derives its
+  # The chained leg's env carries PIBAR_HOME (pibar-return.js derives its
   # returnDir from it) — the cases pin what the child was actually handed.
   printf 'PIBAR_HOME=%s\n' "${PIBAR_HOME-<unset>}" >> "${FAKE_PI_ENV}"
 fi
 
-# The startup session file (C14 T1): pi assigns the id itself and appends the display
+# The startup session file: pi assigns the id itself and appends the display
 # name as a `session_info` entry right after the header — that pair is what find-session
 # reads back. The cwd is the PHYSICAL one: pi's process.cwd() is the getcwd() path, and
 # the directory name is that path with the leading slash stripped and every / \ : a dash.
@@ -74,7 +74,7 @@ if [ -n "${FAKE_SESSIONS_ROOT:-}" ]; then
       "$fake_uuid" "$fake_ts" "$fake_cwd" >"$fake_file"
     printf '{"type":"session_info","id":"fakenode01","timestamp":"%s","name":"%s"}\n' \
       "$fake_ts" "$fake_name" >>"$fake_file"
-    # The declared surface (C14 T2): pi records the system prompt's <tools> section —
+    # The declared surface: pi records the system prompt's <tools> section —
     # the allowlist it launched with, in order — and `session.py tools` reads the LAST
     # one back. The chain guard compares it against the CURRENT profile's tools, so the
     # fake renders the section from its own --tools argv: the same names, the same order.

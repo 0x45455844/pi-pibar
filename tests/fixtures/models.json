@@ -1,7 +1,7 @@
 {
   "_comment": [
     "The declaration file the pibar suite reads. `bin/pibar` resolves a leg's API key",
-    "out of pi's models.json (PM1.a), so a suite that set no PIBAR_MODELS_JSON would",
+    "out of pi's models.json, so a suite that set no PIBAR_MODELS_JSON would",
     "authenticate its fake engine with the OPERATOR's real key: the row below named",
     "Splash would say whatever the box says today, and a hand-edit to the box's file",
     "would fail the whole suite for a reason no case is about.",
@@ -13,7 +13,7 @@
     "",
     "Only the providers a leg here can be pointed at. MTPLX stays out: it is this box's spare",
     "engine \u2014 absent from the declaration, refused by name at the ask, and no leg here points",
-    "at it. OMLX is in because PM1.b lets a leg NAME its provider, and the record case needs a",
+    "at it. OMLX is in because a leg may NAME its provider, and the record case needs a",
     "declared provider whose port is not the box's \u2014 so it carries the box's own :8000, and no",
     "case here asks OMLX and MTPLX to tell each other apart."
   ],

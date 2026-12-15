@@ -28,15 +28,15 @@
 #   6 the NAME is taken, not the body: one handoff, one receipt, and a dry leg that
 #   finished inside its own second collides with the next ask landing in the same one —
 #   clear the taken receipt or ask again; there is nothing wrong with the brief
-#   CHAINING (C14 T2): `--sd-session ID` makes the leg RESUME the SD session a prior leg
+#   CHAINING: `--sd-session ID` makes the leg RESUME the SD session a prior leg
 #   stamped instead of launching a fresh one, so the ED warm-prefills across the round
 #   boundary. It is a tier-3 privilege (dykzei): the resolved ED PAIR must be tier 3 —
 #   a cold ED pays the cold prefill every round for a chain that buys nothing, so the
 #   ask refuses below it rather than runs it. The guard also refuses a chain whose id no
 #   record stamped, whose role, ED pair, session file or declared surface disagrees with
 #   the call — every refusal at the keyboard, exit 2, nothing written. The chained line
-#   is a BARE `pi --session ID` (no name, no provider/model, no message on the line —
-#   C11): the brief rides state/return/msg.<sid> for pibar-return.js to inject.
+#   is a BARE `pi --session ID` (no name, no provider/model, no message on the line):
+#   the brief rides state/return/msg.<sid> for pibar-return.js to inject.
 #   pibar run   <id>     the detached one-shot: advances the phase machine
 #   pibar guard <id>     the second one-shot: the exit rule if `run` dies
 #   pibar status         latest request, its phase, and what is resident
@@ -147,13 +147,13 @@
 #                   called never-started (the line is typed; pi has to wake up)  60
 #   PIBAR_SD_WARN_S how long before the leg's deadline to warn in-pane           120
 #   PIBAR_SD_EXIT_S how long after its RESULT the leg's pi may still take to depart before
-#                  the swap stops the engine under it — a polite wait, not a gate (C25) 120
+#                  the swap stops the engine under it — a polite wait, not a gate 120
 #   PIBAR_SM_CLOSE_S how long SM may take to close before the leg refuses        15
 #   PIBAR_SM_STOP_S how long SM's stop agent waits for an in-flight turn to settle
 #                  before it refuses the polite stop                   120
 #   PIBAR_STOP_DRAIN_S how long the engine stands idle between SM's close and the EM stop's
-#                  SIGINT, so the last turns' restore points reach the SSD first (C10; toned
-#                  to a token gap by C11 — the warm return is the bare resume's)      3
+#                  SIGINT, so the last turns' restore points reach the SSD first — toned
+#                  to a token gap: the warm return is the bare resume's              3
 #   PIBAR_SM_REOPEN_S how long the reopen may wait for the window to walk back to a
 #                  shell before the resume line is shown instead of typed          30
 #   PIBAR_SD_WINDOW the SD session's name prefix (the session is <prefix>-<id>)  pibar
@@ -163,10 +163,10 @@
 #   PIBAR_FINISH_EXT the extension that gives SD its `finish` tool
 #                   default <repo>/extensions/pibar-finish.js
 #   PIBAR_RETURN_EXT the extension a CHAINED leg's resume line loads by its explicit
-#                   -e path, so the brief can ride a file instead of the line (C14 T2)
+#                   -e path, so the brief can ride a file instead of the line
 #                   default <repo>/extensions/pibar-return.js
 #   PIBAR_STOP_EXT  the polite self-stop agent SD's launch line also loads by its
-#                   explicit -e path (C25): --no-extensions drops discovery, never -e
+#                   explicit -e path: --no-extensions drops discovery, never -e
 #                   default <repo>/extensions/pibar-stop.js
 #   PIBAR_LEASE_S   lease ttl; must exceed the longest step that cannot renew   90
 #   PIBAR_WEDGE_S   grace a LIVE pid gets on an expired lease when the engine
@@ -289,7 +289,7 @@ VERIFY_S="${PIBAR_VERIFY_S:-5}"
 # request several different notions of how long its own delegate may run.
 SD_START_S="${PIBAR_SD_START_S:-60}"
 SD_WARN_S="${PIBAR_SD_WARN_S:-120}"
-# C25: the RESULT landing is not SD's departure. `finish` writes the file and calls
+# The RESULT landing is not SD's departure. `finish` writes the file and calls
 # pi's shutdown, and an interactive pi defers that shutdown until the turn settles —
 # and the turn may still need the engine (a closing generation, a compaction at a
 # full context). Measured on r-2026-12-15-144524: the exit rule stopped ED under a
@@ -302,11 +302,11 @@ SD_EXIT_S="${PIBAR_SD_EXIT_S:-120}"
 SD_WINDOW="${PIBAR_SD_WINDOW:-pibar}"
 DELEGATOR="${PIBAR_DELEGATOR:-$HERE/../profiles/sd.json}"
 FINISH_EXT="${PIBAR_FINISH_EXT:-$HERE/../extensions/pibar-finish.js}"
-# The warm-return injector a CHAINED leg loads by explicit -e path (C14 T2): the
+# The warm-return injector a CHAINED leg loads by explicit -e path: the
 # resume line is bare, so the brief rides state/return/msg.<sid> and this injects it
 # ~3s after session_start — the same agent the parent's bare resume uses.
 RETURN_EXT="${PIBAR_RETURN_EXT:-$HERE/../extensions/pibar-return.js}"
-# The polite self-stop agent SD carries too (C25): the same extension SM's sessions
+# The polite self-stop agent SD carries too: the same extension SM's sessions
 # load globally, by explicit -e path on SD's line — SD's departure becomes
 # draft-safe and settle-bounded, on the one protocol both legs now speak.
 STOP_EXT="${PIBAR_STOP_EXT:-$HERE/../extensions/pibar-stop.js}"
@@ -331,14 +331,14 @@ SM_CLOSE_S="${PIBAR_SM_CLOSE_S:-15}"
 # own poll adds a grace of a few POLL_S for the exit to land. Same magnitude as READY_S:
 # a turn is bounded work, and a box that turns slower tunes it.
 SM_STOP_S="${PIBAR_SM_STOP_S:-120}"
-# The drain wait (C10, toned by C11): how long the engine stands idle between SM's close
-# and the EM stop's SIGINT, so the last turns' restore points reach the SSD through the
-# engine's background writer instead of the stop's rushed drain. C10 built it as the cache
-# fix — the cold return's re-prefill was blamed on restore points the rushed drain left
-# behind (the 144115 return: 7,808 of 148,196 tokens cached). C11 measured the cold class
-# and it was not this: the message-carrying resume (`pi --session <id> 'msg'`) renders
-# history unlike the birth process's live streaming, and the BARE resume is warm. The
-# return is fixed structurally, at the resume line, so the wait stays as what it now is:
+# The drain wait: how long the engine stands idle between SM's close and the EM stop's
+# SIGINT, so the last turns' restore points reach the SSD through the engine's background
+# writer instead of the stop's rushed drain. It was built as the cache fix — the cold
+# return's re-prefill was blamed on restore points the rushed drain left behind (the
+# 144115 return: 7,808 of 148,196 tokens cached) — and measured: the cold class was not
+# this. The message-carrying resume (`pi --session <id> 'msg'`) renders history unlike
+# the birth process's live streaming, and the BARE resume is warm. The return is fixed
+# structurally, at the resume line, so the wait stays as what it now is:
 # a token idle gap — 3 s by default — that lets the writer finish before the SIGINT. The
 # doubling ladder (15 → 30 → 60) is retired with the diagnosis it served. 0 turns the wait
 # off. Keep it under LEASE_S: a sleeping step cannot renew the lease. The mechanism and
@@ -1474,7 +1474,7 @@ reopen_cmd() {
     return 0
   fi
   sid=$(st parent.session_id)
-  # C11: the session form is BARE. A message riding the resume line (`pi --session <id>
+  # The session form is BARE. A message riding the resume line (`pi --session <id>
   # 'msg'`) renders its history unlike the birth process's live streaming, and the cold
   # class was exactly that — the bare resume is warm. The message rides in
   # state/return/msg.<sid> for pibar-return.js to inject ~3 s after the resumed session
@@ -1483,7 +1483,7 @@ reopen_cmd() {
   if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"; else printf 'pi --continue %s' "$(q "$msg")"; fi
 }
 
-# The return message, on disk, keyed by the parent's session id (C11). The bare resume
+# The return message, on disk, keyed by the parent's session id. The bare resume
 # carries nothing on the line, so the message rides in $PIBAR_HOME/state/return/msg.<sid>
 # and the parent's pibar-return.js injects it ~3 s after its session_start — the same
 # sentinel-keyed-by-sid pattern as the stop agent, and the same discipline around
@@ -1523,7 +1523,7 @@ sm_reopen() { # reopen SM after EM is restored
   local target line pane typed
   line=$(reopen_cmd)
   log "RESUME  $line   # mode=$(st result.mode) cwd=$(st parent.cwd)  EM=$EM_PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
-  # C11: the bare resume's message rides in state/return/msg.<sid> — written here, before
+  # The bare resume's message rides in state/return/msg.<sid> — written here, before
   # the line is delivered in any form (typed, shown, or pressed by hand later). A line
   # already typed has already carried it, and a rewrite would resurrect a message the
   # resumed session consumed.
@@ -1699,10 +1699,10 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # byte for byte (bash 3.2: the guarded-array form, the file's own idiom).
   local req_temp
   req_temp=$(st request.temp)
-  # PIBAR_HOME rides on BOTH rungs (C25): the stop agent derives its stop dir from
+  # PIBAR_HOME rides on BOTH rungs: the stop agent derives its stop dir from
   # it, so the leg's registration lands in THIS conductor's state tree, not the
   # default it would otherwise derive — the same reason the chained rung carried it
-  # for pibar-return.js (C14 T2). The format's slots are the five vars AND the
+  # for pibar-return.js. The format's slots are the five vars AND the
   # command: `env A B C D E pi …` — the last %s is pi, not a var.
   local env_fmt='env %s %s %s %s %s %s'
   local env_args=(
@@ -1732,13 +1732,13 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # pane, the linter and the receipt name one file whatever cwd reads them from.
   brief=$(st request.handoff_file)
   # The SAME sentence on both rungs — the chained leg hears its brief from a file
-  # (C11: a message riding the resume line re-renders cold), the fresh one from the line.
+  # (a message riding the resume line re-renders cold), the fresh one from the line.
   local brief_msg
   brief_msg="Read $brief and do the job it describes. Call finish with the RESULT when it is done."
   local chained
   chained=$(st request.sd_session)
   if [ -n "$chained" ]; then
-    # C14 T2: a chained leg RESUMES the session a prior leg stamped. The line is a BARE
+    # A chained leg RESUMES the session a prior leg stamped. The line is a BARE
     # resume: no --name (the session keeps its birth name, and this request's name would
     # find nothing), no --provider/--model (pi restores the birth engine off the session's
     # own model_change — a flag here would OVERRIDE the restore, and the guard checked the
@@ -1746,7 +1746,7 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
     # answered), and no message on the line. The brief rides state/return/msg.<sid> for
     # pibar-return.js — loaded by its explicit -e path, which --no-extensions still
     # honours — to inject ~3s after session_start. The stop agent rides the same way
-    # (C25); PIBAR_HOME, which both extensions' dirs ride on, is in the base env.
+    #; PIBAR_HOME, which both extensions' dirs ride on, is in the base env.
     SD_LINE=$(printf "$env_fmt --session %s --no-extensions --no-skills --no-mcp -e %s -e %s %s" \
       ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$chained")" "$(q "$RETURN_EXT")" "$(q "$STOP_EXT")" "$prof")
     if ! write_chain_msg "$chained" "$brief_msg"; then
@@ -1780,8 +1780,8 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   SD_TYPED="sh $(q "$script")"
 }
 
-# The chained leg's brief, on disk, keyed by the session id it resumes (C14 T2). The
-# resume line is bare (C11), so the brief rides $PIBAR_HOME/state/return/msg.<sid> and
+# The chained leg's brief, on disk, keyed by the session id it resumes. The
+# resume line is bare, so the brief rides $PIBAR_HOME/state/return/msg.<sid> and
 # pibar-return.js — loaded by the line's explicit -e path — injects it ~3s after the
 # resumed session's session_start. The same discipline as the parent's return message
 # (write_return_msg): a stale message from a previous leg of this session is deleted
@@ -1843,7 +1843,7 @@ sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has 
   return 0
 }
 
-sd_exit_wait() { # the pane target: wait for the delegate's pi to DEPART, bounded — the swap waits for the exit, not the file (C25)
+sd_exit_wait() { # the pane target: wait for the delegate's pi to DEPART, bounded — the swap waits for the exit, not the file
   # The RESULT is the verdict and it is already on disk; what is missing is the
   # departure. `finish`'s shutdown is deferred by an interactive pi until the turn
   # settles, and the turn may still need the engine — so the pane walking back to a
@@ -1888,7 +1888,7 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
     lease_renew
     # The file first, and `-s` means the WHOLE file because `finish` writes a temp and
     # renames: a reader must never see half a RESULT and call it a finished run. The
-    # file is the verdict; the wait is the departure (C25) — sd_exit_wait's own
+    # file is the verdict; the wait is the departure — sd_exit_wait's own
     # outcome does not travel: a leg that produced a RESULT is finished whether its
     # pi walked out politely or is still standing at the bound.
     if [ -s "$RESULT_FILE" ]; then
@@ -2002,7 +2002,7 @@ sd_fork() { # what the leg left behind, into the record, and the mode the exit r
   log "RESULT  state=$state mode=$mode findings=${n:-0} end=${SD_END:-?}  ${verdict:-$reason}"
 }
 
-sd_record_session() { # the leg's session -> sd.session_id + sd.session_file (C14 T1)
+sd_record_session() { # the leg's session -> sd.session_id + sd.session_file
   # The chain id: a later round resumes the session this one ran (`pi --session <id>`),
   # so the ED warm-prefills across the round boundary instead of every round being
   # fresh-and-cold. Discovery is by the NAME the launch line gave the session — pi assigns
@@ -2013,7 +2013,7 @@ sd_record_session() { # the leg's session -> sd.session_id + sd.session_file (C1
   # named loses chaining, never the leg — the record simply carries no sd.session_id, and
   # the log says so.
   local name="$SD_WINDOW-$ID" out sid file rc
-  # C14 T2: a chained leg's session is the one the ask DECLARED — the stamp is already
+  # A chained leg's session is the one the ask DECLARED — the stamp is already
   # known, and find-session by THIS request's name would find nothing: the resumed
   # session keeps its birth name. The record still names the session, same discipline as
   # the fresh leg's stamp below.
@@ -2058,7 +2058,7 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
   local win=""
   win=$(sm_target); win="${win#*:}"
   st_set "sd.window=$win" "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
-  # C14 T2: the chain target's file must still be here at launch. The guard checked it at
+  # The chain target's file must still be here at launch. The guard checked it at
   # the keyboard; between the ask and the run it can still go, and a chained ask never
   # degrades to a fresh leg — the leg ends by name, the exit rule brings the box back, and
   # the parent gets "no RESULT" off the record's own absence.
@@ -2171,7 +2171,7 @@ exit_rule() { # reason, terminal phase (done|failed)
     # EM is not standing: the reopen line is printed but never typed — the session
     # must not start on a box that cannot serve it. The operator presses it by hand
     # when the box is up, which is the one thing the typed Enter cannot know.
-    # C11: the message rides the file whether or not the line is typed — the bare resume
+    # The message rides the file whether or not the line is typed — the bare resume
     # pressed by hand injects it too. The latch applies here as in sm_reopen: a line
     # already typed has already carried its message.
     [ -n "$(st parent.resume_typed)" ] || write_return_msg
@@ -2604,7 +2604,7 @@ swap_preflight() { # the verb being resolved, for the log
   return 1
 }
 
-# The drain wait (C10), at both EM-stop seams: SM is dead, nothing has moved, and the engine
+# The drain wait, at both EM-stop seams: SM is dead, nothing has moved, and the engine
 # stands idle here so its background writer finishes the last turns' restore points before the
 # stop's SIGINT has to write them. The knob and the mechanism are named at
 # STOP_DRAIN_S. 0 turns it off; a value that is not a plain integer says so and waits nothing —
@@ -2616,7 +2616,7 @@ drain_wait() {
       log "  drain wait: STOP_DRAIN_S='${STOP_DRAIN_S}' is not a plain integer — no wait"
       return 0 ;;
   esac
-  log "  drain wait ${STOP_DRAIN_S}s — the engine stands idle so the last turns' restore points reach the SSD before the stop's SIGINT (C10)"
+  log "  drain wait ${STOP_DRAIN_S}s — the engine stands idle so the last turns' restore points reach the SSD before the stop's SIGINT"
   sleep "$STOP_DRAIN_S"
 }
 
@@ -2635,7 +2635,7 @@ run_restart_leg() {
   # same rule `restore_em` applies is applied here, before the verb rather than after.
   swap_preflight restart || return 1
 
-  # The drain wait (C10): SM is dead and the engine stands — idle here, before its first
+  # The drain wait: SM is dead and the engine stands — idle here, before its first
   # verb, so the cache flush is the engine's own work and not the stop's last resort.
   drain_wait
 
@@ -3390,7 +3390,7 @@ cmd_unhold() {
 cmd_ask() {
   WHO="ask"
   local dry=0 print_out=0 role=reviewer task="" repo="$PWD" deadline="" temp="" session="${PI_SESSION_ID:-}" ed_contract="" ed_ctl=""
-  # C14 T2: the chain the leg RESUMES (--sd-session), and the session file the guard
+  # The chain the leg RESUMES (--sd-session), and the session file the guard
   # resolved it to — a global, not a local, because chain_guard (a function) sets it.
   local sd_session=""
   sd_session_file=""
@@ -3442,7 +3442,7 @@ cmd_ask() {
           --temp) temp="$1" ;;
           --mode) mode="$1" ;;
           --session) session="$1" ;;
-          # C14 T2: the chain id this leg resumes — the SD session a prior leg stamped.
+          # The chain id this leg resumes — the SD session a prior leg stamped.
           --sd-session) sd_session="$1" ;;
           # The provider each leg resolves its declaration through, and the id the
           # delegate leg asks for. Validated against the declaration file below, before
@@ -3676,7 +3676,7 @@ cmd_ask() {
   # drives. The accept line, the `legs` line and every later verb now read one value.
   em_host="$HOST"; em_port="$PORT"
 
-  # C14 T2: the chain guard. `--sd-session` declares the leg RESUMES a session a prior
+  # The chain guard. `--sd-session` declares the leg RESUMES a session a prior
   # leg stamped; the guard answers at the keyboard — before the held check, before the
   # gates, before anything is written or probed — and refuses the chain by name when any
   # fact of it disagrees with the call. It runs on the dry run too: a fact about the call
@@ -3951,7 +3951,7 @@ cmd_ask() {
   if [ "$mode" = forward ]; then
     resume_preview="pibar main 'Read the delegate RESULT …'   # a NEW session on the main leg"
   elif [ -n "$session" ]; then
-    # C11: the resume line is bare — the message rides state/return/msg.<sid> for
+    # The resume line is bare — the message rides state/return/msg.<sid> for
     # pibar-return.js, injected ~3s after the resumed session starts.
     resume_preview="pi --session $session   # the parent resumed on the main leg — the message rides state/return/msg.$session"
   else
@@ -4212,7 +4212,7 @@ sd_target_preview() {
   printf '%s' "$target"
 }
 
-# The chain guard (C14 T2). `--sd-session <id>` declares that this leg RESUMES the SD
+# The chain guard. `--sd-session <id>` declares that this leg RESUMES the SD
 # session a prior leg stamped — the ED warm-prefills across the round boundary instead
 # of every round being fresh-and-cold. The guard answers at the keyboard, before
 # anything is written or probed, and refuses the chain by name when any fact of it
@@ -4346,7 +4346,7 @@ leg_preflight() { # role, body file, handoff file, [chain session id]
     log "  a leg with no finish tool has no way to hand a RESULT back, so the fork has nothing to read"
     return 8
   fi
-  # C14 T2: a chained leg's brief rides a file for pibar-return.js to inject, so the
+  # A chained leg's brief rides a file for pibar-return.js to inject, so the
   # resume line loads it by explicit -e path — a missing one is a leg that never hears
   # its brief, and the ask says so before the box moves.
   if [ -n "$chain" ] && [ ! -f "$RETURN_EXT" ]; then
@@ -5012,9 +5012,8 @@ usage() {
   # THE RANGE IS THE HEADER. A line added to the block above moves the last line of the verb
   # list, and `pibar help` then stops mid-sentence with no error anywhere — the cut is what
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
-  # Restated for C14 T2: the CHAINING paragraph grew the block by nine lines, moving the
-  # pin ("the id the engine actually served") from 75 to 84. Restated for C27: the prune
-  # verb line grew the block by one, moving the pin from 84 to 85.
+  # Restated whenever the header block grows — the pin ("the id the engine actually
+  # served") moves with the last line, and this number is the restatement.
   sed -n '4,85p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
@@ -5040,12 +5039,12 @@ Seams and defaults:
   PIBAR_VERIFY_S=$VERIFY_S  the guard's check on the port after a terminal \`done\`
   PIBAR_DELEGATOR=$DELEGATOR  the role profiles the leg's surface is read from
   PIBAR_FINISH_EXT=$FINISH_EXT  the extension that gives the leg its finish tool
-  PIBAR_RETURN_EXT=$RETURN_EXT  the extension a chained leg's resume loads by -e path, so the brief rides a file (C14 T2)
-  PIBAR_STOP_EXT=$STOP_EXT  the polite self-stop agent SD's line also loads by -e path (C25)
+  PIBAR_RETURN_EXT=$RETURN_EXT  the extension a chained leg's resume loads by -e path, so the brief rides a file
+  PIBAR_STOP_EXT=$STOP_EXT  the polite self-stop agent SD's line also loads by -e path
   PIBAR_SD_WINDOW=$SD_WINDOW  the SD session's name prefix (the session is <prefix>-<id>)
   PIBAR_SD_START_S=$SD_START_S  how long the pane may stay a shell before the leg is called never-started
   PIBAR_SD_WARN_S=$SD_WARN_S  how long before the leg's deadline to warn in-pane
-  PIBAR_SD_EXIT_S=$SD_EXIT_S  how long after its RESULT the leg's pi may still take to depart before the swap stops the engine under it (C25)
+  PIBAR_SD_EXIT_S=$SD_EXIT_S  how long after its RESULT the leg's pi may still take to depart before the swap stops the engine under it
   PIBAR_SM_REOPEN_S=$SM_REOPEN_S  how long the reopen waits for the window to walk back to a shell before the line is shown instead of typed
 TXT
 }

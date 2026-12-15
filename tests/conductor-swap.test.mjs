@@ -61,7 +61,7 @@ test("the resume line carries no loadout flag: the head is fixed in the payload,
   const r = await pibar(["ask", "--dry-run"], { env: { PI_SESSION_FILE: file } });
   assert.equal(r.status, 0, r.stderr);
   const log = readLog(requestId(r.stdout), true);
-  // C11: the preview shows the BARE resume — the message rides state/return/msg.<sid>
+  // The preview shows the BARE resume — the message rides state/return/msg.<sid>
   // (pibar-return.js injects it ~3s after the resumed session starts), not the line.
   assert.match(log, /RESUME  pi --session sess-parent-1   # the parent resumed on the main leg — the message rides state\/return\/msg\.sess-parent-1/);
   assert.doesNotMatch(log, /RESUME  pi --session sess-parent-1 --tools/);
@@ -140,8 +140,8 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   const again = await pibar(["restore"], { env: { FAKE_PANE_CMD: "zsh" } });
   assert.equal(again.status, 0);
   // The message on a leg that never ran names NO RESULT — there is no file to read, and
-  // a pointer at a missing artifact sends the returning session hunting for one. C11:
-  // the typed line is BARE, so the message rides the file the agent is keyed on.
+  // a pointer at a missing artifact sends the returning session hunting for one. The
+  // typed line is BARE, so the message rides the file the agent is keyed on.
   const msgFile = join(home, "state", "return", "msg.sess-parent-1");
   assert.ok(existsSync(msgFile), "the bare comeback's message rides the file, not the line");
   const msg = readFileSync(msgFile, "utf8");
@@ -149,7 +149,7 @@ test("SM is closed before the leg, reopened after EM is restored — typed, Ente
   assert.doesNotMatch(msg, /Read the delegate RESULT/);
 });
 
-// THE GESTURE ONLY LANDS ON A PANE THAT IS LISTENING (PM3). Two states stop a
+// THE GESTURE ONLY LANDS ON A PANE THAT IS LISTENING. Two states stop a
 // `send-keys` from reaching pi, and `pane_current_command` — the only thing the close
 // watched — answers `node` in both (measured: a copy-mode pane reports the command of
 // the program under it, unchanged). The one that bit the box is tmux copy-mode: with
@@ -411,7 +411,7 @@ test("a registered stop agent closes SM with no keystroke, and the stop files di
   }
 });
 
-test("the drain wait stands the engine idle between SM's close and the stop verb (C10)", async () => {
+test("the drain wait stands the engine idle between SM's close and the stop verb", async () => {
   // The knob the 144115 return asked for: SM dead, the engine standing idle while its
   // background writer flushes the last turns' restore points, and only then the SIGINT.
   const asked = await pibar(["ask"]);
@@ -432,7 +432,7 @@ test("the drain wait stands the engine idle between SM's close and the stop verb
   assert.equal(readState(id).phase, "done", "the wait did not break the leg");
 });
 
-test("a leading-zero wait is a plain integer and sleeps — only exactly 0 is off (C10)", async () => {
+test("a leading-zero wait is a plain integer and sleeps — only exactly 0 is off", async () => {
   // The pin: the off case is `0)`, not `0*`, so `00` — leading zero, not
   // exactly 0 — falls to the sleep. `00` exercises the same case edge as `07`
   // without paying a 7-second wait: sleep 00 is 0 seconds.

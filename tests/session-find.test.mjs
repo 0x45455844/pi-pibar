@@ -1,5 +1,5 @@
 /**
- * C14 T1 — find-session: WHERE the leg's session is, by the name the launch line gave it.
+ * find-session: WHERE the leg's session is, by the name the launch line gave it.
  *
  * The chain id is the SD session's own id: a later round resumes the session the first
  * one ran so the engine warm-prefills across the round boundary. pi assigns the id

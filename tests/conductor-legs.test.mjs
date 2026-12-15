@@ -87,7 +87,7 @@ test("the leg's argv is the profile's surface on the leg's model — never the p
   assert.ok(argv.some((a) => a.endsWith("/fake/session-runaway-guard.ts")),
     "the profile's own extensions must reach the leg");
   assert.ok(argv.some((a) => /extensions\/pibar-finish\.js$/.test(a)),
-    "the finish extension must be loaded by --extension, not by settings.json (T5)");
+    "the finish extension must be loaded by --extension, not by settings.json");
   assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], join(root, "reviewer-prompt.md"));
 
   // The RESULT path travels on the command line: the pane's environment is whatever
@@ -125,7 +125,7 @@ test("a finished leg with a valid RESULT forwards a NEW session on the main leg"
   // provider and model are whatever the port is standing on when Enter is pressed.
   assert.match(log, /RESUME  pibar main .*Read the delegate RESULT at/);
   assert.match(callsText(), new RegExp(`send-keys -t pi:@1 -l pibar main .*Read the delegate RESULT at ${state.result.path}`));
-  // C11: forward opens a FRESH session — the message is the session's first prompt,
+  // Forward opens a FRESH session — the message is the session's first prompt,
   // not a resume's injected one; there is no parent sid to key a msg file on.
   assert.equal(existsSync(join(home, "state", "return")), false,
     "a forward leg writes no return-message file");
@@ -143,7 +143,7 @@ test("a finished leg returns the parent when the request did not ask to go forwa
   assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
 });
 
-// ------------------------------------------------------------- the chain id (C14 T1)
+// ------------------------------------------------------------- the chain id
 
 test("the leg's session is named in the record — sd.session_id, the chain id", async () => {
   // A later round resumes THIS session (`pi --session <id>`) instead of launching a fresh
@@ -284,10 +284,10 @@ test("a closed SD window ends the leg — it does not run the leg out to its dea
   assert.ok(!callsText().includes("kill-pane"), "nothing to kill — the window is already gone");
 });
 
-// ------------------------------------------------------------ the polite wait (C25)
+// ------------------------------------------------------------ the polite wait
 
 test("the leg's line carries the stop agent and the conductor's home", async () => {
-  // C25: SD's departure rides the same stop protocol SM's does — the agent loads by
+  // SD's departure rides the same stop protocol SM's does — the agent loads by
   // explicit -e path (--no-extensions drops discovery, never -e), and PIBAR_HOME
   // rides the env so the agent's stop dir is THIS conductor's state tree, not the
   // default the extension would otherwise derive.
@@ -303,7 +303,7 @@ test("the leg's line carries the stop agent and the conductor's home", async () 
     `the leg's process got the conductor's home — the stop agent's dir is this conductor's: ${envLines.join(", ")}`);
 });
 
-test("the engine waits for the departure: the restore comes after the pane walk, not after the file (C25)", async () => {
+test("the engine waits for the departure: the restore comes after the pane walk, not after the file", async () => {
   // RESULT landing is not departure: `finish`'s shutdown is deferred until the turn
   // settles, and the turn may still need the engine (measured: r-2026-12-15-144524 —
   // ED stopped under a delegate at CH99.2%, the pane showed ECONNREFUSED retries, and
@@ -336,11 +336,11 @@ test("the engine waits for the departure: the restore comes after the pane walk,
   assert.equal(served(), EM);
 });
 
-test("a delegate that will not depart: the wait spends its bound and the swap proceeds anyway (C25)", async () => {
+test("a delegate that will not depart: the wait spends its bound and the swap proceeds anyway", async () => {
   // The bound is a NAME, not a gate: the RESULT is the verdict, and a standing
   // delegate must not strand the box. The pane never walks back; the wait names the
   // delegate and the exit rule restores EM as always — the resume line is shown,
-  // not typed, because the pane is not a shell (the C11 discipline, unchanged).
+  // not typed, because the pane is not a shell (the bare-resume discipline, unchanged).
   paneSeq("pi", "zsh", "pi"); // sticky pi after the close: the delegate never leaves
   const id = requestId((await pibar(["ask"])).stdout);
   const started = Date.now();
@@ -356,7 +356,7 @@ test("a delegate that will not depart: the wait spends its bound and the swap pr
   assert.equal(served(), EM, "EM is back on the main leg even under a standing delegate");
 });
 
-// ------------------------------------------------------------ the chain (C14 T2)
+// ------------------------------------------------------------ the chain
 
 /** A record that STAMPS the chain id the way a prior leg's run writer would: the base
  *  carries the request's own fields, the run facts carry the sd.* stamp. The guard reads
@@ -484,10 +484,10 @@ test("a chain whose profile moved since birth is refused — the head would rend
 });
 
 test("the chain: R2 resumes R1's session — the line is bare, the brief rides the file", async () => {
-  // The end-to-end proof of the T1→T2 loop: leg 1 stamps the chain id off the session
-  // file the fake pi wrote; leg 2's ask resumes THAT id, and the guard reads leg 1's
-  // record. What the pane runs is a bare `pi --session <sid>` — no name, no engine flags,
-  // no message on the line (C11) — the brief rides state/return/msg.<sid> for
+  // The end-to-end proof of the chain — stamp, then resume: leg 1 stamps the chain id
+  // off the session file the fake pi wrote; leg 2's ask resumes THAT id, and the guard
+  // reads leg 1's record. What the pane runs is a bare `pi --session <sid>` — no name, no engine flags,
+  // no message on the line — the brief rides state/return/msg.<sid> for
   // pibar-return.js, loaded by the line's explicit -e path, and the record names the
   // session it resumed, not a new one.
   const agentDir = join(root, `agent-chain-e2e-${bumpTick()}`);
@@ -520,7 +520,7 @@ test("the chain: R2 resumes R1's session — the line is bare, the brief rides t
   // The argv is a BARE resume: the session id, the conductor's flags, the profile's
   // surface, the return extension by explicit path — and nothing else. No --name (the
   // session keeps its birth name), no --provider/--model (pi restores the birth engine;
-  // a flag would override the restore), and no message on the line (C11).
+  // a flag would override the restore), and no message on the line.
   const argv = piArgv();
   assert.equal(argv[argv.indexOf("--session") + 1], sid, "the line resumes the chain id");
   assert.ok(!argv.includes("--name"), "no --name: the session keeps its birth name");
@@ -531,7 +531,7 @@ test("the chain: R2 resumes R1's session — the line is bare, the brief rides t
   assert.ok(argv.some((a, i) => a === "-e" && /extensions\/pibar-return\.js$/.test(argv[i + 1] || "")),
     `the return extension rides by explicit -e path: ${argv.join(" ")}`);
   assert.ok(argv.some((a, i) => a === "-e" && /extensions\/pibar-stop\.js$/.test(argv[i + 1] || "")),
-    `the stop agent rides the chained line by explicit -e path too (C25): ${argv.join(" ")}`);
+    `the stop agent rides the chained line by explicit -e path too: ${argv.join(" ")}`);
   assert.ok(argv.includes("--tools"), "the profile's surface still rides");
   assert.ok(!argv.some((a) => a.startsWith("Read ")), "the brief does not ride the line");
 

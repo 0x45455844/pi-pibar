@@ -1,5 +1,5 @@
 /**
- * The leg's policy source, pinned at its own home (T5).
+ * The leg's policy source, pinned at its own home.
  *
  * Every case in the conductor shards runs against a FIXTURE profile: `PIBAR_DELEGATOR`
  * is set in the suite env on purpose, so no case can read the operator's own config.
@@ -100,7 +100,7 @@ test("the reviewer leg's surface is the review allowlist, not whatever the box d
 });
 
 test("profile.py tools answers the allowlist the chain guard compares — extras merged by argv's own rule", () => {
-  // C14 T2: the guard compares what a resumed session DECLARED (`session.py tools`) against
+  // The guard compares what a resumed session DECLARED (`session.py tools`) against
   // what the CURRENT profile names. The two lists must name one surface in one order, so
   // `tools` merges --extra-tool by the same rule `argv` does — a second opinion about one
   // list is how the guard and the launch line would drift apart.

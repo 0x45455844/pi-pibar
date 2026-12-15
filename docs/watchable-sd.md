@@ -50,7 +50,7 @@ with. Deadline stays the conductor's job either way: warn in-pane
 forward SM; none/invalid → relaunch the *parent* (`pi --session <id>`, id from
 the handoff front matter) — it wrote the task, it triages.
 
-## RESULT landing is not departure (C25)
+## RESULT landing is not departure
 
 `finish` writes the file and calls pi's shutdown — and an interactive pi defers
 that shutdown until the turn settles, so the delegate's turn runs ON, and may

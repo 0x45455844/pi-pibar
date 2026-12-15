@@ -160,7 +160,7 @@ test("the resume line never comes out blank, and restore does not rewrite histor
   assert.equal((await pibar(["run", id])).status, 0);
   assert.match(readLog(id), /RESUME  pi --continue/);
   assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --continue/);
-  // C11: --continue has no session id to key a msg file on, so it KEEPS the message
+  // --continue has no session id to key a msg file on, so it KEEPS the message
   // form — the message rides the line — and no return-message file is written.
   assert.match(callsText(), /tmux send-keys -t pi:@1 -l pi --continue .*delegate.*RESULT/,
     "the --continue form carries the message on the line");
@@ -388,7 +388,7 @@ test("one field, one writer: a write names who is writing, and the record refuse
   assert.equal(unowned.status, 2, unowned.stderr);
   assert.match(unowned.stderr, /no writer owns parent\.session_id/);
 
-  // T3: `run` owns the RESULT columns because the DELEGATE WRITES THE FILE and `run`
+  // `run` owns the RESULT columns because the DELEGATE WRITES THE FILE and `run`
   // writes the RECORD — and the most specific owner still wins inside the subtree, or
   // the fork could overwrite the reason the box exited.
   assert.equal(stateRun(["set", f, "--as", "run", "result.verdict=VERDICT: safe",

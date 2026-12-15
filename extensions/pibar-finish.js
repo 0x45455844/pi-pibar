@@ -1,5 +1,5 @@
 /**
- * finish — the delegate's own "I am done" tool (spike P3, T3).
+ * finish — the delegate's own "I am done" tool.
  *
  * SD is interactive in a tmux window, not `pi -p`, so nothing in the launch tells the
  * conductor when the work is over. This tool is what ends the leg: the delegate calls

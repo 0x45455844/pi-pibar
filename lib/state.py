@@ -53,7 +53,7 @@ Reads (no writer, no lock, no wait):
   state.py find-session-record DIR --session SID
                          the request id whose RUN facts stamped sd.session_id=SID
                          (newest wins — a chained leg re-stamps the same id); exit 1
-                         with nothing on stdout when no record carries it (C14 T2)
+                         with nothing on stdout when no record carries it
 
 Values are coerced to int or float when their OWN TEXT round-trips (`3600` yes; `007`, `1e5`,
 `true` no, because they print back as something else), so a phase timestamp stays a number in
@@ -808,7 +808,7 @@ def main(argv):
         return 0
 
     if cmd == "find-session-record":
-        # C14 T2: WHERE the chain id was stamped — the request whose RUN facts carry
+        # WHERE the chain id was stamped — the request whose RUN facts carry
         # `sd.session_id=<sid>`. The scan is the run facts and nothing else: the `sd.`
         # subtree is the run writer's, so a stamp can only come from there, and the
         # base never carries it (ask writes no sd.*). A chained leg re-stamps the SAME

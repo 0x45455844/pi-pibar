@@ -134,7 +134,7 @@ test("a row declaring a key outside {family, tier, model_tiers} is refused, nami
   assert.match(r.stderr, /declares a key outside \{family, tier, model_tiers\}: cache/, r.stderr);
 });
 
-// ── pair tiers (C14 T2): tier is a fact about the PAIR, not the provider ───────
+// ── pair tiers: tier is a fact about the PAIR, not the provider ───────
 
 const resolvePair = (provider, model, { file } = {}) => {
   const args = ["resolve", "--provider", provider, "--model", model];

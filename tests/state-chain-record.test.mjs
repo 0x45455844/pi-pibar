@@ -1,5 +1,5 @@
 /**
- * C14 T2 — WHERE the chain id was stamped: `state.py find-session-record`.
+ * WHERE the chain id was stamped: `state.py find-session-record`.
  *
  * The chain guard reads a prior leg's record to judge a `--sd-session` ask, and the
  * lookup is the record's own reader's business: the scan is the RUN facts and nothing

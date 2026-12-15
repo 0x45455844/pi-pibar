@@ -9,7 +9,7 @@
   find-session --name NAME [--since EPOCH_US] [--root DIR]
                                       WHERE the leg's session is — the file whose header
                                       carries the id, found by the display name the launch
-                                      line gave it (C14 T1: the chain id a later ask
+                                      line gave it (the chain id a later ask
                                       resumes with `--sd-session`)
 
 WHY `tools` IS AN INSPECTOR AND NOT A FLAG. pi rebuilds the system prompt for every
@@ -49,7 +49,7 @@ warm-prefilled across the round boundary. The two seams do not overlap (a return
 the delegate's RESULT, a brief names the job), so pointing either command at the wrong file
 is an honest "holds no … line", never a guess.
 
-`find-session` answers WHERE, not whether (C14 T1). The chain id is the SD session's own
+`find-session` answers WHERE, not whether. The chain id is the SD session's own
 id: a later round resumes the session the first one ran (`pi --session <id>`) so the engine
 warm-prefills across the round boundary instead of every round being fresh-and-cold — and
 the conductor learns the id from the session FILE, because the launch line names the session
@@ -82,7 +82,7 @@ import sys
 # A return line is the seam — the request that follows it is the one the gate is about.
 RETURN_MARKS = ("Read the delegate RESULT at", "The delegate leg left no RESULT")
 
-# The brief a chained leg answers, injected after the resume (C14 T2): the conductor types
+# The brief a chained leg answers, injected after the resume: the conductor types
 # the SAME sentence on both rungs, and on the chained rung it rides state/return/msg.<sid>
 # for pibar-return.js. The handoff path between "Read" and the mark moves per request; the
 # closing sentence is the conductor's one brief_msg tail, so the mark is that tail. The

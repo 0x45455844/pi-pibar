@@ -1,5 +1,5 @@
 /**
- * pibar-return — the warm-return injector (C11), pinned at the factory.
+ * pibar-return — the warm-return injector, pinned at the factory.
  *
  * The two files under state/return/ are the whole contract, so the suite drives
  * `createReturnAgent` directly with injected clock and send seams: what the agent

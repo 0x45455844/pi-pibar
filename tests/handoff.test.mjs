@@ -377,7 +377,7 @@ test("a decimal measurement is a number too", () => {
 });
 
 test("a tilde means approximately, not not measured", () => {
-  // P3-1: `~` sat in the lookbehind class, so the shape this house writes its measured
+  // Pinned: `~` sat in the lookbehind class, so the shape this house writes its measured
   // prose IN (`~176 tok/s`, `~1800 s`) was invisible to the rule the protocol calls the
   // highest-value one — a §2 of tilde-numbers walked through it clean.
   for (const line of ["- The ceiling is ~176 tok/s", "- The wait is ~20% longer",

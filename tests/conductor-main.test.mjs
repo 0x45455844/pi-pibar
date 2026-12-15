@@ -49,7 +49,7 @@ test("the record carries the declaration: a retry from a bare env proceeds and n
     "a record that names the session must not fall to --continue");
 });
 
-// ------------------------------------------------- the bare comeback (C11)
+// ------------------------------------------------- the bare comeback
 //
 // The cold class is the message-carrying resume: `pi --session <id> 'msg'` renders its
 // history unlike the birth process's live streaming, and the bare resume is warm. So
@@ -59,13 +59,13 @@ test("the record carries the declaration: a retry from a bare env proceeds and n
 // is pinned in pibar-return-agent.test.mjs; this pins the conductor's half: the line,
 // the file, and the log that names both.
 
-test("the comeback is bare and the message rides state/return/msg.<sid> (C11)", async () => {
+test("the comeback is bare and the message rides state/return/msg.<sid>", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   assert.equal((await pibar(["run", id])).status, 0);
 
   // The typed line carries NO message: exact, to the end of the line.
   assert.match(callsText(), /^tmux send-keys -t pi:@1 -l pi --session sess-parent-1$/m,
-    "the comeback is BARE — a message on the line is the cold class C11 removed");
+    "the comeback is BARE — a message on the line is the cold class the bare resume removed");
   assert.match(readLog(id), /RESUME  pi --session sess-parent-1   # mode=/);
 
   // The message is on disk, keyed by the recorded parent session. A leg that never

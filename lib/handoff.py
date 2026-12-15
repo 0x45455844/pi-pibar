@@ -140,7 +140,7 @@ def gate_path(match):
 # re-armed the whole run). Match the run once, look at the one character after it: linear
 # on every input, and the same rule.
 #
-# `~` is NOT in the lookbehind class, and that is P3-1: a tilde in front of a number means
+# `~` is NOT in the lookbehind class, and that is the point: a tilde in front of a number means
 # approximately, and this house writes its measured prose exactly that way (`~176 tok/s`,
 # `~1800 s`), so keeping `~` out hid every approximate measurement from the highest-value
 # rule in the protocol. Paths are safe: a `file:line` is scrubbed before this runs, and a

@@ -1,5 +1,5 @@
 <!-- budget: ≤ 225 lines / 17 KB — the vocabulary home: read whole by anyone naming, renaming,
-     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 200 / 14.8 KB
+     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 209 / 15.6 KB
      → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Glossary — pibar's words, named once
@@ -109,6 +109,14 @@ record, never the box (ruling 16, `transition.md`).
   request after the last return came back with cached ≥ N (verdict warm/cold). A gate as a
   number, not a story. The chain's sibling is **chain-warm**: the same verdict on the first
   request after the injected brief — the round boundary's warmth, as a number.
+- **chaining** — a leg that RESUMES the SD session a prior leg stamped (`--sd-session ID`)
+  instead of launching a fresh one, so the ED warm-prefills across the round boundary. A
+  **chained leg**'s line is the **return** entry's bare resume — the brief rides
+  `state/return/msg.<sid>` for pibar-return.js to inject. A tier-3 privilege: the resolved
+  ED pair must declare tier 3, and the **chain guard** answers at the keyboard — record,
+  role, engine pair, session file, declared surface — refusing a chain whose facts
+  disagree with the call. A chained ask never degrades to a fresh leg; the chain's warmth
+  verdict is **chain-warm**, the warm-return gate's sibling.
 - **restore** — three senses, each named where it appears: (1) unqualified, the EXIT RULE's EM
   restoration (`pibar restore`, `restore_em*`); (2) weights restore — the engine restoring
   weights on the next request after a release, always written "restore on request"; (3)

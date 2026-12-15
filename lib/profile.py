@@ -121,7 +121,7 @@ def main(argv):
     if cmd == "tools":
         # The allowlist alone, extras merged by the SAME rule `argv` merges them by —
         # a second opinion about one list is how the two answers drift. The chain
-        # guard (C14 T2) compares it against what a resumed session's transcript
+        # guard compares it against what a resumed session's transcript
         # DECLARED (`session.py tools`), so the two name one surface in one order.
         tools = [str(t) for t in prof.get("tools") or []]
         while True:

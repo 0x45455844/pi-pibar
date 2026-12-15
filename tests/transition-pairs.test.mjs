@@ -107,7 +107,7 @@ test("a `stop` leg stops EM, runs on ED's own triple, and restores EM — verb f
   assert.match(log, /RESUME  pi --session sess-parent-1/);
 });
 
-test("the drain wait stands before the stop leg's EM stop, and changes no verb (C10)", async () => {
+test("the drain wait stands before the stop leg's EM stop, and changes no verb", async () => {
   // The same knob as the conductor suite's case, on the `stop` transition's seam: SM dead,
   // the engine idle while the background writer flushes, then the SIGINT — and the leg's
   // verbs byte-identical to the pin above.
@@ -180,7 +180,7 @@ test("cold-start: a `stop` leg against a dead ED books the contract — EM stops
   assert.equal(base.engine.em.transition, "stop");
   assert.equal(base.engine.ed.contract, "cold-start", "the record does not name the contract");
   assert.match(readLog(id), /booking under the cold-start contract/);
-  // P1-F1/P1-F3 pins: the ACCEPT line names ED's OWN triple (not the box's
+  // The cold-start pins: the ACCEPT line names ED's OWN triple (not the box's
   // socket), and the plan names the cold-start — not "wait for the owner".
   assert.match(readLog(id), new RegExp(`ACCEPT  leg=ED .*port=${edLocalPort}`),
     "the contract ACCEPT line printed the box's socket, not ED's triple");

@@ -1,5 +1,5 @@
 /**
- * The RESULT boundary (T3): one shape rule, and the two hands that ask it.
+ * The RESULT boundary: one shape rule, and the two hands that ask it.
  *
  * `lib/result.py` owns the shape; `extensions/pibar-finish.js` asks it IN TURN, while
  * the delegate engine is warm and a refused RESULT costs one turn to fix; `pibar run`
