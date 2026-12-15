@@ -224,3 +224,125 @@ test("a PATH with XML metacharacters still yields a plist launchd can parse", as
 // the label prune's own: TERMINALITY plus LIVENESS, never an age, because an age deletes the
 // leg you are arguing with and keeps the one still writing. The RESULT `.md` is never a
 // target: a prune that can eat it is a prune that can lose a review.
+
+// ---------------------------------------------------------- the stop-dir sweep
+// `state/stop/` accumulates: every pi session registers `agent.<sid>` at
+// session_start and nothing ever removed it. The sweep rides `pibar prune`, and
+// the witness is the registration's OWN pid — never an age — with the request's
+// own RECORD as the witness for the one file that could still act. These cases
+// pin both halves: what a dead sid gives back, and what it never gives back.
+
+import { mkdirSync } from "node:fs";
+
+const stopDirOf = () => join(home, "state", "stop");
+const stopWrite = (name, text) => {
+  mkdirSync(stopDirOf(), { recursive: true });
+  writeFileSync(join(stopDirOf(), name), text);
+};
+
+test("the sweep takes a dead sid's registration and its terminal request, and keeps the receipts", async () => {
+  const dead = await deadPid();
+  writeState("r-2026-12-16-000001", { phase: "done" });
+  stopWrite("agent.dead-sid", `{"pid":${dead}}\n`);
+  stopWrite("request.dead-sid", '{"id":"r-2026-12-16-000001","wait_s":120}\n');
+  stopWrite("request.dead-sid.consumed", '{"id":"r-2026-12-16-000001","wait_s":120}\n');
+  stopWrite("draft.dead-sid.restored", "half a thought\n");
+  stopWrite("response.dead-sid", '{"state":"stopped","request_id":"r-2026-12-16-000001"}\n');
+
+  const r = await pibar(["prune"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(join(stopDirOf(), "agent.dead-sid")), "the dead registration goes");
+  assert.ok(!existsSync(join(stopDirOf(), "request.dead-sid")), "the dead letter goes once its record is terminal");
+  assert.ok(existsSync(join(stopDirOf(), "request.dead-sid.consumed")),
+    "the receipt of a request that fired survives — .consumed is not the accumulator");
+  assert.ok(existsSync(join(stopDirOf(), "draft.dead-sid.restored")),
+    "a draft is user content — the RESULT .md doctrine, a prune never eats it");
+  assert.ok(existsSync(join(stopDirOf(), "response.dead-sid")),
+    "the observation of a leg that died before its cleanup survives as evidence");
+  assert.match(r.stdout, /removed \S*agent\.dead-sid/);
+  assert.match(r.stdout, /removed \S*request\.dead-sid \(request done is terminal\)/);
+  assert.match(r.stdout, /stop-dir file\(s\) removed/);
+});
+
+test("a dead sid's request survives while its record reads non-terminal — the stop phase is the parent dying BY DESIGN", async () => {
+  const dead = await deadPid();
+  writeState("r-2026-12-16-000002", { phase: "running" });
+  stopWrite("agent.in-flight", `{"pid":${dead}}\n`);
+  stopWrite("request.in-flight", '{"id":"r-2026-12-16-000002","wait_s":120}\n');
+
+  const r = await pibar(["prune"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(join(stopDirOf(), "agent.in-flight")), "the registration is inert clutter whatever the phase");
+  assert.ok(existsSync(join(stopDirOf(), "request.in-flight")),
+    "pid-dead cannot tell a mid-stop-phase request from a gone-for-good one — the record is the witness");
+  assert.match(r.stdout, /keeping \S*request\.in-flight: its request reads no terminal record/);
+});
+
+test("a request naming no record stays — no fact, no deletion", async () => {
+  const dead = await deadPid();
+  stopWrite("agent.orphan-request", `{"pid":${dead}}\n`);
+  stopWrite("request.orphan-request", '{"id":"r-2026-12-16-999999","wait_s":120}\n');
+
+  const r = await pibar(["prune"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(join(stopDirOf(), "agent.orphan-request")));
+  assert.ok(existsSync(join(stopDirOf(), "request.orphan-request")),
+    "a request whose record was never written names no leg — the sweep keeps what it cannot judge");
+  assert.match(r.stdout, /keeping \S*request\.orphan-request/);
+});
+
+test("a live sid keeps everything keyed to it, even a request whose record is terminal", async () => {
+  const child = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+  child.unref();
+  try {
+    writeState("r-2026-12-16-000003", { phase: "done" });
+    stopWrite("agent.lives-sid", `{"pid":${child.pid}}\n`);
+    stopWrite("request.lives-sid", '{"id":"r-2026-12-16-000003","wait_s":120}\n');
+    stopWrite("draft.lives-sid", "unsent work\n");
+
+    const r = await pibar(["prune"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(existsSync(join(stopDirOf(), "agent.lives-sid")), "the pid is alive — the registration is a fact, not clutter");
+    assert.ok(existsSync(join(stopDirOf(), "request.lives-sid")),
+      "the pid gate comes first: a live session's files are protocol, whatever its records read");
+    assert.ok(existsSync(join(stopDirOf(), "draft.lives-sid")));
+    assert.match(r.stdout, /keeping \S*agent\.lives-sid: pid \d+ is alive/);
+  } finally {
+    child.kill();
+  }
+});
+
+test("a registration with no readable pid is kept and named, and a request with no agent file is never visited", async () => {
+  stopWrite("agent.corrupt", "not json at all\n");
+  stopWrite("request.no-anchor", '{"id":"r-2026-12-16-000004","wait_s":120}\n');
+
+  const r = await pibar(["prune"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(existsSync(join(stopDirOf(), "agent.corrupt")), "no pid means no fact means no deletion");
+  assert.match(r.stdout, /keeping \S*agent\.corrupt: no pid to witness/);
+  assert.ok(existsSync(join(stopDirOf(), "request.no-anchor")),
+    "the registration is the anchor: a request with none is out of the sweep's sight, not its sentence");
+});
+
+test("the sweep's dry run names every file and deletes nothing, and the writer-dead temps go", async () => {
+  const dead = await deadPid();
+  const child = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+  child.unref();
+  try {
+    stopWrite("agent.dry-sid", `{"pid":${dead}}\n`);
+    stopWrite("request.dry-sid.writing-999999", '{"pid":1}\n'); // a temp whose writer is dead
+    stopWrite(`agent.dry-sid.writing-${child.pid}`, '{"pid":1}\n'); // a temp a LIVE writer may still rename
+    stopWrite("agent.live-writer", `{"pid":${child.pid}}\n`);
+
+    const r = await pibar(["prune", "--dry-run"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(existsSync(join(stopDirOf(), "agent.dry-sid")), "dry run deletes nothing");
+    assert.ok(existsSync(join(stopDirOf(), "agent.dry-sid.writing-" + child.pid)));
+    assert.match(r.stdout, /would remove \S*agent\.dry-sid\b/);
+    assert.match(r.stdout, /would remove \S*request\.dry-sid\.writing-999999 \(writer 999999 is dead\)/);
+    assert.match(r.stdout, /keeping \S*agent\.dry-sid\.writing-\d+: pid \d+ is alive/);
+    assert.match(r.stdout, /nothing was deleted/);
+  } finally {
+    child.kill();
+  }
+});
