@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 62 / 3.6 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 81 / 4.8 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # SD is watched, not headless
 
@@ -49,6 +49,25 @@ with. Deadline stays the conductor's job either way: warn in-pane
 **SM's return is driven by RESULT, not by how SD ended**: valid RESULT → new
 forward SM; none/invalid → relaunch the *parent* (`pi --session <id>`, id from
 the handoff front matter) — it wrote the task, it triages.
+
+## RESULT landing is not departure (C25)
+
+`finish` writes the file and calls pi's shutdown — and an interactive pi defers
+that shutdown until the turn settles, so the delegate's turn runs ON, and may
+still need the engine (a closing generation, a compaction at a full context).
+Measured: the exit rule stopped ED under a delegate still mid-turn
+(r-2026-12-15-144524, CH99.2%) and SD's pane showed ECONNREFUSED retries — pi
+exited on error, not on its own exit. So the conductor's order is
+**finish → settle → depart, and only then the engine stops**: after the RESULT
+lands, `sd_watch` waits (bounded, `PIBAR_SD_EXIT_S`, default 120 s) for the pane
+to walk back to a shell before the exit rule restores EM. A spent bound is a
+name, not a gate: the swap proceeds, the log says the delegate still stands.
+
+SD's line also carries `pibar-stop.js` by explicit `-e` (`--no-extensions`
+drops discovery, never `-e`), so the delegate's departure is draft-safe and
+settle-bounded on the one stop protocol both legs speak — and the deadline path
+stays ruling 14: the window stands, the operator closes it; the conductor sends
+no ask. The agent rides along for what it guarantees, not for a new caller.
 
 ## The one rule about interacting
 

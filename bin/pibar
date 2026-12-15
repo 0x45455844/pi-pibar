@@ -145,6 +145,8 @@
 #   PIBAR_SD_START_S how long the SD pane may stay a SHELL before the leg is
 #                   called never-started (the line is typed; pi has to wake up)  60
 #   PIBAR_SD_WARN_S how long before the leg's deadline to warn in-pane           120
+#   PIBAR_SD_EXIT_S how long after its RESULT the leg's pi may still take to depart before
+#                  the swap stops the engine under it — a polite wait, not a gate (C25) 120
 #   PIBAR_SM_CLOSE_S how long SM may take to close before the leg refuses        15
 #   PIBAR_SM_STOP_S how long SM's stop agent waits for an in-flight turn to settle
 #                  before it refuses the polite stop (PM3.e)                   120
@@ -162,6 +164,9 @@
 #   PIBAR_RETURN_EXT the extension a CHAINED leg's resume line loads by its explicit
 #                   -e path, so the brief can ride a file instead of the line (C14 T2)
 #                   default <repo>/extensions/pibar-return.js
+#   PIBAR_STOP_EXT  the polite self-stop agent SD's launch line also loads by its
+#                   explicit -e path (C25): --no-extensions drops discovery, never -e
+#                   default <repo>/extensions/pibar-stop.js
 #   PIBAR_LEASE_S   lease ttl; must exceed the longest step that cannot renew   90
 #   PIBAR_WEDGE_S   grace a LIVE pid gets on an expired lease when the engine
 #                   shows no loading evidence; a DEAD pid is taken over at once 180
@@ -283,6 +288,16 @@ VERIFY_S="${PIBAR_VERIFY_S:-5}"
 # request several different notions of how long its own delegate may run.
 SD_START_S="${PIBAR_SD_START_S:-60}"
 SD_WARN_S="${PIBAR_SD_WARN_S:-120}"
+# C25: the RESULT landing is not SD's departure. `finish` writes the file and calls
+# pi's shutdown, and an interactive pi defers that shutdown until the turn settles —
+# and the turn may still need the engine (a closing generation, a compaction at a
+# full context). Measured on r-2026-12-15-144524: the exit rule stopped ED under a
+# delegate still mid-turn, and the pane showed ECONNREFUSED retries — pi exited on
+# error, not on its own exit. This is the bound on the conductor's wait for the pane
+# to walk back to a shell before the swap touches the engine: when it is spent the
+# swap PROCEEDS and the log names the standing delegate — the RESULT is the verdict,
+# and a bound must not strand the box.
+SD_EXIT_S="${PIBAR_SD_EXIT_S:-120}"
 SD_WINDOW="${PIBAR_SD_WINDOW:-pibar}"
 DELEGATOR="${PIBAR_DELEGATOR:-$HERE/../profiles/sd.json}"
 FINISH_EXT="${PIBAR_FINISH_EXT:-$HERE/../extensions/pibar-finish.js}"
@@ -290,6 +305,10 @@ FINISH_EXT="${PIBAR_FINISH_EXT:-$HERE/../extensions/pibar-finish.js}"
 # resume line is bare, so the brief rides state/return/msg.<sid> and this injects it
 # ~3s after session_start — the same agent the parent's bare resume uses.
 RETURN_EXT="${PIBAR_RETURN_EXT:-$HERE/../extensions/pibar-return.js}"
+# The polite self-stop agent SD carries too (C25): the same extension SM's sessions
+# load globally, by explicit -e path on SD's line — SD's departure becomes
+# draft-safe and settle-bounded, on the one protocol both legs now speak.
+STOP_EXT="${PIBAR_STOP_EXT:-$HERE/../extensions/pibar-stop.js}"
 # How long a LIVE pid may hold an expired lease before the guard calls it wedged,
 # when the engine gives no loading evidence: ~5x the slowest load measured on the
 # tuning box (`docs/results.tsv`) — retune per box in its tune file (SU8).
@@ -1679,12 +1698,18 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # byte for byte (bash 3.2: the guarded-array form, the file's own idiom).
   local req_temp
   req_temp=$(st request.temp)
-  local env_fmt='env %s %s %s %s %s'
+  # PIBAR_HOME rides on BOTH rungs (C25): the stop agent derives its stop dir from
+  # it, so the leg's registration lands in THIS conductor's state tree, not the
+  # default it would otherwise derive — the same reason the chained rung carried it
+  # for pibar-return.js (C14 T2). The format's slots are the five vars AND the
+  # command: `env A B C D E pi …` — the last %s is pi, not a var.
+  local env_fmt='env %s %s %s %s %s %s'
   local env_args=(
     "$(q "PIBAR_RESULT=$RESULT_FILE")"
     "$(q "PIBAR_RESULT_CHECK=$LIB/result.py")"
     "$(q "PIBAR_PY=$PY")"
     "$(q "TMPDIR=$sd_tmp")"
+    "$(q "PIBAR_HOME=$HOME_DIR")"
   )
   if [ -n "$req_temp" ]; then
     env_fmt="$env_fmt %s"
@@ -1719,19 +1744,17 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
     # pair at the keyboard; the line must not ask a different question than the guard
     # answered), and no message on the line. The brief rides state/return/msg.<sid> for
     # pibar-return.js — loaded by its explicit -e path, which --no-extensions still
-    # honours — to inject ~3s after session_start. PIBAR_HOME rides the env so the
-    # extension's returnDir() is THIS conductor's, not the default it would otherwise derive.
-    env_fmt="$env_fmt %s"
-    env_args+=("$(q "PIBAR_HOME=$HOME_DIR")")
-    SD_LINE=$(printf "$env_fmt --session %s --no-extensions --no-skills --no-mcp -e %s %s" \
-      ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$chained")" "$(q "$RETURN_EXT")" "$prof")
+    # honours — to inject ~3s after session_start. The stop agent rides the same way
+    # (C25); PIBAR_HOME, which both extensions' dirs ride on, is in the base env.
+    SD_LINE=$(printf "$env_fmt --session %s --no-extensions --no-skills --no-mcp -e %s -e %s %s" \
+      ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$chained")" "$(q "$RETURN_EXT")" "$(q "$STOP_EXT")" "$prof")
     if ! write_chain_msg "$chained" "$brief_msg"; then
       return 1
     fi
   else
-    SD_LINE=$(printf "$env_fmt --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp %s" \
+    SD_LINE=$(printf "$env_fmt --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp -e %s %s" \
       ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
-      "$prof")
+      "$(q "$STOP_EXT")" "$prof")
     SD_LINE="$SD_LINE $(q "$brief_msg")"
   fi
 
@@ -1819,6 +1842,38 @@ sd_open() { # the resolved ED id -> 0 once the leg is launched and the line has 
   return 0
 }
 
+sd_exit_wait() { # the pane target: wait for the delegate's pi to DEPART, bounded — the swap waits for the exit, not the file (C25)
+  # The RESULT is the verdict and it is already on disk; what is missing is the
+  # departure. `finish`'s shutdown is deferred by an interactive pi until the turn
+  # settles, and the turn may still need the engine — so the pane walking back to a
+  # shell is the proof the engine may stop (the same discipline SM's close keeps),
+  # bounded by SD_EXIT_S. The bound spent is a NAME, not a gate: the swap proceeds
+  # and the log says the delegate still stands. Returns non-zero on that bound —
+  # the caller ignores it on purpose, and the comment there is the rule.
+  local target="$1" t0 pane
+  t0=$(now)
+  while :; do
+    # The lease discipline of the leg's own poll: a wait that renews nothing is the
+    # guard taking over a swap that was going fine.
+    lease_renew
+    if ! tmux list-panes -t "$target" >/dev/null 2>&1; then
+      log "  the delegate's window is gone — nothing left to wait for; the leg's pi took the window with it"
+      return 0
+    fi
+    pane=$(pane_cmd "$target")
+    case "$pane" in
+      zsh | bash | sh | dash | ksh | login | fish | -zsh)
+        log "  the delegate's pi exited $(dur "$t0")s after its RESULT — the pane is a shell; the engine may stop"
+        return 0 ;;
+    esac
+    if [ "$(( $(now) - t0 ))" -ge "$SD_EXIT_S" ]; then
+      log "  the delegate is still standing ${SD_EXIT_S}s after its RESULT (the pane is on '${pane:-?}') — the swap proceeds; stopping ED under it is the error this wait exists to avoid, and the bound says wait no longer"
+      return 1
+    fi
+    sleep "$POLL_S"
+  done
+}
+
 sd_watch() { # the pane target, the µs epoch the leg must end by
   local target="$1" deadline="$2" pane seen=0 warned="" left gone=0 warn_us now_us_val
   # The warn threshold rides the same µs seam as the deadline (SU13): awk reads the
@@ -1831,8 +1886,15 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
     # taking over a swap that was going fine.
     lease_renew
     # The file first, and `-s` means the WHOLE file because `finish` writes a temp and
-    # renames: a reader must never see half a RESULT and call it a finished run.
-    [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
+    # renames: a reader must never see half a RESULT and call it a finished run. The
+    # file is the verdict; the wait is the departure (C25) — sd_exit_wait's own
+    # outcome does not travel: a leg that produced a RESULT is finished whether its
+    # pi walked out politely or is still standing at the bound.
+    if [ -s "$RESULT_FILE" ]; then
+      sd_exit_wait "$target"
+      SD_END=finished
+      return 0
+    fi
     # THE TARGET FIRST, and only then the pane. Measured on tmux 3.8:
     # `display-message -p -t <window-that-is-gone> '#{pane_current_command}'` exits 0 and
     # prints whatever the CURRENT pane runs — SM's own pane, which is `node` while pi is
@@ -4869,9 +4931,11 @@ Seams and defaults:
   PIBAR_DELEGATOR=$DELEGATOR  the role profiles the leg's surface is read from
   PIBAR_FINISH_EXT=$FINISH_EXT  the extension that gives the leg its finish tool
   PIBAR_RETURN_EXT=$RETURN_EXT  the extension a chained leg's resume loads by -e path, so the brief rides a file (C14 T2)
+  PIBAR_STOP_EXT=$STOP_EXT  the polite self-stop agent SD's line also loads by -e path (C25)
   PIBAR_SD_WINDOW=$SD_WINDOW  the SD session's name prefix (the session is <prefix>-<id>)
   PIBAR_SD_START_S=$SD_START_S  how long the pane may stay a shell before the leg is called never-started
   PIBAR_SD_WARN_S=$SD_WARN_S  how long before the leg's deadline to warn in-pane
+  PIBAR_SD_EXIT_S=$SD_EXIT_S  how long after its RESULT the leg's pi may still take to depart before the swap stops the engine under it (C25)
   PIBAR_SM_REOPEN_S=$SM_REOPEN_S  how long the reopen waits for the window to walk back to a shell before the line is shown instead of typed
 TXT
 }

@@ -41,8 +41,10 @@
  *
  * Loaded globally (~/.pi/agent/extensions), so every interactive session on
  * the box carries the poller; the sentinel is addressed by session id, so a
- * session acts only on a request written FOR it. SD is unaffected by
- * construction: the launch line carries --no-extensions.
+ * session acts only on a request written FOR it. SD carries it too (C25): the
+ * conductor's launch line loads it by explicit -e path — --no-extensions drops
+ * discovery, never -e — so the delegate's departure is draft-safe and
+ * settle-bounded as well, on the one protocol both legs speak.
  */
 
 import {
