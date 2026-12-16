@@ -17,7 +17,7 @@ import {
 // --------------------------------------------------------- the handoff boundary
 
 // The boundary is `run` asking the FROZEN linter about the file the leg will read, before
-// the first engine verb, and T4b.3b put a waiver in front of it: `ask --no-measure` records
+// the first engine verb, and a waiver stands in front of it: `ask --no-measure` records
 // `request.no_measure=1` on the request, and `run` waives the boundary check for THAT
 // request — for the emptiness, and for nothing else. `measure.py waived` decides, reading
 // the checker's own reasons, and these four cases are the two directions of that ruling
@@ -237,12 +237,13 @@ test("restore reads the recorded EM back, not the session default", async () => 
   assert.match(readLog(id), /ACCEPT  leg=EM .*restored/);
 });
 
-test("EM1.d: a restart round driven off the session-driven EM shells the session family's ctl", async () => {
+test("a restart round driven off the session-driven EM shells the session family's ctl", async () => {
   // The pair of pins this case carries, both from the session's own declaration and
   // nothing else: the record pins the family the ask resolved (engine.em.family=strata),
   // and the verbs shell $CTL/strata-ctl — no splash-ctl anywhere in the round, the same
-  // rule the EM1.c test pins for the model. The fake strata-ctl records its argv under
-  // its own prefix, so the log is read by shape, not by the cmd= prefix the splash twin uses.
+  // rule the record-pinning case pins for the model. The fake strata-ctl records its
+  // argv under its own prefix, so the log is read by shape, not by the cmd= prefix the
+  // splash twin uses.
   const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
   const edModel = "qwen3.8-27b-unsloth-ud-q6_k_xl";
   // The per-test declaration: the Strata row on the suite's own socket, with the engine's
@@ -285,7 +286,7 @@ test("EM1.d: a restart round driven off the session-driven EM shells the session
   assert.equal(served(), sessionEM, "the box ends on the session's EM");
 });
 
-test("EM1.e: a cacheless EM is refused `--mode return`, naming the forward arm", async () => {
+test("a cacheless EM is refused `--mode return`, naming the forward arm", async () => {
   // The cache decides the arms. A tier-1 EM (Strata) declares no cache that
   // survives the swap, so `return` — which resumes the SM session on that cache —
   // is refused here, before the record exists and before any probe. Forward is the
@@ -318,7 +319,7 @@ test("EM1.e: a cacheless EM is refused `--mode return`, naming the forward arm",
   assert.deepEqual(callsText().trim(), "", "a refused ask asked no engine verb");
 });
 
-test("EM1.e: a cacheless EM's none leg is refused `--mode return` too — forward or none, not the cache arm", async () => {
+test("a cacheless EM's none leg is refused `--mode return` too — forward or none, not the cache arm", async () => {
   // The none transition drives no verb and leaves EM standing, but the mode is the
   // same question everywhere: return needs a cache that survives the swap, and a
   // cacheless EM offers forward-only. The none leg is not an exception.
@@ -488,7 +489,7 @@ test("SPLASH_CMD is NOT exported for a non-splash family", async () => {
     `nothing exported SPLASH_CMD into strata-ctl: ${texts.join(", ")}`);
 });
 
-test("EM1.c: a box whose EM differs from every constant, asked with no env override, pins the record and restores that id", async () => {
+test("a box whose EM differs from every constant, asked with no env override, pins the record and restores that id", async () => {
   // The session declares an EM that is neither the old Flash-Next default nor the
   // built-in delegate model — the box whose EM is not a constant. Nothing in the
   // environment overrides it: the session is the only EM source.
@@ -610,7 +611,7 @@ test("doctor --fix per record: an earlier record's model never leaks into the ne
 });
 
 test("doctor --fix per record: an earlier record's socket never leaks into the next", async () => {
-  // The socket travels in the record (EM1.e): the restore must read the record's own
+  // The socket travels in the record: the restore must read the record's own
   // socket. A reset that restores the models but not the socket leaves the second
   // record's restore aimed at the first record's host and port — a stale pin that
   // speaks for a machine the second record never named. The env default must win.

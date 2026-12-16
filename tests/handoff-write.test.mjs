@@ -1,5 +1,5 @@
 /**
- * The pen (T4b.3a): write the handoff, and record that you did.
+ * The pen: write the handoff, and record that you did.
  *
  * `pibar handoff` grew a second mode beside the linter. Give it the brief SM wrote
  * (§1/§2/§3/§5/§6) and the measurements the caller declared (`label::command`), and it
@@ -231,8 +231,9 @@ test("the receipt holds the four fields, and no other writer owns them", () => {
   assert.equal(typeof handoff.stamped, "string");
   assert.match(handoff.stamped, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
 
-  // PB5: the subtree belongs to the pen. A writer that can stamp a handoff it did not
-  // write is a record that says a measurement ran when nothing measured it.
+  // One writer per byte: the subtree belongs to the pen. A writer that can stamp a
+  // handoff it did not write is a record that says a measurement ran when nothing
+  // measured it.
   for (const writer of ["run", "guard", "exit"]) {
     const stolen = spawnSync(PY, [STATE, "set", json, "--as", writer,
                                   `handoff.path=${join(root, "forged.md")}`],
@@ -309,9 +310,9 @@ test("an unsafe measure refuses, and nothing is pasted around it", () => {
 });
 
 test("no measure inherits this repo's gate: the pen's §4 line is the protocol's, not its own", () => {
-  // T4b.3b moved this case. A call that declares no measure is no longer an empty §4: it is
-  // rung 2, and the repo under review IS this one, which declares its gate the way roadmap
-  // N3 says every repo does — `scripts.test` in `package.json`. What the case still pins is
+  // A call that declares no measure is no longer an empty §4: it is
+  // rung 2, and the repo under review IS this one, which declares its gate the way every
+  // repo does — `scripts.test` in `package.json`. What the case still pins is
   // the ruling behind the whole row: the pen invents no §4 line of its own. The one line it
   // writes is the protocol's marker, §0's `gate:` names the same file and claims no verdict,
   // and the frozen linter is what checks the file exists. Rung 3 — nothing declared and
@@ -348,7 +349,7 @@ test("a taken path is refused, not overwritten: one handoff, one receipt", () =>
   const before = readFileSync(out, "utf8");
   const second = penIn(home, ["--body", brief, "--scope", sha, "--measure", "gate::true",
                               "--out", out]);
-  // CS1: the taken name answers its OWN code (6), not the linter's 1 — the body is fine
+  // The taken name answers its OWN code (6), not the linter's 1 — the body is fine
   // and the call is well-formed, and a caller that branches on the code must not read
   // "fix your brief" out of a collision.
   assert.equal(second.status, 6, `the second write replaced ${out}`);
@@ -509,7 +510,7 @@ test("the id is the pen's: a caller cannot desync §0, the file and the receipt"
 });
 
 test("a value slot cannot swallow the one flag the pen refuses", () => {
-  // SW1: `--role --id x` and `--out --id x` read `--id` as the VALUE of the flag before
+  // `--role --id x` and `--out --id x` read `--id` as the VALUE of the flag before
   // it, so the refusal above never fired and argparse answered `expected one argument`
   // instead — exit 2 either way, but the reason that says WHY was gone. `--body` got the
   // check because its commit introduced the swallow; these four slots
@@ -581,7 +582,7 @@ test("a stale receipt is named as one, and clearing it unblocks the write", () =
   assert.equal(penIn(home, args).status, 0);
   rmSync(out);
   const again = penIn(home, args);
-  // The taken-name block answers its own code 6 (CS1), not the linter's 1: the body is
+  // The taken-name block answers its own code 6, not the linter's 1: the body is
   // fine, the NAME is what is held.
   assert.equal(again.status, 6, `a deleted handoff was rewritten over: ${again.stdout}`);
   assert.match(again.stderr, /that file is gone: a/);
@@ -673,7 +674,7 @@ test("a gate that FAILS is still a reading, and the handoff still writes", () =>
 test("a dropped output quote is said, not refused: the reading stands", () => {
   // The pointer is in the OUTPUT, so the runner drops the quote whole and keeps the
   // command, the exit code, the stamp and the wall time. That is the runner's decision
-  // (T4b.1) and the pen passes it through — said out loud, because a §4 the writer did not
+  // and the pen passes it through — said out loud, because a §4 the writer did not
   // know was shortened is a surprise at the worst time.
   const home = freshHome();
   const r = penIn(home, ["--body", brief, "--scope", sha,

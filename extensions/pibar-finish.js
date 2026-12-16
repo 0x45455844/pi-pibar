@@ -15,11 +15,12 @@
  * It does NOT own the rule. `lib/result.py` does — the conductor asks the same program
  * at the boundary, because a file a hand typed never passed through this tool. Two
  * implementations of one shape is how a run ends up decided differently on the two
- * sides of a swap (pi-patchkit has that defect on the record as PK1).
+ * sides of a swap (pi-patchkit has that defect too).
  *
  * SD writes the FILE; `run` writes the RECORD. Nothing here touches the state file: a
  * fourth writer on a partition whose whole rule is one writer per byte would reopen
- * PB5, and a delegate that could edit its own verdict column is not a control.
+ * what the partition keeps shut, and a delegate that could edit its own verdict
+ * column is not a control.
  *
  * Loaded by the conductor's launch line (`--extension <this file>`), never declared in
  * settings.json — the M2 box never clones pibar, and absence beats a declaration.

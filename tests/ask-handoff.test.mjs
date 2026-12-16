@@ -1,5 +1,5 @@
 /**
- * T4b.3c2b-ii — `ask` composes the brief, and the old path is dead.
+ * `ask` composes the brief, and the old path is dead.
  *
  * `ask` is a writer now. `--task` is the BODY (§1/§2/§3/§5/§6, no §0 and no §4) and the
  * handoff the leg reads is composed from it on the pen's ONE write path (`handoff_commit`):
@@ -10,7 +10,7 @@
  *
  * What that makes impossible, and is pinned here:
  *
- *   * a record naming a handoff nobody wrote (PB5): a composed handoff comes with a RECEIPT
+ *   * a record naming a handoff nobody wrote: a composed handoff comes with a RECEIPT
  *     naming the same resolved path, and a refused compose leaves no state file, no job, no
  *     handoff and no receipt;
  *   * two briefs for one leg: `--task` and `--handoff` are two answers to one question and
@@ -112,7 +112,7 @@ function env(over = {}) {
     // case authenticates with the operator's key and no edit to the box's models.json
     // can fail the suite for a reason no case is about.
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
-    // EM1.d: the capabilities file — the same hermeticity the models file carries.
+    // The capabilities file — the same hermeticity the models file carries.
     PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
@@ -473,7 +473,7 @@ test("a flag with no value is a bad call, not a crash from `set -u`", async () =
 });
 
 test("a dry run WITH a brief emits the handoff, and the frozen checker accepts the bytes", async () => {
-  // T4b.3c3: `--dry-run` is not a preview OF a write, it IS the write — at a name that cannot
+  // `--dry-run` is not a preview OF a write, it IS the write — at a name that cannot
   // be mistaken for a sent one. §4 is a READING, so the only dry run that can fill it is one
   // that takes it: the measures run HERE, pre-swap, while the box still answers.
   //
@@ -519,7 +519,7 @@ test("a dry run WITH a brief emits the handoff, and the frozen checker accepts t
 });
 
 test("a taken dry name answers its own code — 6, and the line names the NAME, not the body", async () => {
-  // CS1: two asks in one clock second are one handoff. The first dry run writes
+  // Two asks in one clock second are one handoff. The first dry run writes
   // dry-<id>.md and its receipt; an ask that lands in the SAME second computes the id
   // that handoff already took, and the pen refuses to overwrite — a correct refusal,
   // since §0's `id:`, the `.md` and the `.json` are one thing named thrice. But the

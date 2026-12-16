@@ -608,7 +608,7 @@ const askPreview = (r, over = {}) => spawnSync(BIN, ["ask", "--dry-run"], {
     PIBAR_HOME: join(r.dir, "home"),
     PIBAR_CTL: r.ctl,
     PIBAR_MODELS_JSON: r.models,
-    // The capabilities file the ask reads (EM1.d): the shared fixture — the rig's
+    // The capabilities file the ask reads: the shared fixture — the rig's
     // declared provider is the fixture's own Splash row.
     PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PI_PROVIDER: "Splash",

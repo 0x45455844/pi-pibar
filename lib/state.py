@@ -28,8 +28,8 @@ it — merges the same way: the base IS the whole view when there are no facts b
 Why not one file plus a lock: `lock_write` (an flock held across the whole
 read-modify-write) made the OLD layout safe and left the bug in place. Every command
 still loaded the record, edited one field, and wrote the whole thing back, so any field
-two parties mean differently is still possible — PB3 was exactly that bug, a set stored
-as a scalar. A lock cannot tell a lost update from an intended overwrite; a partition
+two parties mean differently is still possible — and one was: a set stored as a scalar.
+A lock cannot tell a lost update from an intended overwrite; a partition
 does not have to, because the second writer has no byte to write. The ownership table
 below is the enforcement: a new field must name its owner before any writer can touch
 it, and `--as` says who is writing.
@@ -92,7 +92,8 @@ FACT_MAX = 4096
 # a triple would be rewriting what was ASKED into what was served, which is the fiction the
 # split exists to prevent.
 #
-# This table is the whole of PB5: the layout makes a shared field impossible to write
+# This table is the whole of one-writer-per-byte: the layout makes a shared field
+# impossible to write
 # by accident, and a field that genuinely needs a second owner is a design change you
 # have to make HERE, where the second owner is visible, instead of in a shell script at
 # 2 a.m. with a swap in flight. `pids`, `history`, `phase`, `result.attempts` and
@@ -100,21 +101,22 @@ FACT_MAX = 4096
 WRITERS = {
     # `result.` is run's because the delegate writes the FILE and `run` writes the
     # RECORD. `finish` holds no pen here: a fourth writer that stamps its own verdict
-    # column is PB5 reopened by whoever is easiest to trust at 2 a.m.
+    # column is the partition reopened by whoever is easiest to trust at 2 a.m.
     "run": ("run.", "sd.", "log", "engine.ed.", "result.",
             "timing.em_stop_s", "timing.ram_settle_s", "timing.ed_ready_s",
             "timing.ed_stop_s", "timing.delegate_wall_s", "timing.em_settle_s"),
     "guard": ("guard.",),
     "exit": ("result.exit", "engine.em.model", "timing.em_ready_s", "parent.resume_typed"),
     # The pen (`pibar handoff` in writer mode) and `pibar ask`, which composes a handoff on
-    # the SAME write path (T4b.3c2b-ii). A handoff RECEIPT is a record of its own, not a
+    # the SAME write path. A handoff RECEIPT is a record of its own, not a
     # field on a request: the file it names already holds the role, the scope, the parent
     # session and every measurement, so the receipt carries the four things the file cannot
     # say about itself — where it is, how many bytes, what the linter answered, and the
     # newest stamp §4 carries. Which verb wrote one is not this writer's business; that a
     # receipt is a SEPARATE record from the request is: one pen name for one kind of record,
-    # and no verb stamps the send and the write into one file — that is the PB5 this entry
-    # exists to keep shut. `ask`'s own request base goes out through `state.py new`, which is
+    # and no verb stamps the send and the write into one file — that is the fiction this
+    # entry exists to keep shut. `ask`'s own request base goes out through `state.py new`,
+    # which is
     # `ask`'s by construction and never passes `check_write`, so no new entry is needed here.
     "handoff": ("handoff.",),
 }
@@ -262,8 +264,8 @@ def append_fact(path, writer, fact, pid=None):
     the reason the line stays small (FACT_MAX) and the value it carries stays short: a
     fact is a stamp, not a payload.
 
-    Every fact stamps its writer's pid whether the writer wanted to or not. PB3 was a
-    pid list that a second writer could overwrite; a pid that cannot be left out and
+    Every fact stamps its writer's pid whether the writer wanted to or not. The old pid
+    list was one a second writer could overwrite; a pid that cannot be left out and
     cannot be stamped over is the same fact with the failure mode removed, and `pids`
     reads it back off the logs.
 
@@ -548,7 +550,7 @@ def cmd_release(path, base, argv, pid=None):
     `released_by` is a LIVENESS field, not a signature: the lease is released before the
     process exits, so a record can read terminal with the holder empty over a process
     still inside the label's process group, and this is the only place that process is
-    named once the lease is gone (PB1). Hence `--pid`: the releaser is the conductor.
+    named once the lease is gone. Hence `--pid`: the releaser is the conductor.
     """
     if len(argv) < 1:
         die("release needs HOLDER")
@@ -656,8 +658,8 @@ def view(path):
     rec.setdefault("result", {})["attempts"] = attempts
     rec["lease"] = lease
     # `pids` is not stored anywhere: it is every process that ever appended a fact, plus
-    # what the record itself names. A writer cannot be missing from it, which is the
-    # property PB3 wanted and a stored list could not keep.
+    # what the record itself names. A writer cannot be missing from it, which is what a
+    # stored list could never keep.
     pids = rec.get("pids")
     named = pids if isinstance(pids, list) else ([] if pids is None else [pids])
     unique = {}
@@ -717,7 +719,7 @@ def cmd_pids(rec):
         emit(named)
     # The scalars stay in the read on purpose: a request written by an older pibar names
     # its processes only there, and a prune that forgot them would boot out the label of
-    # a guard mid-restore — the exact harm PB1 was closed for.
+    # a guard mid-restore — the exact harm a holder-only read commits.
     emit(lease.get("holder"))
     emit(lease.get("released_by"))
     for section in ("run", "guard"):

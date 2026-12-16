@@ -193,7 +193,7 @@ export function env(over = {}) {
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
     PIBAR_MODELS_JSON: modelsFile,
-    // EM1.d: the capabilities file — the same hermeticity the models file carries, and
+    // The capabilities file — the same hermeticity the models file carries, and
     // GENERATED beside it: this suite's providers, its own tiers.
     PIBAR_ENGINES_JSON: enginesFile,
     PIBAR_PORT: String(emPort),

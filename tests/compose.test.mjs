@@ -1,5 +1,5 @@
 /**
- * The composer (T4b.2): the heading list is the authorship boundary.
+ * The composer: the heading list is the authorship boundary.
  *
  * A handoff has two authors and one file (`notes/handoff-protocol.md`). SM writes the
  * brief — §1 TASK, §2 REASONING, §3 JOB, §5 RULINGS, §6 NEXT — and the conductor writes
@@ -623,5 +623,5 @@ test("the shape is imported, never re-typed: no heading regex, no subprocess, no
     "a second regex for the shape is the drift this task exists to prevent");
   assert.ok(!/re\.compile\([^)]*#/.test(src), "no heading pattern is typed here");
   assert.ok(!/^\s*import (subprocess|argparse)\b/m.test(src), "pure: no subprocess, no CLI");
-  assert.ok(!/^def main\(/m.test(src), "the verb is T4b.3's to write");
+  assert.ok(!/^def main\(/m.test(src), "the verb is the pen's to write");
 });

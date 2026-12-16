@@ -1,8 +1,8 @@
 /**
- * EM1.b — the declaration: engines.json resolution, the one lookup the derivation reads.
+ * The declaration: engines.json resolution, the one lookup the derivation reads.
  *
  * docs/engines.md puts the capabilities file beside models.json and fixes the
- * reading rule; roadmap §5 EM1.b fixes the gate: a fixture pair at known tiers,
+ * reading rule; the gate is: a fixture pair at known tiers,
  * the lookup answers each, and nothing is declared that the engine answers.
  * lib/engines.py is the only reader — it resolves (family, tier) and nothing else:
  * no state, no probe, no engine verb, no key.

@@ -306,8 +306,8 @@ test("the leg's line carries the stop agent and the conductor's home", async () 
 test("the engine waits for the departure: the restore comes after the pane walk, not after the file", async () => {
   // RESULT landing is not departure: `finish`'s shutdown is deferred until the turn
   // settles, and the turn may still need the engine (measured: r-2026-12-15-144524 —
-  // ED stopped under a delegate at CH99.2%, the pane showed ECONNREFUSED retries, and
-  // pi exited on error instead of its own exit). The walk models it: SM closes
+  // ED stopped under a delegate at 99.2% context, the pane showed ECONNREFUSED retries,
+  // and pi exited on error instead of its own exit). The walk models it: SM closes
   // (pi -> zsh), the leg runs and RESULT lands while the pane is STILL pi, then the
   // delegate departs (pi -> pi -> zsh). The swap must not touch the engine until that
   // walk is done.

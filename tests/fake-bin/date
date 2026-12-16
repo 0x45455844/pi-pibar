@@ -1,5 +1,5 @@
 #!/bin/sh
-# CS1's clock seam. `date +%Y-%m-%d-%H%M%S` is the request-id format and nothing else
+# The clock seam. `date +%Y-%m-%d-%H%M%S` is the request-id format and nothing else
 # reads it bare: FAKE_CLOCK_ID, when set, answers THAT format with the planted id, so a
 # test can make the next ask compute the name an existing handoff already took. Every
 # other invocation — the epoch `now()` reads, `-u` stamps, ISO records — delegates to the

@@ -1,8 +1,8 @@
 /**
- * EM1.e — the EM's SOCKET travels with the declaration and then with the record.
+ * The EM's SOCKET travels with the declaration and then with the record.
  *
- * EM1.c put the session's provider and model in the record and EM1.d put its family
- * there, but every EM-side verb and probe still read `$HOST`/`$PORT`, whose default
+ * The record took the session's provider and model, and then its family,
+ * but every EM-side verb and probe still read `$HOST`/`$PORT`, whose default
  * is this box's first engine (`PIBAR_PORT:-8100`). A session declared on another
  * socket therefore wrote a record naming the declared triple while its pre-flight,
  * its `stop`, its `up` and its restore were aimed at the default — the record and the

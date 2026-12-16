@@ -1,6 +1,6 @@
 {
   "_comment": [
-    "The declaration file the pibar suite reads for the EM1 tier shape — the engines.json the",
+    "The declaration file the pibar suite reads for the tier shape — the engines.json the",
     "design record (docs/engines.md) puts beside models.json. models.json stays the provider's",
     "triple and is editable by pi; this file is the capabilities list, keyed by provider name,",
     "read by the same rule (engines.json beside models.json, the same `PIBAR_` seam as an override).",

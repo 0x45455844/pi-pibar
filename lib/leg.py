@@ -252,7 +252,7 @@ def provider_models(row):
 def all_declared_ids(providers):
     """Every model id EVERY provider declares. Two of them are two models BY
     DECLARATION, which is a fact the identity matcher cannot outweigh and does not
-    need a provider name to know (`lib/port.py` is the matcher; EM1.e put the rule
+    need a provider name to know (`lib/port.py` is the matcher, and the rule lives
     there). An unreadable declaration yields no ids, which leaves the matcher
     exactly as it was."""
     ids = []

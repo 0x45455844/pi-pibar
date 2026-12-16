@@ -127,8 +127,9 @@ record, never the box (ruling 16, `transition.md`).
   tier 2; the `unload` row above releases weights, always phrased so. (3) the RAM hand-back after a
   stop is a **settle**, never a release.
 - **hold / unhold** — `pibar hold "why"`: every engine verb refuses (including `ask --dry-run`)
-  until `pibar unhold`. Not to be confused with a **held tmux mode** — a key table that swallows
-  Ctrl-D.
+  until `pibar unhold`. The pen refuses too: its gate runs the repo's own commands, and
+  held means pibar runs nothing of yours. Not to be confused with a **held tmux mode** —
+  a key table that swallows Ctrl-D.
 - **polite stop** — SM's close as a request to pi, not a keystroke at it
   (`extensions/pibar-stop.js`): the agent writes `response.<sid>`; `busy` at the bound is a
   refusal named, not guessed; the keystroke path is the fallback where no agent is registered.
@@ -157,7 +158,9 @@ record, never the box (ruling 16, `transition.md`).
   artifact that must survive the box being emptied (`handoff-protocol.md`). **brief** — the
   `--task` FILE (§1/§2/§3/§5/§6) that `ask` composes; **RESOLVED handoff** — the composed file
   the leg actually reads; **receipt** — the handoff's own metadata record (where, bytes, lint
-  answer, newest stamp), a record of its own, never a field on the request.
+  answer, newest stamp), a record of its own, never a field on the request. **pen** —
+  `handoff_write`: the one writer of the handoff — it composes, runs the repo's gate,
+  stamps the receipt; `ask --dry-run` is the pen at a dry name.
 - **RESULT** — the delegate's output file, verbatim, §7. **finish** — the tool SD loads
   (`extensions/pibar-finish.js`): validates RESULT's SHAPE (a tier and `file:line` per finding,
   one verdict line) in front of the delegate while ED is warm, then exits pi. `run` asks the
@@ -177,8 +180,8 @@ record, never the box (ruling 16, `transition.md`).
   seam invites, never refuses), `PIBAR_CTL` (prepended to PATH — how the suite shadows
   ps/tmux/lsof at once), `PIBAR_LOCAL_HOSTS`.
 - **declaration** — `models.json` (the provider's triple, editable by pi) + `engines.json`
-  (family + tier) beside it, read by the same rule. A provider absent from the file is refused
-  by name at ask — never silently tiered.
+  (family + tier — the capabilities file) beside it, read by the same rule. A provider
+  absent from the file is refused by name at ask — never silently tiered.
 - **triple** — provider/host/port/model, one per leg, recorded at ask; `engine.em.transition`
   rides beside it. provider/host/port are what the declaration SAID at ask; the two fields that
   come off the engine are `engine.ed.model` (+ `resolved_from`) and `engine.em.model`

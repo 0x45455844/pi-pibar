@@ -74,7 +74,7 @@ test("the hold file makes every verb refuse and touch nothing", async () => {
     assert.match(r.stdout, /HELD/);
   }
   assert.equal(verbs().length, before, "held means the engine is not pibar's to touch");
-  // The dry run is NOT exempt any more, and the reason is the measures: since T4b.3c3 a dry
+  // The dry run is NOT exempt any more, and the reason is the measures: a dry
   // run runs the repo's gate and writes a handoff, so it is a verb like every other one and
   // `hold` refuses it. "It touches nothing" was the premise of the old assertion, and the
   // premise is gone. The read-only answers are `status`, the logs, and the linter.
@@ -83,7 +83,7 @@ test("the hold file makes every verb refuse and touch nothing", async () => {
   assert.match(dry.stdout, /HELD/);
   assert.equal(verbs().length, before, "and it still did not touch the engine on the way out");
 
-  // HP1 closed the last door: the pen's writer runs the repo's GATE — the repo's commands
+  // The hold rule's last door: the pen's writer runs the repo's GATE — the repo's commands
   // are "yours" — so held refuses it too, before the gate or a byte. `ask` was never the
   // leak (it is refused at its own door); the writer was.
   const handoffDir = join(home, "handoff");
@@ -217,14 +217,14 @@ test("the guard checks the port, not just the record, before standing down from 
 });
 
 test("the record keeps naming the first process that ran under it, not only the last", async () => {
-  // The write side of PB3. Every stamper appends to `pids` in the same write as its own
-  // scalar, so a record after a swap and a post-run verify names BOTH of its processes
-  // even though each scalar answers "who is it NOW" and holds exactly one answer.
+  // The write side of the stamp rule. Every stamper appends to `pids` in the same write
+  // as its own scalar, so a record after a swap and a post-run verify names BOTH of its
+  // processes even though each scalar answers "who is it NOW" and holds exactly one answer.
   const id = requestId((await pibar(["ask"])).stdout);
   assert.equal((await pibar(["run", id])).status, 0);
   const conductor = readState(id).run.pid;
-  // The leaseless stand-down path: this guard takes no lease, so before PB3 the only
-  // place it was ever named was `guard.pid` — the field the next guard overwrites.
+  // The leaseless stand-down path: this guard takes no lease, so before the stamp rule
+  // the only place it was ever named was `guard.pid` — the field the next guard overwrites.
   assert.equal((await pibar(["guard", id])).status, 0);
 
   const state = readState(id);

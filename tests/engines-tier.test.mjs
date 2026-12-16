@@ -1,9 +1,9 @@
 /**
- * EM1.a — the tier instrumentation: the fake engine, a fake ctl per family,
+ * The tier instrumentation: the fake engine, a fake ctl per family,
  * and the fake declaration file.
  *
- * The design is docs/engines.md (the tiers) and roadmap §5 EM1.a (the gate): nothing
- * in the production code moves in this phase — the fixtures and the derivation tests are
+ * The design is docs/engines.md (the tiers): nothing
+ * in the production code moves — the fixtures and the derivation tests are
  * the artifact. The gate is:
  *
  *   1. the existing transition/quirks suites pass over the tier fixtures (they mount the

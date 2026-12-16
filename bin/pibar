@@ -78,7 +78,7 @@
 #   pibar cannot stop is refused at
 #   `ask` naming `stop` — the derivation reads only the declarations and the seam, and asks
 #   nothing of the engine. EM is still the engine the session's own declaration names —
-#   the `$CTL/<family>-ctl` the record pins (EM1.d) stops and starts on `$HOST:$PORT`,
+#   the `$CTL/<family>-ctl` the record pins stops and starts on `$HOST:$PORT`,
 #   so `--em-provider` other than `$PROVIDER` is still refused: an EM this
 #   conductor cannot bring back up is not a leg, it is a box left without an engine.
 #   --ed-model is what the ED verbs target, and `run` still replaces `engine.ed.model` with
@@ -216,10 +216,11 @@ HOST="${PIBAR_HOST:-127.0.0.1}"
 # answer, and a launchd one-shot reads that record, not the air. The DELEGATE's model is a
 # different question and keeps its seam.
 EM_MODEL="${PI_MODEL:-}"
-# The session engine's family and tier, resolved lazily and cached per process (EM1.d):
+# The session engine's family and tier, resolved lazily and cached per process:
 # every EM-side verb shells $CTL/<family>-ctl, never a hardcoded splash-ctl. The record's
-# own pin (engine.em.family) beats the file for a one-shot verb; the file is the fallback
-# for a record written before EM1.d, and the only source in ask (which writes the pin).
+# own pin (engine.em.family) beats the file for a one-shot verb; the file is the
+# fallback for a record written before the pin, and the only source in ask
+# (which writes the pin).
 EM_FAMILY=""
 EM_TIER=""
 # The delegate leg's default model: nemotron-3.5-super-vl, Kapitsa's declared id, paired
@@ -234,7 +235,7 @@ ED_MODEL="${PIBAR_ED_MODEL:-nemotron-3.5-super-vl}"
 # variable assignment, so the resolver is the side that sees the raw value, and it
 # expands the passed `--file` and its own default alike.
 MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json}"
-# The capabilities file beside models.json (EM1.b): the EM's family and tier, read by the
+# The capabilities file beside models.json: the EM's family and tier, read by the
 # same rule and the same seam as models.json. The ask resolves it and refuses an EM it
 # cannot name a family for — never silently tiered; the one-shot verbs read the record's
 # own pin. A leading `~` is expanded in lib/engines.py, the same rule as models.json.
@@ -533,7 +534,8 @@ if ! is_budget_s "$DEADLINE_S"; then
 fi
 
 st()      { "$PY" "$LIB/state.py" get "$STATE_FILE" "$1" "${2:-}"; }
-# PB5: a write appends one fact to THIS writer's log; it never rewrites the record.
+# One writer per byte: a write appends one fact to THIS writer's log; it never
+# rewrites the record.
 # `--as` names the writer, and `state.py` refuses a field another process owns — so a
 # shared mutable field cannot be added from here by accident.
 st_set()  { "$PY" "$LIB/state.py" set "$STATE_FILE" --as "$WRITER" --pid "$$" "$@"; }
@@ -567,8 +569,8 @@ lease_release() {
   # The lease is its own file, emptied by a compare-and-swap that names who emptied it.
   # The releaser is still RUNNING after this line and may be inside the label's process
   # group, so it stays named: the release stamps its pid into the lease, and every fact
-  # this process appended stamped it into the fact log (PB5: a stamp cannot be left out,
-  # so `pids` cannot miss it).
+  # this process appended stamped it into the fact log — a stamp cannot be left out,
+  # so `pids` cannot miss it.
   "$PY" "$LIB/state.py" release "$STATE_FILE" "$RUNNER" --pid "$$" ||
     log "  ! the lease moved while it was being released — it stays with whoever holds it"
 }
@@ -603,7 +605,7 @@ job_path_from_state() { # a hand-run `pibar run` gets the recorded PATH too
   [ -n "$recorded" ] && export PATH="$recorded"
   recorded=$(st engine.bin)
   # The SPLASH_CMD contract is splash-only: a family whose ctl resolves no bare binary
-  # gets no export, and a record written by a pre-EM1.d ask (which recorded a splash
+  # gets no export, and a record written by a pre-pin ask (which recorded a splash
   # binary under a non-splash family has never existed, so the old export survives) is
   # the one case this needs to stay honest by name.
   [ -n "$recorded" ] && [ "$(em_family 2>/dev/null)" = splash ] && export SPLASH_CMD="$recorded"
@@ -776,12 +778,12 @@ use_recorded_models() { # reads the open request; no-op when it names no model
   [ -n "$rec_em" ] && EM_PROVIDER="$rec_em"
   rec_ed=$(st engine.ed.provider)
   [ -n "$rec_ed" ] && ED_PROVIDER="$rec_ed"
-  # EM1.d: the record pins the family the ask resolved from engines.json — the one-shot
+  # The record pins the family the ask resolved from engines.json — the one-shot
   # verbs re-read THAT, never a file that may have moved under them. A record written
-  # before EM1.d names no family: the file is the fallback, and every verb re-resolves
+  # before the pin names no family: the file is the fallback, and every verb re-resolves
   # it through the standard em_family() path.
   EM_FAMILY=$(st engine.em.family)
-  # EM1.e: the SOCKET travels with the record the way both models and the family do.
+  # The SOCKET travels with the record the way both models and the family do.
   # A launchd one-shot is handed PATH and HOME and nothing else, so a record whose EM
   # lives on a socket other than the box default would have had its `stop`, its `up`
   # and its restore aimed at the default — an engine verb aimed at a server this leg
@@ -803,11 +805,12 @@ use_recorded_models() { # reads the open request; no-op when it names no model
 }
 
 # The session engine's family and tier, resolved from engines.json — the one answer
-# every EM-side verb derives from (EM1.d). The record's own pin beats the file; the file
-# is the fallback for a record written before EM1.d, and the only source in `ask`, which
-# writes the pin. Results are cached per process; a per-record reset (use_recorded_models)
-# re-seeds the family from the record, never from the previous request. A refusal logs the
-# verdict word and returns non-zero — the caller refuses by name, never silently tiered.
+# every EM-side verb derives from. The record's own pin beats the file; the file
+# is the fallback for a record written before the pin, and the only source in `ask`,
+# which writes the pin. Results are cached per process; a per-record reset
+# (use_recorded_models) re-seeds the family from the record, never from the previous
+# request. A refusal logs the verdict word and returns non-zero — the caller refuses
+# by name, never silently tiered.
 em_declaration() { # -> "family tier" on stdout; non-zero with the verdict logged
   if [ -n "${EM_FAMILY:-}" ]; then
     printf '%s %s' "$EM_FAMILY" "${EM_TIER:-}"
@@ -885,7 +888,7 @@ ed_cold_ctl() { # provider -> the ctl path that can cold-start it; non-zero with
 # here as `sig`/`declared_id`/`same_weights`, called from nine places, and every copy could
 # re-decide what a mismatch meant; `port_check` answers `match=` and `match_strict=` instead,
 # so the shell reads a verdict rather than re-deriving one. The history of the matcher —
-# VERBATIM first, then the declared-row rule (EM1.e), then the per-provider leniency
+# VERBATIM first, then the declared-row rule, then the per-provider leniency
 #, then the family/quant signature last and only as a fallback — is in that file.
 
 # Decided 13: one provider name for both legs, so the ONLY control that says
@@ -1614,7 +1617,7 @@ sm_reopen() { # reopen SM after EM is restored
 # and pi is its child, which is also why a killed SD costs nothing — the pane goes
 # back to a prompt and the exit rule runs exactly as it does for a finished leg.
 #
-# The launch line is built here, by no launcher (PB2): provider and model come from
+# The launch line is built here, by no launcher: provider and model come from
 # the RECORD and the port, and the rest of the surface comes from the role's own
 # profile JSON (docs/trial-machinery.md). What the profile is NOT read for is its
 # `model`: a profile naming the remote box would put the leg there silently, and a leg
@@ -2880,7 +2883,7 @@ cmd_guard() {
   # holds a lease: the stand-down path below verifies the port with NO lease taken. The
   # record has to name it, or a prune cannot see it — see `job_prune`.
   # The scalar says who is running NOW and the next guard overwrites it; `pids` reads
-  # every pid that ever appended a fact, so the first observer stays named (PB3, now
+  # every pid that ever appended a fact, so the first observer stays named — now
   # structural: a fact cannot be appended without one).
   st_set "guard.pid=$$"
   local t0 deadline deadline_us holder pid ph reason wedged_at="" grace snap expires state_now saw_loading=0 req_dl grace_s
@@ -3134,14 +3137,14 @@ job_prune() {
     # out kills the process AND its group, which takes the engine the guard has just
     # brought back with it. `stale` reads the phase only, so liveness has to be read here,
     # at the point where the kill happens.
-    # PB3: the `run.pid` / `guard.pid` scalars answer "who is it NOW", and last-writer-wins
+    # The `run.pid` / `guard.pid` scalars answer "who is it NOW", and last-writer-wins
     # is the right answer to THAT question — which is why two guards coexisting (the poll
     # loop's `guard/*` branch exists because it happens) erased the first one's name and
-    # left the SURVIVING observer unnamed, exactly the harm above. PB5 removed the field a
-    # writer could overwrite: the stamp is on the append, so a process that wrote anything
-    # under this label cannot be missing from the answer. The read stays one question to
-    # state.py, which also reads those scalars and the stored `pids` list for a record an
-    # older pibar wrote.
+    # left the SURVIVING observer unnamed, exactly the harm above. The fact stamp removed
+    # the field a writer could overwrite: the stamp is on the append, so a process that
+    # wrote anything under this label cannot be missing from the answer. The read stays
+    # one question to state.py, which also reads those scalars and the stored `pids` list
+    # for a record an older pibar wrote.
     # A pid recorded by a process that has since EXITED can only ever DEFER a prune, never
     # cause a kill: nothing clears these fields on a FINISHED request, so if one is recycled
     # to a live process the finished label waits out that process. A leftover registration is
@@ -3453,12 +3456,12 @@ cmd_ask() {
         esac
         shift ;;
       # "§4 is empty and that is meant." Recorded on the REQUEST, never assumed: the
-      # boundary check in `run` is waived for the request that carries it, and for no other
-      # (T4b.3b Q3). It is not a licence to write anything — the pen writes nothing the
+      # boundary check in `run` is waived for the request that carries it, and for no
+      # other. It is not a licence to write anything — the pen writes nothing the
       # linter refuses — it is the difference between a waiver and a hole.
       --no-measure) no_measure=1 ;;
       # A declared measurement, recorded on the request as `request.measure.N` in the order
-      # typed (T4b.3c1). `ask` RECORDS a declaration and PREVIEWS it; it does not take the
+      # typed. `ask` RECORDS a declaration and PREVIEWS it; it does not take the
       # reading — the pen (`pibar handoff`) does, in the one moment before the swap when a
       # gate can still run. No `WRITERS` entry: the base is written once by `state.py new`,
       # which is `ask`'s by construction and never passes `check_write`.
@@ -3510,7 +3513,7 @@ cmd_ask() {
     echo "  Nothing was written and no port was probed." >&2
     return 2
   fi
-  # ONE BRIEF, ONE ANSWER (T4b.3c2b-ii). `--task` is the BODY the write path composes into
+  # ONE BRIEF, ONE ANSWER. `--task` is the BODY the write path composes into
   # $PIBAR_HOME/handoff/<id>.md; `--handoff` ADOPTS a file a hand already wrote. Both at once
   # is two claims about one brief, and since the task-file fallback died nothing reads
   # `request.task_file` on the run side — so the second one would be recorded and never read.
@@ -3647,7 +3650,7 @@ cmd_ask() {
   # has to leave the same record behind as its proof.
   EM_PROVIDER="$em_provider"
   ED_PROVIDER="$ed_provider"
-  # EM1.d: the session engine's family and tier, from engines.json — the ask refuses an
+  # The session engine's family and tier, from engines.json — the ask refuses an
   # EM it cannot resolve by name, before anything is written or probed. The record pins
   # the family from this single resolution, so every one-shot verb re-reads it from the
   # record, never from a file that may have moved under it.
@@ -3671,7 +3674,7 @@ cmd_ask() {
   [ -n "${PIBAR_HOST:-}" ] || HOST="$em_host"
   [ -n "${PIBAR_PORT:-}" ] || PORT="$em_port"
   # And the record pins THAT socket, not the one the file happened to name: the
-  # one-shot verbs obey the record (EM1.e), so a record that pinned the declaration
+  # one-shot verbs obey the record, so a record that pinned the declaration
   # while the seam drove something else would be a statement about a port nothing
   # drives. The accept line, the `legs` line and every later verb now read one value.
   em_host="$HOST"; em_port="$PORT"
@@ -3686,7 +3689,7 @@ cmd_ask() {
   fi
 
   # Held means a human decided pibar is the problem. A dry run is NOT the exception it was:
-  # since T4b.3c3 it runs the repo's gate and writes a handoff, so it is a verb like every
+  # it runs the repo's gate and writes a handoff, so it is a verb like every
   # other one and `hold` refuses it. The read-only answers are still there — `pibar status`,
   # the last request's log, and `pibar handoff FILE` (the linter, which writes nothing) — and
   # `pibar unhold` is one keystroke.
@@ -3743,7 +3746,7 @@ cmd_ask() {
   fi
   transition=$(printf '%s\n' "$trans_out" | sed -n 's/^transition=//p' | head -1)
   log "transition  $transition — $(printf '%s\n' "$trans_out" | sed -n 's/^reason=//p' | head -1)"
-  # EM1.d: an EM that declares tier 0 offers no ctl verbs, so a leg whose transition needs
+  # An EM that declares tier 0 offers no ctl verbs, so a leg whose transition needs
   # them is refused here — naming `stop` — before the record exists and before any engine
   # verb. A `none` leg drives nothing, so its EM is never asked the question.
   case "$transition" in
@@ -3900,8 +3903,8 @@ cmd_ask() {
   esac
   log "  the return line, typed and Entered on every exit path"
   # What §4 would hold, from the SAME resolver the pen calls and in the SAME order — and
-  # RUNG ONLY: `measure.py rung` names the rung and the commands, and EXECUTES NOTHING
-  # (T4b.3c1). The preview used to call `ladder`, which was honest only while `ask` could
+  # RUNG ONLY: `measure.py rung` names the rung and the commands, and EXECUTES NOTHING.
+  # The preview used to call `ladder`, which was honest only while `ask` could
   # declare nothing: with `--measure` on the line, `ladder` would have RUN the gate — a
   # four-minute `npm test` inside the verb whose whole job is to say what would happen. A
   # preview names; it does not measure.
@@ -3967,7 +3970,7 @@ cmd_ask() {
   #
   # `ask` is a writer now, and it writes through `handoff_commit` — the same path the pen
   # takes, the same frozen linter in front of the byte, the same receipt after it. The
-  # alternative was a record naming a brief nobody wrote (PB5 wearing the ask's hat): the
+  # alternative was a record naming a brief nobody wrote: the
   # request would promise a handoff, `run` would ask the linter about it at the boundary, and
   # the answer would arrive with EM already stopped. Composing here answers before the state
   # file exists.
@@ -4433,10 +4436,10 @@ cmd_doctor() {
     printf '  %s\n' $jobs
     echo "  off, now, without touching the engine:  pibar stop-jobs"
   fi
-  # The disk a finished leg leaves behind is invisible until someone counts it, and half of
-  # what PL1 closed is that nothing ever NAMED `result/`. Point at it; do not delete it here —
-  # `doctor` is what you read when something is wrong, and the transcript of the leg you just
-  # ran is the thing you read in that moment.
+  # The disk a finished leg leaves behind is invisible until someone counts it, and
+  # nothing ever NAMED `result/`. Point at it; do not delete it here — `doctor` is what
+  # you read when something is wrong, and the transcript of the leg you just ran is the
+  # thing you read in that moment.
   local logs kb
   logs=$(ls -1 "$HOME_DIR"/result/*.sd.log 2>/dev/null | wc -l | tr -d ' ')
   if [ -n "$logs" ] && [ "$logs" != 0 ]; then
@@ -4632,7 +4635,7 @@ cmd_main() {
 # ------------------------------------------------------------------- the handoff
 
 # The handoff linter is `lib/handoff.py`, and this is the FIRST of its two callers: the
-# writer (T4b) and the human ask the SAME program, before the file is written, that `run`
+# writer and the human ask the SAME program, before the file is written, that `run`
 # asks again at the boundary. This function holds no rule of its own — it resolves the
 # repo the pointers live in and execs the checker, so the exit code and the reasons are
 # the checker's, unchanged. A second implementation of the shape is the defect
@@ -4706,12 +4709,12 @@ cmd_handoff() {
 # whatever exit code the write path returns. It holds no rule of its own and writes no byte.
 #
 # The measures run pre-swap, in this shell, while EM is still resident — which is the only
-# moment a gate can be run at all. `pibar hold` refuses THIS writer too (HP1): the measures
+# moment a gate can be run at all. `pibar hold` refuses THIS writer too: the measures
 # are the repo's commands, and held means pibar runs nothing of yours — so the refusal comes
 # before the gate or a byte. The linter (`pibar handoff FILE`) writes nothing and runs none
 # of yours; it stays available.
 handoff_write() {
-  # HP1, at the one door that was left open: the pen runs the repo's gate in this shell,
+  # At the one door that was left open: the pen runs the repo's gate in this shell,
   # so a held box refuses the writer here — before the scan, the measures, or a byte. The
   # shared HELD line says no engine and no job; THIS line says the other half, because
   # "runs nothing of yours" is the ruling and the gate is the yours it names.
@@ -4749,7 +4752,7 @@ handoff_write() {
         return 2 ;;
       --role | --repo | --session | --out)
         [ "$left" -gt 0 ] || { echo "pibar handoff: $key wants a value" >&2; return 2; }
-        # The value may not be the one flag this verb refuses (SW1): `--role --id x` used
+        # The value may not be the one flag this verb refuses: `--role --id x` used
         # to swallow `--id` as the role's value, so the refusal above never fired and
         # argparse answered `expected one argument` in the pen's place — the one answer
         # that says WHY gone. Same check as `--body`'s slot, same reasoning: a
@@ -4817,10 +4820,10 @@ handoff_write() {
 # The ONE write path: the RESOLVED path, the held-receipt collision dance, `publish.py
 # write`, then the receipt record. Both verbs that send a handoff go through it — the pen
 # (`handoff_write`) and `ask`, which composes the brief it records — because a handoff
-# composed by one verb and recorded by another is PB5: a record that says a write happened
-# when nothing wrote it. A composed handoff with NO receipt is the same fiction wearing a
-# different hat, so the receipt is not a courtesy at the end of the pen, it is the last thing
-# this function does.
+# composed by one verb and recorded by another is the fiction: a record that says a write
+# happened when nothing wrote it. A composed handoff with NO receipt is the same fiction
+# wearing a different hat, so the receipt is not a courtesy at the end of the pen, it is
+# the last thing this function does.
 #
 #   handoff_commit <id> <body> <repo> <role> <session> <deadline> <out> [extra publish.py args]
 #     -> 0 wrote | 1 refused, nothing written | 2 bad call | 3 wrote the file, no receipt
@@ -4852,7 +4855,7 @@ handoff_write() {
 #
 # The measures run HERE, in this shell, pre-swap, while EM is still resident — which is the
 # only moment a gate can be run at all. The HOLD refusal lives at the pen's door
-# (`handoff_write`, HP1), not here: `ask` is refused at ITS door before it reaches this
+# (`handoff_write`), not here: `ask` is refused at ITS door before it reaches this
 # path, so this writer never runs under a held box from either caller.
 #
 # A refusal from THIS path names the VERB that is writing, not the pen: `ask` is a caller
@@ -4926,7 +4929,7 @@ handoff_commit() {
         echo "$who $receipt already receipts $file, and that file is gone: a" >&2
         echo "  stale receipt. Delete it to write again." >&2
       fi
-      # The block answers 6, not the linter's 1 (CS1): the body is fine and the call is
+      # The block answers 6, not the linter's 1: the body is fine and the call is
       # well-formed — what is wrong is the NAME the clock handed the call, and a caller
       # that branches on the code must not read "fix your brief" out of a collision.
       echo "  The NAME is taken, not the body — nothing was written (exit 6)." >&2
@@ -4953,7 +4956,7 @@ handoff_commit() {
   HANDOFF_BYTES="$hbytes"
   HANDOFF_VERDICT="$hverdict"
   HANDOFF_STAMP="$hstamped"
-  # The receipt is a record of its own, under the `handoff` writer (PB5): `new` creates the
+  # The receipt is a record of its own, under the `handoff` writer: `new` creates the
   # base by O_EXCL and `set` appends the four facts. It comes AFTER the write because the
   # file is the artifact and the receipt is its evidence; the reverse order would record a
   # handoff that does not exist.

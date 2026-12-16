@@ -1,5 +1,5 @@
 /**
- * The handoff boundary (T4a): the SHAPE of the file the leg reads.
+ * The handoff boundary: the SHAPE of the file the leg reads.
  *
  * `lib/handoff.py` owns the rules; `pibar handoff` asks it before the file is written and
  * `pibar run` asks it again at the boundary, before the first engine verb. This file is
@@ -231,7 +231,7 @@ function env(over = {}) {
     // case authenticates with the operator's key and no edit to the box's models.json
     // can fail the suite for a reason no case is about.
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
-    // EM1.d: the capabilities file — the same hermeticity the models file carries.
+    // The capabilities file — the same hermeticity the models file carries.
     PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
@@ -446,7 +446,7 @@ test("a §4 `inherited: <path>` line is the protocol's own shape, and its own st
   refuses(cut(GOOD(), gate, "- inherited: .no-such-gate\n" + gate),
     /inherited: \.no-such-gate is not a file the leg can run/);
 
-  // D1 (round 2): the waiver must not be "the marker appears somewhere on the line". A
+  // The waiver must not be "the marker appears somewhere on the line". A
   // line that MENTIONS a gate it inherits is prose about a gate — and a §4 that passes on
   // prose is the hand-typed §4 the stamp rule exists to make impossible, surviving BOTH
   // boundaries because both callers run this same check.

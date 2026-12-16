@@ -10,7 +10,7 @@ sentence SM remembers. `compose` is where the two meet:
     compose(record, measures, body) -> (bytes, {composed line: body line})
 
 Pure: no subprocess, no record, no CLI. `handoff.py` owns the shape of the FILE and is
-frozen across T4b, so every pattern that decides what a heading, a section number, or a
+frozen, so every pattern that decides what a heading, a section number, or a
 front-matter line IS is IMPORTED from it. A second implementation of the shape is the
 defect class `lib/handoff.py` names for its own two callers (draft and swap), and the
 composer would be the third copy, drifting.
@@ -143,7 +143,7 @@ def front_matter(record, reasons):
 
 
 def state_lines(measures, reasons):
-    """§4's lines, taken from T4b.1's records verbatim — the runner wrote them, not us."""
+    """§4's lines, taken from the runner's records verbatim — it wrote them, not us."""
     if measures is None:
         measures = []
     if isinstance(measures, (str, bytes, dict)):

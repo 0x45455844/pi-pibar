@@ -140,7 +140,7 @@ function env(over = {}) {
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
     PIBAR_MODELS_JSON: modelsFile,
-    // EM1.d: the capabilities file — the same hermeticity the models file carries.
+    // The capabilities file — the same hermeticity the models file carries.
     PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
@@ -232,7 +232,7 @@ test("the default leg records its own provider, host, port, and the model it ask
   // one-shot is handed PATH and HOME and nothing else: had the record pinned the
   // declared door while the seam drove another, `ask` and `run` would have stopped two
   // different engines, which is this suite's own harm sentence read against the main
-  // leg. EM1.e: the record carries the RESOLVED pair. ED keeps the declared triple —
+  // leg. The record carries the RESOLVED pair. ED keeps the declared triple —
   // there is no seam for a leg this conductor does not drive.
   assert.equal(s.engine.em.host, "127.0.0.1", "the host is the seam's, verbatim");
   assert.equal(s.engine.em.port, port, "the port is the socket the verbs drive");
@@ -380,7 +380,7 @@ test("status prints each leg's own triple, so the record is readable without a J
   assert.equal(st.status, 0, st.stderr);
   // The EM socket is the one the conductor DRIVES, not the one the fixture's baseUrl
   // happens to spell: `PIBAR_HOST`/`PIBAR_PORT` are the operator's seam and win, the
-  // record pins the resolved pair, and every one-shot verb obeys the record (EM1.e).
+  // record pins the resolved pair, and every one-shot verb obeys the record.
   // Pinning the declared `localhost:8100` here was pinning a record and a verb about
   // two different engines — which is the disagreement this commit removes.
   assert.match(st.stdout, new RegExp(`EM\\s+Splash/${re(EM)} @ 127\\.0\\.0\\.1:${port}`));

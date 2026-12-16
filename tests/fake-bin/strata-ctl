@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fake strata-ctl for the pibar suite — the tier-1 sibling of fake-bin/splash-ctl
-# (EM1.a, docs/engines.md). Nothing here opens a port: the "engine" is
+# (docs/engines.md). Nothing here opens a port: the "engine" is
 # tests/fake-engine.mjs, and what it serves is the file <FAKE_STATE>/<port>,
 # exactly like the splash twin — so the ctl verb and the served id can never
 # disagree. Tier 1 is restart-capable: the stop/up/restart verbs are the whole

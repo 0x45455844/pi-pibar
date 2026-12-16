@@ -107,14 +107,14 @@ async function pruneSweep(id, patch) {
 }
 
 test("a prune keeps a label whose record names a process that has not exited", async () => {
-  // PB1: the lease is released BEFORE the process exits. `run` writes `done`, releases,
+  // The lease is released BEFORE the process exits. `run` writes `done`, releases,
   // returns; the guard's verify releases and returns. In the milliseconds between, the
   // record reads terminal with `lease.holder` empty over a process still alive IN THE
   // JOB'S GROUP — so a holder-only liveness read calls it idle and the bootout kills the
   // group the engine sits in. The state shape is writable, so the case does not chase the
   // timing: it writes the shape and reads the prune. Each row names a process the record
   // has to be able to point at once the lease is gone.
-  // Since PB3 these rows are also the LEGACY-COMPAT read: a record with no `pids` list at
+  // These rows are also the LEGACY-COMPAT read: a record with no `pids` list at
   // all — one an older pibar wrote — has to be kept alive by its scalars alone.
   const rows = [
     ["run.pid", (state, pid) => ({ ...state, run: { ...state.run, pid } }),
@@ -149,7 +149,7 @@ test("a prune keeps a label whose record names a process that has not exited", a
 });
 
 test("a prune keeps the label of a live guard that every scalar names a dead process for", async () => {
-  // PB3, the gate: two guards on one request. The second one's `st_set guard.pid=$$`
+  // Two guards on one request. The second one's `st_set guard.pid=$$`
   // overwrites the first one's stamp — and the first is the one still watching the port,
   // because the shorter `PIBAR_VERIFY_S` or another branch lets the second finish first.
   // Now every scalar in the record names a process that has EXITED while a live process
@@ -157,7 +157,7 @@ test("a prune keeps the label of a live guard that every scalar names a dead pro
   // and boots the label out, which kills the surviving observer and the engine group it
   // just brought back.
   //
-  // It fails against the pre-PB3 read by construction: the precondition assert below is
+  // It fails against the scalar-only read by construction: the precondition assert below is
   // the old read's whole view, and every pid in it is dead.
   const submit = { PIBAR_SUBMIT: "launchctl" };
   const id = requestId((await pibar(["ask"], { env: submit })).stdout);
@@ -176,7 +176,7 @@ test("a prune keeps the label of a live guard that every scalar names a dead pro
     }));
     const written = readState(id);
     const scalars = [written.lease.holder, written.lease.released_by, written.run.pid, written.guard.pid];
-    // The precondition IS the pre-PB3 read's whole view: four fields, every one of them a
+    // The precondition IS the scalar-only read's whole view: four fields, every one of them a
     // process that has exited.
     assert.deepEqual(scalars.filter((one) => String(one).split("/").pop() === String(first.pid)), [],
       `the case is only worth running if no scalar names the live guard: ${JSON.stringify(scalars)}`);
@@ -191,7 +191,7 @@ test("a prune keeps the label of a live guard that every scalar names a dead pro
 });
 
 test("a prune boots the label of a finished request whose every recorded pid is dead", async () => {
-  // The other side of PB1: keeping a live pid must not turn into never pruning. The pids
+  // The other side of liveness: keeping a live pid must not turn into never pruning. The pids
   // a finished request recorded stay in the file after its processes are gone, so the
   // liveness read has to answer "dead" on every one of them and let the sweep through.
   const submit = { PIBAR_SUBMIT: "launchctl" };
@@ -218,12 +218,13 @@ test("a PATH with XML metacharacters still yields a plist launchd can parse", as
   assert.match(readFileSync(plist, "utf8"), /\/opt\/&amp;&lt;x&gt;:\/bin/);
 });
 
-// PL1: the disk a finished leg leaves behind. `run` pipes the pane into
-// `result/<id>.sd.log`, RP1 leaves `<id>.resume-claim` beside the record, and nothing has
-// ever removed either — `doctor --clean` swept labels and never named `result/`. The rule is
-// the label prune's own: TERMINALITY plus LIVENESS, never an age, because an age deletes the
-// leg you are arguing with and keeps the one still writing. The RESULT `.md` is never a
-// target: a prune that can eat it is a prune that can lose a review.
+// The disk a finished leg leaves behind. `run` pipes the pane into
+// `result/<id>.sd.log`, and the return leaves `<id>.resume-claim` beside the record, and
+// nothing has ever removed either — `doctor --clean` swept labels and never named
+// `result/`. The rule is the label prune's own: TERMINALITY plus LIVENESS, never an age,
+// because an age deletes the leg you are arguing with and keeps the one still writing.
+// The RESULT `.md` is never a target: a prune that can eat it is a prune that can lose a
+// review.
 
 // ---------------------------------------------------------- the stop-dir sweep
 // `state/stop/` accumulates: every pi session registers `agent.<sid>` at

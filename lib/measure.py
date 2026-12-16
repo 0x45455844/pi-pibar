@@ -8,7 +8,7 @@ the section accepts:
 
     - `<cmd> -> exit <N>: <out>` at <Z> (wall <N.NN>s)
 
-`lib/handoff.py` owns the shape of the FILE and is frozen across T4b; this module owns
+`lib/handoff.py` owns the shape of the FILE and is frozen; this module owns
 the shape of the LINE. The two meet at one point and it is tested there: the lines this
 program writes are pasted into `handoff.py`'s own EXAMPLE §4 (`tests/measure.test.mjs`).
 
@@ -66,7 +66,7 @@ it: `pibar handoff` writes the file from its answer (`ladder`), `pibar ask` prev
      only difference between the two callers. The declaration is the source of truth
      (`docs/handoff-protocol.md`, "Who declares the measurement").
   2. INHERITED — the repo's own gate file, discovered in ONE order: `<repo>/.gate`, else a
-     non-empty `scripts.test` in `<repo>/package.json` (roadmap N3: the command lives in
+     non-empty `scripts.test` in `<repo>/package.json` (the command lives in
      `package.json`, not in prose). §4 then carries `- inherited: <path>`, the protocol's
      own shape, where the MARKER is the stamp and the file named holds the command. This
      rung RUNS NOTHING: it records where the gate lives, and the frozen linter is the one
@@ -598,9 +598,9 @@ def run_measure(label, command, cwd=None, timeout=DEFAULT_TIMEOUT, cap=DEFAULT_C
 
 # ------------------------------------------------------------------ the ladder
 
-# The two names a repo may declare its gate under, in the order the ladder asks them
-# (T4b.3b Q1): `.gate` is the repo saying it in its own words, and `scripts.test` in
-# `package.json` is the convention every repo already has — roadmap N3 puts the command
+# The two names a repo may declare its gate under, in the order the ladder asks them:
+# `.gate` is the repo saying it in its own words, and `scripts.test` in
+# `package.json` is the convention every repo already has — the command lives
 # there, not in a prose section nobody keeps current.
 GATE_DOTFILE = ".gate"
 GATE_PACKAGE = "package.json"

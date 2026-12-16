@@ -151,7 +151,7 @@ def identity(asked, served, declared):
 
     The order is the history of this matcher. VERBATIM first: one socket answers
     one id, and the ids a leg and a port exchange are the same string on every
-    engine measured here. Then the rule EM1.e added: two rows the DECLARATION
+    engine measured here. Then the declared-row rule: two rows the DECLARATION
     names are two models, and no signature may merge them — the harm is the exit
     rule printing "EM is already up on the main leg" over a port serving a
     sibling finetune. Only then the signature, which is a FALLBACK: two families

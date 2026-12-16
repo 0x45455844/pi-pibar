@@ -128,7 +128,7 @@ def gate_path(match):
     named = [one for one in match.groups() if one]
     return named[0].rstrip(".,;") if named else ""
 
-# Measurement-shaped: two digits or a decimal, not attached to a word (§4, T4a, Q6_K_XL),
+# Measurement-shaped: two digits or a decimal, not attached to a word (§4, Q6_K_XL),
 # not a port (:8100), not a version (1.2.3), not a date, not a `file:line` location.
 #
 # The run is matched WITHOUT a trailing assertion and its TAIL is tested in code, and that
@@ -391,7 +391,7 @@ def bare_numbers(line):
         after = text[end + 1:end + 2]
         if tail in ("x", "\u00d7"):
             # A multiplier keeps its `x` glued to it (`5.6x`, `7\u00d7`); the word guard that keeps
-            # `T4a` and `v1.2` out of the measurements would keep it out too, so the tail is
+            # `v1.2` and `Q6_K_XL` out of the measurements would keep it out too, so the tail is
             # tested here rather than asserted in the pattern.
             if after.isalnum() or after == "_":
                 continue

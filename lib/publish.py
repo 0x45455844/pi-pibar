@@ -46,7 +46,7 @@ WHAT THIS MODULE OWNS, and the list is short on purpose:
 
 WHAT IT DELIBERATELY DOES NOT OWN:
 
-  * the SHAPE — `handoff.check`, frozen across T4b, is asked about the COMPOSED bytes, so
+  * the SHAPE — `handoff.check`, frozen, is asked about the COMPOSED bytes, so
     the writer is gated by the same program that will gate the sent file at the swap. A
     second implementation of the shape is the defect `lib/handoff.py` names for its own
     two callers, and the pen would be the third copy;
@@ -255,7 +255,7 @@ def refuse(reasons):
 def write(args):
     """-> exit code. The whole path, and it writes nothing until the linter has said ok."""
     body = read_body(args)
-    # ONE resolver for "what goes in §4", the same one `pibar ask` calls (T4b.3b): the rung
+    # ONE resolver for "what goes in §4", the same one `pibar ask` calls: the rung
     # it answers on is what compose is handed, and rung 1 is the only rung that execs.
     answer = M.ladder(args.measure, args.repo, no_measure=args.no_measure,
                       timeout=args.timeout)

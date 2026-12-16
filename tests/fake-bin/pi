@@ -1,9 +1,9 @@
 #!/bin/sh
 # Fake pi client for the pibar suite: records the argv it was handed and exits 0.
 #
-# `pibar main` IS a process exec, so the argv is the artifact the PB2 cases pin —
-# provider, model id, and the operator's own flags in order. Nothing here launches a
-# session, so a case cannot open one on the box running the suite.
+# `pibar main` IS a process exec, so the argv is the artifact the session-start cases
+# pin — provider, model id, and the operator's own flags in order. Nothing here
+# launches a session, so a case cannot open one on the box running the suite.
 #
 # It is ALSO the fake SD: when the conductor launches the delegate leg it types
 # `env PIBAR_RESULT=… pi …` into the pane, the fake tmux runs that line (FAKE_TMUX_EXEC),

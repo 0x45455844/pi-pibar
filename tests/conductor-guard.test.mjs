@@ -322,10 +322,10 @@ test("a run that cannot take the lease writes nothing", async () => {
 
 // ------------------------------------------------ the refusals in state.py
 //
-// PB5 moved the enforcement from "a lock is held while one process overwrites the
-// record" to "a writer may write only the fields it owns". Both are refusals, so they
-// are pinned in one place: the phase and lease refusals the new layout keeps, and the
-// ownership refusal the new layout adds.
+// The one-writer-per-byte layout moved the enforcement from "a lock is held while one
+// process overwrites the record" to "a writer may write only the fields it owns". Both
+// are refusals, so they are pinned in one place: the phase and lease refusals the new
+// layout keeps, and the ownership refusal the new layout adds.
 
 const stateField = (f, key) => stateRun(["get", f, key]).stdout.replace(/\n$/, "");
 
@@ -364,10 +364,10 @@ test("state.py refuses to rewrite a terminal phase and to steal a live lease", (
 
 test("one field, one writer: a write names who is writing, and the record refuses the rest", () => {
   // The partition is only real if it REFUSES. `run` writing `run.pid` is the design;
-  // `guard` writing `run.pid` is PB3 one field later, and the only thing between the two
-  // is this check. A field nobody owns is refused for the same reason: a field the
-  // record gains has to name its ONE writer here, where a second one would be visible,
-  // instead of turning up in a shell script with a swap in flight.
+  // `guard` writing `run.pid` is the same overwrite one field later, and the only thing
+  // between the two is this check. A field nobody owns is refused for the same reason:
+  // a field the record gains has to name its ONE writer here, where a second one would
+  // be visible, instead of turning up in a shell script with a swap in flight.
   const f = join(home, "state", "owners.json");
   assert.equal(stateRun(["new", f, "phase=requested"]).status, 0);
 
@@ -428,24 +428,26 @@ test("one field, one writer: a write names who is writing, and the record refuse
 });
 
 test("the record is partitioned, not locked: there is no writer lock left to grow back", () => {
-  // PB5's whole claim is that the lock is GONE because there is nothing left to
+  // The partition's whole claim is that the lock is GONE because there is nothing left to
   // read-modify-write. Every other case in this file would still pass if someone put an
   // flock back around the writes — the layout would be silently optional again, and with
   // it the rule that a field has exactly one writer. So the absence is what is pinned.
   const src = readFileSync(STATE_PY, "utf8");
   assert.doesNotMatch(src, /^import fcntl/m, "a lock in state.py means a shared mutable " +
-    "field came back with it: PB5 deleted the mechanism that made one survivable");
+    "field came back with it: the partition deleted the mechanism that made one " +
+    "survivable");
   assert.doesNotMatch(src, /fcntl\.flock|os\.lockf|def lock_write/, "no lock, no lock helper");
   assert.match(src, /O_APPEND/, "the facts are appended, never rewritten");
   assert.match(src, /O_EXCL/, "the base record and an untaken lease are created exclusively");
 });
 
 test("a fact names its writer whether or not the writer remembered to, and no stamp erases another", () => {
-  // PB3's property, made structural. It used to be a list a writer had to remember to
-  // append to (`--add pids=$$`, in the SAME write as its scalar, because the gap between
-  // two writes was the window again). Now the append carries the pid: a command cannot
-  // stamp a field and forget to stamp itself, and a second guard cannot stamp the first
-  // one out of the record because the logs are append-only and both lines are there.
+  // The first-observer property, made structural. It used to be a list a writer had to
+  // remember to append to (`--add pids=$$`, in the SAME write as its scalar, because
+  // the gap between two writes was the window again). Now the append carries the pid:
+  // a command cannot stamp a field and forget to stamp itself, and a second guard
+  // cannot stamp the first one out of the record because the logs are append-only and
+  // both lines are there.
   const f = join(home, "state", "pids-unit.json");
   const pidsOf = (file) => stateRun(["pids", file]).stdout.split("\n").filter(Boolean).map(Number);
 
@@ -493,11 +495,11 @@ test("a fact names its writer whether or not the writer remembered to, and no st
 });
 
 test("two writers on one request: both writes land and neither dies", async () => {
-  // The root cause PB5 removes. `run`'s lease take and a guard's startup stamp were two
-  // read-modify-writes of the SAME file, and 150 rounds of exactly this pair on the
-  // shipped code lost 12 lease takes, lost 3 guard stamps, and killed 11 of 300 writer
-  // processes on `os.replace` (the tmp name was fixed, so the first rename moved it out
-  // from under the second). A lost lease take is the harm: the guard then reads
+  // The root cause the partition removes. `run`'s lease take and a guard's startup stamp
+  // were two read-modify-writes of the SAME file, and 150 rounds of exactly this pair
+  // on the shipped code lost 12 lease takes, lost 3 guard stamps, and killed 11 of 300
+  // writer processes on `os.replace` (the tmp name was fixed, so the first rename moved
+  // it out from under the second). A lost lease take is the harm: the guard then reads
   // "conductor never took the lease", force-takes it, and puts a SECOND writer on the
   // engine, which is the one thing this machine forbids.
   //

@@ -1,5 +1,5 @@
 /**
- * The declaration (T4b.3b): the `--measure` ladder — ONE answer to "what goes in §4".
+ * The declaration: the `--measure` ladder — ONE answer to "what goes in §4".
  *
  * Three rungs, in order, and the first that answers wins: a measure the caller DECLARED
  * (`label::command`, repeatable), else the gate the REPO declares (`.gate`, else
@@ -300,7 +300,7 @@ test("the second rung records where the gate lives and RUNS nothing", () => {
 });
 
 test("with no `.gate`, `scripts.test` in package.json is the gate", () => {
-  // Roadmap N3: the command lives in `package.json`, not in a prose section. The marker
+  // The command lives in `package.json`, not in a prose section. The marker
   // names the FILE, because that is the path the send can check.
   const repo = mkRepo({ pkg: { name: "x", scripts: { test: "node --test" } } });
   const r = ladder(["--repo", repo, "--json"]);
@@ -475,7 +475,7 @@ test("the emptiness pair is waived, from the checker's own words", () => {
 });
 
 test("emptiness beside a broken section is NOT waived, and the other fault is named", () => {
-  // The Q3 ruling: emptiness is detected separately from broken. A waiver that swallowed
+  // Emptiness is detected separately from broken. A waiver that swallowed
   // the whole check would send a broken §1 to a leg with the engine already stopped, and
   // afterwards the emptiness and the breakage are indistinguishable.
   const repo = mkRepo();

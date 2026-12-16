@@ -19,7 +19,7 @@ test("the deadline leaves the window standing — the operator closes it", async
   // Ruling 14: the window is named for the leg, nothing kills it — not the deadline
   // path — and the operator closes it. What the flip keeps is the record, not the
   // scene: SD's pi session writes its transcript to disk as it runs, named for the
-  // leg, and it outlives the pane (measured on a CS1 review leg).
+  // leg, and it outlives the pane (measured on a live review leg).
   paneSeq("pi", "zsh", "pi"); // sticky after the close: the delegate keeps thinking
   const id = requestId((await pibar(["ask", "--deadline", "2"])).stdout);
   const ran = await pibar(["run", id], {

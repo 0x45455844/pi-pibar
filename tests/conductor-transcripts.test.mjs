@@ -76,7 +76,7 @@ test("pibar prune --dry-run names the files and deletes nothing", async () => {
   assert.ok(existsSync(log) && existsSync(claim), "a dry run that deletes is not a dry run");
 });
 
-// Half of what PL1 closed is that no output ever POINTED at `result/`. `doctor` names the
+// No output ever POINTED at `result/`. `doctor` names the
 // disk and hands over the verb; it does not delete, because `doctor` is what you read while
 // something is wrong, and the transcript of the leg you just ran is what you read then.
 test("pibar doctor names the pane transcripts and points at the prune", async () => {

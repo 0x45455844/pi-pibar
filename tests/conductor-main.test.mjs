@@ -17,7 +17,7 @@ import {
 // ------------------------------------------------------------- the session start
 //
 // `pibar main` is the escape hatch: the command you would type yourself once the box is
-// back on the main leg. PB2 rules that pibar BUILDS that line — provider and model from
+// back on the main leg. The rule: pibar BUILDS that line — provider and model from
 // the record and the port — rather than execing an engine launcher and taking whatever
 // resolution rules it happens to have. Two stubs pin the halves of that:
 // tests/fake-bin/{splash-up,strata-up} exit 99 and record the call if pibar reaches them,
@@ -88,7 +88,7 @@ const piArgs = () => {
 };
 const noLauncher = (text) =>
   assert.doesNotMatch(text, /splash-up|strata-up/,
-    "PB2: the session start is pibar's own act — the launcher's resolution rules are not it");
+    "the session start is pibar's own act — the launcher's resolution rules are not it");
 
 test("pibar main names the provider and the resolved model itself, and execs no launcher", async () => {
   const id = requestId((await pibar(["ask"])).stdout);

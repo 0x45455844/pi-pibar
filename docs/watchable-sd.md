@@ -56,8 +56,8 @@ the handoff front matter) — it wrote the task, it triages.
 that shutdown until the turn settles, so the delegate's turn runs ON, and may
 still need the engine (a closing generation, a compaction at a full context).
 Measured: the exit rule stopped ED under a delegate still mid-turn
-(r-2026-12-15-144524, CH99.2%) and SD's pane showed ECONNREFUSED retries — pi
-exited on error, not on its own exit. So the conductor's order is
+(r-2026-12-15-144524, its context at 99.2%) and SD's pane showed
+ECONNREFUSED retries — pi exited on error, not on its own exit. So the conductor's order is
 **finish → settle → depart, and only then the engine stops**: after the RESULT
 lands, `sd_watch` waits (bounded, `PIBAR_SD_EXIT_S`, default 120 s) for the pane
 to walk back to a shell before the exit rule restores EM. A spent bound is a

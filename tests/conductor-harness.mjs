@@ -70,7 +70,7 @@ before(async () => {
   // cannot put the trial on the other machine.
   writeFileSync(join(root, "reviewer-prompt.md"), "You are the reviewer delegate.\n");
   writeFileSync(join(root, "worker-prompt.md"), "You are the worker delegate.\n");
-  // The brief the suite asks with. Since T4b.3c2b-ii `--task` is the BODY a handoff is
+  // The brief the suite asks with. `--task` is the BODY a handoff is
   // composed FROM, so it carries the five sections a body owns and nothing the linter has to
   // resolve — no `file:line`, no §-reference into a file, no measurement-shaped number —
   // because these cases ask over this repo AND over fixture repos with one file.
@@ -175,7 +175,7 @@ export function env(over = {}) {
     // case authenticates with the operator's key and no edit to the box's models.json
     // can fail the suite for a reason no case is about.
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
-    // The capabilities file (EM1.d): the same hermeticity the models fixture carries —
+    // The capabilities file: the same hermeticity the models fixture carries —
     // no case authenticates against the operator's engines.json.
     PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PIBAR_PORT: String(port),
@@ -285,8 +285,8 @@ export const readState = (id) => {
 // Hand a WHOLE record to the state dir. The request's own facts and lease go with it:
 // leave them and the hand-written base is merged UNDER them, so the shape the case is
 // about is never the shape a reader sees. What is left is the legacy layout — one file,
-// everything in it — which is a real thing a record can be (PB5 reads it, and so does
-// every `doctor`/prune call against a request an older pibar wrote).
+// everything in it — which is a real thing a record can be (state.py's readers handle it,
+// and so does every `doctor`/prune call against a request an older pibar wrote).
 export const writeState = (id, obj) => {
   const stem = join(home, "state", id);
   rmSync(`${stem}.lease`, { force: true });

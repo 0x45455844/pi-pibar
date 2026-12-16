@@ -4,8 +4,15 @@
  * `docs/glossary.md`, and a nameless concept earns its name there before it
  * earns a cite. A dead-row tag dangles for a reader: the SU/PM/ST/SF/R family
  * was evicted by a prior ruling and the C family by the sweep that followed,
- * each repointed to the concept that carried it; this file pins both, so the
- * next dead row cannot leave its cites behind.
+ * each repointed to the concept that carried it; the task-tag thicket the other
+ * closed spikes left (the EM, PB, T4, CS, HP, PL, RP, SW, CH families and the
+ * single-token N3, Q3, D1, PK1) was evicted the same way. This file pins both
+ * passes, so the next dead row cannot leave its cites behind.
+ *
+ * Multi-letter families are pinned wholesale; T4 in its letter-suffixed shape
+ * (T4a, T4b.3c2b-ii); the single-letter tokens only as the exact literals the
+ * census found, because a bare letter+digit collides with data — the port
+ * fixtures' Q4/Q6 are quant notations inside model names, not tags.
  *
  * The keep-list is the whole exception, and every entry is DATA or a
  * self-defined shorthand, never a pointer into a dead row:
@@ -16,10 +23,6 @@
  *   - engines.md's pointer into results.tsv's phases — the log's index, and
  *     results.tsv itself is exempt: an append-only log where the tag IS the
  *     fact.
- *
- * What this gate does NOT cover: the task-tag thicket other closed spikes
- * left (EM1.*, PB*, HP1, SW1, CS1, N3, PL1, RP1, Q3, T4*, D1, CH99.2) — a
- * follow-up's census, not this file's silent expansion.
  */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -28,9 +31,9 @@ import { test } from "node:test";
 
 const REPO = resolve(import.meta.dirname, "..");
 
-// The families C29 and C45 swept. A letter run + digits, with an optional
-// letter or dotted suffix (PM3.e, SU6a, C14T2's C14).
-const TAG = /\b(?:C|SU|PM|ST|SF|R)[0-9]+(?:\.[a-z]+|[a-z])?\b/g;
+// The families the sweeps evicted: the multi-letter ones wholesale, T4 in its
+// letter-suffixed shape, and the single-token receipts as exact literals.
+const TAG = /\b(?:C|SU|PM|ST|SF|R|EM|PB|CS|HP|PL|RP|SW|CH)[0-9]+(?:\.[a-z]+|[a-z])?\b|\bT4[a-z](?:\.[0-9a-z-]+)?\b|\b(?:N3|Q3|D1|PK1)\b/g;
 
 // Exempt files: the append-only log where the tag is the record, and this
 // gate itself — it names the families it forbids.

@@ -40,7 +40,8 @@ const PORT_PY = join(REPO, "lib", "port.py");
 const ID = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
 const OTHER = "Qwen3.8-27B-oQ6e-fp16-mtp";
 // A sibling finetune of ID by declaration: same family, same quant, so the signature says
-// "same model" and the declaration says "two". The matcher's EM1.e rule is what ranks them.
+// "same model" and the declaration says "two". The matcher's declared-row rule is what
+// ranks them.
 const SIBLING = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL-sibling";
 
 let root, stateDir, modelsFile, server, port;
@@ -323,7 +324,7 @@ test("a family-`other` pair whose signatures agree is `cannot-tell`, and both si
 test("two rows the declaration names are two models, even on the lenient side", async () => {
   // The ONE place the move tightened the leg gate, on purpose and on the record: the old
   // gate let a family-`other` pair through even when the declaration named BOTH rows, and
-  // the declaration can judge what the signature cannot (EM1.e). A sibling finetune is not
+  // the declaration can judge what the signature cannot. A sibling finetune is not
   // the model a leg asked for, however alike their signatures are.
   serve(SIBLING);
   const r = await check("leg", { provider: "Two", asked: ID });

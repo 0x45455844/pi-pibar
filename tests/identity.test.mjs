@@ -1,5 +1,5 @@
 /**
- * EM1.e — the identity matcher may not merge two models the declaration names.
+ * The identity matcher may not merge two models the declaration names.
  *
  * `same_weights()` answered "is this the model I asked for?" on `sig()`: two
  * families by keyword, times a quant. That was sound while a provider

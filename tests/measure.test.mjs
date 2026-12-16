@@ -1,5 +1,5 @@
 /**
- * The §4 runner (T4b.1): run it, stamp it, never read it.
+ * The §4 runner: run it, stamp it, never read it.
  *
  * `lib/measure.py` writes the one line §4 STATE accepts, and the line's authority is that
  * a PROGRAM took the reading — §4 is the section the model does not write
@@ -190,7 +190,7 @@ test("a death by signal is the signal, not a shell's arithmetic", () => {
 // and matches only that one. The range starts at 40 minutes because
 // `conductor-prune.test.mjs` sleeps 120 in its own cases and runs in PARALLEL with this
 // file under `npm test` (one process per test file): a draw of 120 makes `gone(120)` match
-// the sibling suite's sleep and fail a runner that killed its own group correctly (D1).
+// the sibling suite's sleep and fail a runner that killed its own group correctly.
 const sleeper = () => 2400 + Math.floor(Math.random() * 600);
 // The runner's `group_gone` check is the first witness that the group is empty, but it
 // gives up when its grace expires rather than waiting on an unkillable process forever;

@@ -1,5 +1,5 @@
 /**
- * T4b.3c1 — `ask --measure`: the declaration on the record, and a preview that NAMES.
+ * `ask --measure`: the declaration on the record, and a preview that NAMES.
  *
  * Two properties, and the second is the one this commit exists for:
  *
@@ -20,8 +20,8 @@
  *     The pin is a declared measure whose command is `touch <file>`: the file is NOT there
  *     after a dry run that has no brief to compose.
  *
- * Since T4b.3c2b-ii the two halves of that sentence are different verbs, and since T4b.3c3
- * there are three calls to tell apart: a BODY-LESS dry run composes nothing, so it previews and
+ * The two halves of that sentence are different verbs, and there are three
+ * calls to tell apart: a BODY-LESS dry run composes nothing, so it previews and
  * its marker stays absent; a dry run WITH a brief writes `handoff/dry-<id>.md`, and §4 is a
  * READING, so its measure runs; and so does the REAL `ask`, which composes the handoff it
  * records. "The preview runs nothing" and "`ask` measures nothing" are not the same claim, and
@@ -112,7 +112,7 @@ function env(over = {}) {
     // case authenticates with the operator's key and no edit to the box's models.json
     // can fail the suite for a reason no case is about.
     PIBAR_MODELS_JSON: join(REPO, "tests", "fixtures", "models.json"),
-    // EM1.d: the capabilities file — the same hermeticity the models file carries.
+    // The capabilities file — the same hermeticity the models file carries.
     PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
     PIBAR_PORT: String(port),
     PIBAR_HOST: "127.0.0.1",
@@ -312,9 +312,9 @@ test("the preview runs nothing; every ask that WRITES a handoff runs the measure
   //     the command and executes nothing, and its marker stays absent. A preview that ran a
   //     four-minute gate is not a preview;
   //   * the dry run WITH a brief WRITES a handoff, and §4 is a READING, so its measure runs
-  //     and its marker is THERE (T4b.3c3: the dry run that fills §4 is the one that takes it);
-  //   * the REAL `ask` composes the handoff it records, and its marker is there too. Since
-  //     c2b-ii the live ask is a writer, and a handoff whose §4 names a reading no process
+  //     and its marker is THERE (the dry run that fills §4 is the one that takes it);
+  //   * the REAL `ask` composes the handoff it records, and its marker is there too.
+  //     The live ask is a writer, and a handoff whose §4 names a reading no process
   //     took is the fiction the whole write path exists to prevent.
   const repo = mkRepo();
   const previewMarker = join(root, "preview-none-marker");
