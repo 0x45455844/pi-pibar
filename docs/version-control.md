@@ -24,7 +24,7 @@
 ## Back to `main`
 
 No branch spans repos and none stays open for the trial. Cut it in the repo you
-change, off `main`, then run the pipeline in skill `review-loop`:
+change, off `main`, then run the pipeline in skill `delegate-loop`:
 
 ```sh
 git -C ~/.pi switch -c p3-t4-handoff      # or -C ~/.pi-pkgs/pibar

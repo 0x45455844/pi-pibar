@@ -7,7 +7,7 @@
 
 | item | state | command |
 |---|---|---|
-| packages extracted, loaded in place | `ext-scout`, `ext-delegation`, `ext-context`, `patchkit`, `review-loop`, `skill-android` | `ls ~/.pi-pkgs; python3 -c "import json;print(json.load(open('$HOME/.pi/agent/settings.json'))['packages'])"` |
+| packages extracted, loaded in place | `ext-scout`, `ext-delegation`, `ext-context`, `patchkit`, `delegate-loop`, `skill-android` | `ls ~/.pi-pkgs; python3 -c "import json;print(json.load(open('$HOME/.pi/agent/settings.json'))['packages'])"` |
 | `no-delegate` marker | gone | `ls ~/.pi/agent/no-delegate` |
 | keys are command references | 0 literals, 5 `!… key --show` | `grep -c '"apiKey": "[^!]' ~/.pi/agent/models.json` |
 | `models.json` tracked, not ignored | un-ignored | `git -C ~/.pi check-ignore -v agent/models.json` |
