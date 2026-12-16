@@ -42,7 +42,8 @@
 #   pibar status         latest request, its phase, and what is resident
 #   pibar doctor [--fix] [--clean]   reconcile stalled state; prune dead jobs
 #   pibar prune [--dry-run]  a FINISHED leg's pane transcript and resume-claim, off disk,
-#                 and the registrations of sessions that have exited under state/stop/;
+#                 the registrations of sessions that have exited under state/stop/, and
+#                 the return receipts of exited parents under state/return/;
 #                 never the RESULT `.md`, never a request that is not terminal, never one
 #                 with a live process — and never automatic: `ask` sweeps labels, this
 #                 sweeps evidence, so a person asks for it
@@ -3261,12 +3262,17 @@ cmd_prune() { # the disk a finished leg left, off disk
     done < <(prune_targets "$id" "$file")
   done
   # The stop dir rides the same call: the registrations of sessions that have exited,
-  # swept by their own pid witness. Its lines are the sweep's; its counts join the summary.
+  # swept by their own pid witness, and the return dir's receipts, swept by the
+  # parent's registration in the stop dir. Their lines are the sweep's; their counts
+  # join the summary. Return first: its witness is the registration the stop sweep is
+  # about to remove, so it reads the pid while the fact still stands.
+  SWEEP_GONE=0; SWEEP_KEPT=0
+  return_dir_sweep "$dry"
   stop_dir_sweep "$dry"
   if [ "$dry" = 1 ]; then
-    echo "dry run: $n file(s), $((bytes / 1024)) KB would go, $kept request(s) kept, $held transcript(s) kept as evidence, $SWEEP_GONE stop-dir file(s) would go, $SWEEP_KEPT kept; nothing was deleted."
+    echo "dry run: $n file(s), $((bytes / 1024)) KB would go, $kept request(s) kept, $held transcript(s) kept as evidence, $SWEEP_GONE state-dir file(s) would go, $SWEEP_KEPT kept; nothing was deleted."
   else
-    echo "$n file(s) removed, $((bytes / 1024)) KB, $kept request(s) kept, $held transcript(s) kept as evidence, $SWEEP_GONE stop-dir file(s) removed, $SWEEP_KEPT kept; no RESULT .md and no engine was touched."
+    echo "$n file(s) removed, $((bytes / 1024)) KB, $kept request(s) kept, $held transcript(s) kept as evidence, $SWEEP_GONE state-dir file(s) removed, $SWEEP_KEPT kept; no RESULT .md and no engine was touched."
   fi
   return 0
 }
@@ -3294,13 +3300,8 @@ cmd_prune() { # the disk a finished leg left, off disk
 # work, the RESULT `.md` doctrine; `response.*` is what a leg that died before
 # its cleanup left of the conductor's observation.
 #
-# `state/return/` carries the same shape and is not swept here: it has no
-# registration of its own to witness — the receipt's sid is the parent
-# session's, which may be alive — and its files are all receipts, which survive
-# this path.
-stop_dir_sweep() { # $1 = dry (0/1); sets SWEEP_GONE / SWEEP_KEPT for the summary
+stop_dir_sweep() { # $1 = dry (0/1); adds to SWEEP_GONE / SWEEP_KEPT
   local dry="$1" dir="$HOME_DIR/state/stop" f sid pid rec phase target
-  SWEEP_GONE=0; SWEEP_KEPT=0
   [ -d "$dir" ] || return 0
   for f in "$dir"/agent.*; do
     [ -f "$f" ] || continue
@@ -3349,6 +3350,81 @@ stop_dir_sweep() { # $1 = dry (0/1); sets SWEEP_GONE / SWEEP_KEPT for the summar
   # The agent's atomicWrite temp (`<file>.writing-<pid>`): a dead writer's temp
   # is garbage — the rename either happened or it did not — and a live writer's
   # is mid-rename, microseconds old, kept.
+  for f in "$dir"/*.writing-*; do
+    [ -f "$f" ] || continue
+    pid=${f##*.writing-}
+    case "$pid" in '' | *[!0-9]*) continue ;; esac
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "keeping $f: pid $pid is alive"
+      SWEEP_KEPT=$((SWEEP_KEPT + 1)); continue
+    fi
+    if [ "$dry" = 1 ]; then
+      echo "would remove $f (writer $pid is dead)"; SWEEP_GONE=$((SWEEP_GONE + 1))
+    elif rm -f "$f" 2>/dev/null; then
+      echo "removed $f (writer $pid is dead)"; SWEEP_GONE=$((SWEEP_GONE + 1))
+    else
+      echo "  ! could not remove $f — left in place"
+    fi
+  done
+  return 0
+}
+
+# ------------------------------------------------------- the return-dir sweep
+#
+# `state/return/` accumulates the receipts of the bare resume: every return leg
+# leaves `msg.<sid>.consumed` and `response.<sid>`, keyed by the PARENT's session
+# id, and nothing ever removed them — the growth is per distinct parent, bounded
+# per sid only by the next leg's `write_return_msg`. The witness is the parent's
+# own registration in the stop dir — the same sid, written at session_start by
+# every pi session, because pibar ships as a pi package the whole agent loads.
+# A live parent keeps its receipts; a dead one gives them back; and so does a
+# MISSING registration: a live parent always registers, so absence is itself the
+# fact that no parent lives — the clause that reaps the receipts whose
+# registration an earlier prune already took.
+#
+# Only the COMPLETED protocol is reaped. A pending `msg.<sid>` (unconsumed) is
+# never touched: the conductor writes it while the parent is dead BY DESIGN —
+# the return leg is what resumes it — and the message names no record to witness
+# that phase, so no fact, no deletion, and the next leg's clear is its bound.
+# The stop dir keeps its `response.*` as the conductor's observation; the return
+# dir's is never read by the conductor (typing the bare resume line ends its
+# watching) and the parent's own transcript holds the injection — a duplicate
+# receipt, not evidence.
+return_dir_sweep() { # $1 = dry (0/1); adds to SWEEP_GONE / SWEEP_KEPT
+  local dry="$1" dir="$HOME_DIR/state/return" reg f name sid pid
+  [ -d "$dir" ] || return 0
+  for f in "$dir"/msg.*.consumed "$dir"/response.*; do
+    [ -f "$f" ] || continue
+    name=${f##*/}
+    case "$name" in
+      *.writing-*) continue ;; # temps: the writer-pid rule below
+      msg.*) sid=${name#msg.}; sid=${sid%.consumed} ;;
+      response.*) sid=${name#response.} ;;
+    esac
+    reg="$HOME_DIR/state/stop/agent.$sid"
+    if [ -f "$reg" ]; then
+      pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$reg" 2>/dev/null)
+      case "$pid" in
+        '' | *[!0-9]*)
+          echo "keeping $f: its registration names no pid — not deleting on a guess"
+          SWEEP_KEPT=$((SWEEP_KEPT + 1)); continue ;;
+      esac
+      if kill -0 "$pid" 2>/dev/null; then
+        echo "keeping $f: the parent pid $pid is alive"
+        SWEEP_KEPT=$((SWEEP_KEPT + 1)); continue
+      fi
+    fi
+    # Dead pid, or no registration at all: no parent lives to need the receipt.
+    if [ "$dry" = 1 ]; then
+      echo "would remove $f"; SWEEP_GONE=$((SWEEP_GONE + 1))
+    elif rm -f "$f" 2>/dev/null; then
+      echo "removed $f"; SWEEP_GONE=$((SWEEP_GONE + 1))
+    else
+      echo "  ! could not remove $f — left in place"
+    fi
+  done
+  # The extension's atomicWrite temps (`<file>.writing-<pid>`): a dead writer's
+  # temp is garbage, a live writer's is mid-rename and kept — the stop dir's rule.
   for f in "$dir"/*.writing-*; do
     [ -f "$f" ] || continue
     pid=${f##*.writing-}
@@ -4457,6 +4533,14 @@ cmd_doctor() {
     echo "disk: $stops session registration(s) under $HOME_DIR/state/stop"
     echo "  dead sessions only:  pibar prune --dry-run"
   fi
+  # The return dir accumulates the same invisible way: one receipt pair per parent
+  # that ever came back, none ever removed. Point at the count; the sweep is prune's.
+  local rets
+  rets=$(ls -1 "$HOME_DIR"/state/return/msg.*.consumed "$HOME_DIR"/state/return/response.* 2>/dev/null | wc -l | tr -d ' ')
+  if [ -n "$rets" ] && [ "$rets" != 0 ]; then
+    echo "disk: $rets return receipt(s) under $HOME_DIR/state/return"
+    echo "  exited parents only:  pibar prune --dry-run"
+  fi
   WHO="doctor"
   local fix=0 clean=0 file
   for arg in "$@"; do
@@ -5019,7 +5103,7 @@ usage() {
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
   # Restated whenever the header block grows — the pin ("the id the engine actually
   # served") moves with the last line, and this number is the restatement.
-  sed -n '4,85p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,86p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

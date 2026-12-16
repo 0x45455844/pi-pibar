@@ -262,7 +262,7 @@ test("the sweep takes a dead sid's registration and its terminal request, and ke
     "the observation of a leg that died before its cleanup survives as evidence");
   assert.match(r.stdout, /removed \S*agent\.dead-sid/);
   assert.match(r.stdout, /removed \S*request\.dead-sid \(request done is terminal\)/);
-  assert.match(r.stdout, /stop-dir file\(s\) removed/);
+  assert.match(r.stdout, /state-dir file\(s\) removed/);
 });
 
 test("a dead sid's request survives while its record reads non-terminal — the stop phase is the parent dying BY DESIGN", async () => {
@@ -323,6 +323,111 @@ test("a registration with no readable pid is kept and named, and a request with 
   assert.match(r.stdout, /keeping \S*agent\.corrupt: no pid to witness/);
   assert.ok(existsSync(join(stopDirOf(), "request.no-anchor")),
     "the registration is the anchor: a request with none is out of the sweep's sight, not its sentence");
+});
+
+// ------------------------------------------------------- the return-dir sweep
+// `state/return/` accumulates the receipts of the bare resume: every return leg
+// leaves `msg.<sid>.consumed` + `response.<sid>` keyed by the PARENT's sid, and
+// nothing ever removed them. The witness is the parent's stop registration — the
+// same sid — and a MISSING registration is itself the fact: pibar ships as a pi
+// package, every session registers at session_start, so absence means no parent
+// lives. A pending (unconsumed) `msg.<sid>` is never touched: the conductor
+// writes it while the parent is dead BY DESIGN — the return leg resumes it.
+
+const returnDirOf = () => join(home, "state", "return");
+const returnWrite = (name, text) => {
+  mkdirSync(returnDirOf(), { recursive: true });
+  writeFileSync(join(returnDirOf(), name), text);
+};
+
+test("a dead parent gives back its receipts, in the same pass as its registration", async () => {
+  const dead = await deadPid();
+  stopWrite("agent.dead-ret", `{"pid":${dead}}\n`);
+  returnWrite("msg.dead-ret.consumed", "the brief that was injected\n");
+  returnWrite("response.dead-ret", '{"state":"injected","at_ms":1,"msg_bytes":7}\n');
+
+  const r = await pibar(["prune"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(join(returnDirOf(), "msg.dead-ret.consumed")),
+    "the consumed brief goes once no parent lives");
+  assert.ok(!existsSync(join(returnDirOf(), "response.dead-ret")),
+    "the injection receipt goes — the conductor never reads it and the parent's transcript holds the message");
+  assert.ok(!existsSync(join(stopDirOf(), "agent.dead-ret")), "the registration goes with it");
+  assert.match(r.stdout, /removed \S*msg\.dead-ret\.consumed/);
+  assert.match(r.stdout, /removed \S*response\.dead-ret/);
+});
+
+test("orphan receipts go with no registration at all — absence is the fact that no parent lives", async () => {
+  returnWrite("msg.orphan-ret.consumed", "an old brief\n");
+  returnWrite("response.orphan-ret", '{"state":"injected","at_ms":1,"msg_bytes":3}\n');
+
+  const r = await pibar(["prune"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(join(returnDirOf(), "msg.orphan-ret.consumed")),
+    "a live parent always registers, so no registration means no parent — the backlog this clause reaps");
+  assert.ok(!existsSync(join(returnDirOf(), "response.orphan-ret")));
+  assert.match(r.stdout, /removed \S*msg\.orphan-ret\.consumed/);
+});
+
+test("a live parent keeps its receipts, and a corrupt registration keeps them too", async () => {
+  const child = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+  child.unref();
+  try {
+    stopWrite("agent.live-ret", `{"pid":${child.pid}}\n`);
+    returnWrite("msg.live-ret.consumed", "fresh brief\n");
+    returnWrite("response.live-ret", '{"state":"injected","at_ms":1,"msg_bytes":3}\n');
+    stopWrite("agent.corrupt-ret", "not json at all\n");
+    returnWrite("msg.corrupt-ret.consumed", "brief of a guessable fate\n");
+
+    const r = await pibar(["prune"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(existsSync(join(returnDirOf(), "msg.live-ret.consumed")),
+      "the parent is alive — its receipts are recent protocol, whatever their age");
+    assert.ok(existsSync(join(returnDirOf(), "response.live-ret")));
+    assert.match(r.stdout, /keeping \S*msg\.live-ret\.consumed: the parent pid \d+ is alive/);
+    assert.ok(existsSync(join(returnDirOf(), "msg.corrupt-ret.consumed")),
+      "no pid means no fact means no deletion — the stop dir's rule rides along");
+    assert.match(r.stdout, /keeping \S*msg\.corrupt-ret\.consumed: its registration names no pid/);
+  } finally {
+    child.kill();
+  }
+});
+
+test("a pending msg is never touched, and the writer-dead temps go", async () => {
+  const dead = await deadPid();
+  const child = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+  child.unref();
+  try {
+    stopWrite("agent.pending-ret", `{"pid":${dead}}\n`);
+    returnWrite("msg.pending-ret", "a brief awaiting its resume\n");
+    returnWrite("response.pending-ret.writing-999999", '{"pid":999999}\n'); // writer dead
+    returnWrite(`response.fresh-ret.writing-${child.pid}`, '{"x":1}\n'); // a live writer may still rename
+
+    const r = await pibar(["prune"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(existsSync(join(returnDirOf(), "msg.pending-ret")),
+      "the conductor writes the msg while the parent is dead BY DESIGN — pid-dead cannot tell that from gone-for-good");
+    assert.ok(!existsSync(join(returnDirOf(), "response.pending-ret.writing-999999")),
+      "a dead writer's temp is garbage: the rename either happened or it did not");
+    assert.ok(existsSync(join(returnDirOf(), `response.fresh-ret.writing-${child.pid}`)),
+      "a live writer's temp is microseconds old — kept");
+    assert.match(r.stdout, /removed \S*response\.pending-ret\.writing-999999 \(writer 999999 is dead\)/);
+  } finally {
+    child.kill();
+  }
+});
+
+test("the return sweep's dry run names the receipts and deletes nothing", async () => {
+  returnWrite("msg.dry-ret.consumed", "brief\n");
+  returnWrite("response.dry-ret", '{"state":"injected","at_ms":1,"msg_bytes":1}\n');
+
+  const r = await pibar(["prune", "--dry-run"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(existsSync(join(returnDirOf(), "msg.dry-ret.consumed")), "dry run deletes nothing");
+  assert.ok(existsSync(join(returnDirOf(), "response.dry-ret")));
+  assert.match(r.stdout, /would remove \S*msg\.dry-ret\.consumed/);
+  assert.match(r.stdout, /would remove \S*response\.dry-ret\b/);
+  assert.match(r.stdout, /state-dir file\(s\) would go/);
 });
 
 test("the sweep's dry run names every file and deletes nothing, and the writer-dead temps go", async () => {
