@@ -28,7 +28,7 @@ request after it is the one `warm-return` answers for.
 | | value | command |
 |---|---|---|
 | survives a restart | of **the same model** only: the namespace digests the weights manifest, the KV and state layouts, the YaRN factor and the cache format | splash `docs/server.md` § *persistent cache* |
-| one root, one quota | one quota covers every model, and under pressure the caches nobody holds go "least recently used first, before this one gives up a copy of its own": at `auto`'s 32 G the running leg evicts the absent model, which 128 G stops | same |
+| one root, one quota | one quota covers every model; under pressure the caches nobody holds go "least recently used first, before this one gives up a copy of its own" — and a raising the quota does NOT stop it: a 192 G root deleted a single 192.1 GiB namespace wholesale at the sibling's boot, because that one generation alone outgrew the root | splash `docs/server.md` § *persistent cache*; splash-tel `cache.md` § one quota |
 | one conversation | ~1.3 GiB of KV per 100K tokens (12.9 KiB/token int8) plus ~70 MiB of state: both legs fit a 128 G root | `memory_plan.model.kv_page_bytes` |
 | clean stop only | a clean stop writes the waiting points newest-first, up to 6 s; a kill loses them, so the conductor stops with SIGINT and never escalates | splash `docs/server.md` § *persistent cache* |
 
