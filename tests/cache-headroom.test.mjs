@@ -113,6 +113,37 @@ test("a `stop` leg with a non-splash ED is silent; the same leg with a splash-fa
   assert.match(splashLog, WARN, splashLog);
 });
 
+test("the warn boundary is the unrounded quotient — the same root state reads the same in both surfaces", async () => {
+  // The dash compares the full-precision percentage; a pibar that compared its own
+  // one-decimal DISPLAY rounding would call 89.98% a 90.0% warning — the same box
+  // reading COLD in the log and ok in the footer. Rounding is for the print, never
+  // for the decision.
+  hygiene(172.76, 192); // 89.979% — rounds to 90.0 for display, sits under the bound
+  const r = await pibar(["ask"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(readLog(requestId(r.stdout)), WARN);
+
+  // And the inclusive boundary itself: exactly 90.0% warns.
+  resetHome();
+  hygiene(172.8, 192); // 90.0%
+  const at = await pibar(["ask"]);
+  assert.equal(at.status, 0, at.stderr);
+  assert.match(readLog(requestId(at.stdout)), WARN);
+});
+
+test("a refused leg stays silent: the precheck answers after the ask-time refusals", async () => {
+  // Remote27B is family splash on a socket of its own, so its pair derives `restart`
+  // and the precheck WOULD fire — but an EM at tier 0 is refused (the leg needs ctl
+  // verbs the family does not offer), and a leg that will not happen earns no
+  // cold-return warning.
+  hygiene(188, 192);
+  const r = await pibar(["ask", "--mode", "forward"],
+                        { env: { PI_PROVIDER: "Remote27B", PI_MODEL: ED_REMOTE } });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /tier 0/);
+  assert.doesNotMatch(readLog(requestId(r.stdout)), WARN);
+});
+
 test("run names it again before the first verb, and the swap runs anyway — the warning gates nothing", async () => {
   hygiene(188, 192);
   const asked = await pibar(["ask"]);

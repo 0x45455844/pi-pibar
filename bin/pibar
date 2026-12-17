@@ -2669,10 +2669,13 @@ cache_headroom_precheck() { # transition, ed_provider -> logs, always returns 0
   is_num "$used" || return 0
   is_num "$quota" || return 0
   fge "$quota" 0.001 || return 0
-  local pct
-  pct=$(awk -v u="$used" -v q="$quota" 'BEGIN { printf "%.1f", u * 100 / q }')
+  # Compare on the UNROUNDED quotient (the dash's rule — the two surfaces must call one
+  # root state the same way); round only for display.
+  local pct pct_disp
+  pct=$(awk -v u="$used" -v q="$quota" 'BEGIN { printf "%.6f", u * 100 / q }')
   awk -v p="$pct" -v w="$CACHE_WARN_PCT" 'BEGIN { exit !(p >= w) }' || return 0
-  log "CACHE  headroom ${used}G/${quota}G = ${pct}% — the mid-leg splash boot enforces the"
+  pct_disp=$(awk -v p="$pct" 'BEGIN { printf "%.1f", p }')
+  log "CACHE  headroom ${used}G/${quota}G = ${pct_disp}% — the mid-leg splash boot enforces the"
   log "  quota while SM's namespace is unheld: it will likely be evicted and the return COLD."
   log "  To pre-pay the cold return instead: free DEAD/CANDIDATE siblings first (keeps SM warm):"
   log "  \`$ctl hygiene\` names them, \`$ctl hygiene --delete <hash>\` reclaims one. (warns at"
@@ -3902,12 +3905,6 @@ cmd_ask() {
   fi
   transition=$(printf '%s\n' "$trans_out" | sed -n 's/^transition=//p' | head -1)
   log "transition  $transition — $(printf '%s\n' "$trans_out" | sed -n 's/^reason=//p' | head -1)"
-  # The cache-headroom precheck, answered at the keyboard like the rest of the ask-time
-  # verdicts: a leg whose mid-leg boot may evict SM's namespace gets its cold return
-  # NAMED here, so the operator chooses warm-swap vs pre-wiped cold start instead of
-  # discovering it at comeback. Read-only (hygiene without --apply deletes nothing),
-  # silent on `none`, and it refuses nothing on any transition.
-  cache_headroom_precheck "$transition" "$ed_provider"
   # An EM at tier 0 (readable) offers no ctl verbs, so a leg whose transition needs
   # them is refused here — naming `stop` — before the record exists and before any engine
   # verb. Every rung above it (1, 1.3, 2, 3) carries them. A `none` leg drives nothing,
@@ -3935,6 +3932,14 @@ cmd_ask() {
     echo "  Nothing was written, no handoff was composed, and no engine was asked." >&2
     return 2
   fi
+
+  # The cache-headroom precheck, answered at the keyboard like the rest of the ask-time
+  # verdicts and AFTER every ask-time refusal — a leg this call refuses emits no
+  # cold-return warning for a leg that will not happen. A leg whose mid-leg boot may
+  # evict SM's namespace gets its cold return NAMED here, so the operator chooses
+  # warm-swap vs pre-wiped cold start instead of discovering it at comeback. Read-only
+  # (hygiene without --apply deletes nothing), silent on `none`, and it refuses nothing.
+  cache_headroom_precheck "$transition" "$ed_provider"
 
   # The gates split with what the transition DOES. The BOX gates are all true of the machine
   # rather than of the leg — one live session, EM idle, the engine's own port live and serving
