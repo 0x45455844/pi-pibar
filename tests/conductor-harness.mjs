@@ -123,7 +123,7 @@ export function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", `dies-${port}`, "pane-seq", "pane-line"])
+  for (const junk of ["busy", `dies-${port}`, "pane-seq", "pane-line", "hygiene.txt"])
     rmSync(join(stateDir, junk), { force: true });
   serve(EM);
 });

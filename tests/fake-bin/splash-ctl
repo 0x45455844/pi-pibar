@@ -26,6 +26,16 @@
 #                the 27B, so a forgotten MODEL= is a silent wrong engine
 set -u
 cmd="${1:-status}"; port="${2:-8100}"
+# `hygiene` is a read-only observation, not an engine verb: it answers from a fixture
+# BEFORE the call log, so the suite's "touched no engine" pins stay about up/stop/restart.
+# The fixture is the hygiene report verbatim; its absence is the ctl that has no hygiene
+# verb (exit 2), which the conductor's precheck reads as silence.
+if [ "$cmd" = hygiene ]; then
+  if [ -f "${FAKE_STATE:?}/hygiene.txt" ]; then
+    cat "${FAKE_STATE:?}/hygiene.txt"; exit 0
+  fi
+  echo "fake splash-ctl: hygiene not implemented" >&2; exit 2
+fi
 printf 'cmd=%s port=%s MODEL=%s TEMPERATURE=%s TOP_P=%s TOP_K=%s SEED=%s CTX=%s SPLASH_CMD=%s\n' \
   "$cmd" "$port" "${MODEL-}" "${TEMPERATURE-}" "${TOP_P-}" "${TOP_K-}" "${SEED-}" "${CTX-}" "${SPLASH_CMD-}" \
   >> "${FAKE_CALLS:-/dev/null}"

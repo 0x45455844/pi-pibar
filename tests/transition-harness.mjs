@@ -175,7 +175,7 @@ export function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", "pane-seq", "pane-line"])
+  for (const junk of ["busy", "pane-seq", "pane-line", "hygiene.txt"])
     rmSync(join(stateDir, junk), { force: true });
   for (const p of [emPort, edLocalPort, edRemotePort, edHttpPort, edNowherePort]) {
     for (const junk of ["busy", "dies", "foreign-key", "no-status", "flagged", "loading"])

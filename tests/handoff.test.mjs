@@ -287,7 +287,7 @@ beforeEach(async () => {
   mkdirSync(join(home, "state"), { recursive: true });
   mkdirSync(join(home, "log"), { recursive: true });
   calls = join(root, `calls-${tick}`);
-  for (const junk of ["busy", `dies-${port}`, "pane-seq", "pane-line"]) {
+  for (const junk of ["busy", `dies-${port}`, "pane-seq", "pane-line", "hygiene.txt"]) {
     rmSync(join(stateDir, junk), { force: true });
   }
   port = server.address().port;

@@ -1,5 +1,5 @@
 <!-- budget: ≤ 225 lines / 17 KB — the vocabulary home: read whole by anyone naming, renaming,
-     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 213 / 16.4 KB
+     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 222 / 16.8 KB
      → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Glossary — pibar's words, named once
@@ -176,6 +176,15 @@ record, never the box (ruling 16, `transition.md`).
 - **settle** — the wait for freed RAM after EM stops, against the **RAM floor**
   (`PIBAR_RAM_FLOOR_GB`, default 48 GB, this box tuned to 64): below floor WARNS and proceeds
   (ruling 20) — a gate on a measured limit never stops the swap.
+- **cache headroom** — the splash cache root's used/quota, read from `<family>-ctl
+  hygiene` at ask-time and at the run seam before the first verb. The danger is the
+  **mid-leg boot**: SM's namespace is unheld while ED runs, and quota enforcement deletes
+  only unheld directories (splash-tel `cache.md` § one quota). At or over
+  `PIBAR_CACHE_WARN_PCT` (default 90; `0` disables) the log names the likely eviction and
+  the reclaim command (`hygiene --delete <hash>`; free DEAD/CANDIDATE siblings first, keep
+  SM's own namespace warm) — a NAME, not a gate, like the RAM floor. Fires on `restart`
+  and on `stop` with a splash-family ED (the root is per-install, not per-port); silent on
+  `none` and on non-splash EDs, because no splash boot runs mid-leg to enforce the quota.
 - **seam** — the env/file boundary where a box or a test suite injects values: `PIBAR_*` env
   (the header of `bin/pibar`), `$PIBAR_HOME/tune.local` (env > file > code default; the
   seam invites, never refuses), `PIBAR_CTL` (prepended to PATH — how the suite shadows

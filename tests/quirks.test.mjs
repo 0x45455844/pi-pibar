@@ -117,7 +117,7 @@ function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", "pane-seq", "pane-line"])
+  for (const junk of ["busy", "pane-seq", "pane-line", "hygiene.txt"])
     rmSync(join(stateDir, junk), { force: true });
   for (const p of [emPort, edLocalPort, edMultiPort]) {
     for (const junk of ["busy", "no-status", "dies"])

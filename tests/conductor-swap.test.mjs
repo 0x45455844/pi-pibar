@@ -494,7 +494,7 @@ test("the stop bound refuses naming the pane and the agent's last answer", async
 });
 
 test("the polite stop wait renews the lease — a max-length wait never ages it out", async () => {
-  // The C53 mechanism: SM_STOP_S (120) > LEASE_S (90) by default, so a polite wait
+  // The polite-stop-wait mechanism: SM_STOP_S (120) > LEASE_S (90) by default, so a polite wait
   // that renews nothing ALWAYS expires the lease mid-wait, and a guard watching the
   // record reads expired lease + live pid + `ready` port as a false wedge. The fix is
   // the sd_exit_wait discipline: renew at the top of every poll. The test tunes the

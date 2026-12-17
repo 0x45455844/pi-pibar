@@ -127,7 +127,7 @@ function resetHome() {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", `dies-${port}`, `dies-${edPort}`, "pane-seq", "pane-line"])
+  for (const junk of ["busy", `dies-${port}`, `dies-${edPort}`, "pane-seq", "pane-line", "hygiene.txt"])
     rmSync(join(engineState, junk), { force: true });
   writeFileSync(join(engineState, String(port)), EM);
   writeFileSync(join(engineState, String(edPort)), OMLX_MODEL);

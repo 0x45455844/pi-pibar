@@ -277,6 +277,11 @@ SETTLE_MAX="${PIBAR_SETTLE_MAX:-90}"
 # Healthy settles are measured per box (docs/results.tsv); the floor is the first value
 # a box tunes — its tune file sets what its own settle deserves.
 RAM_FLOOR_GB="${PIBAR_RAM_FLOOR_GB:-48}"
+# The cache-headroom precheck: the percentage of the splash cache quota at
+# which a swap's mid-leg boot is likely to quota-delete SM's now-unheld namespace
+# (the rules live in splash-tel `cache.md` § one quota). A NAME, not a gate, like
+# the RAM floor: it warns and proceeds. `0` disables.
+CACHE_WARN_PCT="${PIBAR_CACHE_WARN_PCT:-90}"
 READY_S="${PIBAR_READY_S:-120}"
 # `restored` is a claim about the port a few seconds LATER, not about the verb that just
 # returned. The second live swap wrote `restored` and `done` in the same second the engine
@@ -440,7 +445,7 @@ log() {
 # default is what every box shares. The wiring seams are not knobs at all — they say what
 # a process is, not what a box runs.
 TUNE_FILE="$HOME_DIR/tune.local"
-TUNE_NAMES='PORT HOST RAM_FLOOR_GB DEADLINE_S LEASE_S POLL_S SETTLE_MAX READY_S
+TUNE_NAMES='PORT HOST RAM_FLOOR_GB CACHE_WARN_PCT DEADLINE_S LEASE_S POLL_S SETTLE_MAX READY_S
             SETTLE_S VERIFY_S SD_START_S SD_WARN_S WEDGE_S UNATTENDED_S STARTUP_S
             GRACE_S GUARD_POLL_S SM_CLOSE_S SM_REOPEN_S SM_STOP_S STOP_DRAIN_S BUSY_WAIT_S LABEL_PREFIX'
 TUNE_CONTRIBUTED=""
@@ -2620,6 +2625,61 @@ swap_preflight() { # the verb being resolved, for the log
   return 1
 }
 
+# THE CACHE-HEADROOM PRECHECK — one number, root headroom, read from the family
+# ctl's `hygiene`. The danger it names is the MID-LEG boot: on `restart` (EM == ED, one
+# socket) or on a `stop` leg whose ED is a splash-family engine on its own port (the cache
+# root is per-install, not per-port), a splash boot enforces the shared quota while SM's
+# namespace is UNHELD, and quota enforcement deletes only unheld directories — whole
+# identity directories, the rules in splash-tel `cache.md` § one quota. At comeback EM
+# holds its own namespace and its boot cannot delete it, so `none` legs and non-splash
+# EDs are silent. When the root sits at or over `CACHE_WARN_PCT` of the quota, the log
+# says the mid-leg boot will likely evict SM's namespace and the return will be cold, and
+# names the reclaim command. A NAME, not a gate, like RAM_FLOOR_GB: it refuses nothing.
+# Hygiene is cheap (sub-second on a full root) and its absence is silence, never a failure:
+# a family with no `hygiene` verb, a ctl that is not there, or output this cannot read
+# leaves the leg exactly as it was.
+cache_headroom_precheck() { # transition, ed_provider -> logs, always returns 0
+  local how="$1" ed_provider="${2:-}"
+  [ "$CACHE_WARN_PCT" != 0 ] || return 0
+  case "$how" in restart) ;; stop) ;; *) return 0 ;; esac
+  # A splash boot must run DURING the leg, while SM's namespace is unheld. `restart`
+  # boots ED on the EM socket and EM is splash-family by the ask's own refusal; on
+  # `stop`, the boot is ED's, so ED's declared family decides. (A cold-start-contract
+  # `stop` leg is exactly this case; a warm-ED `stop` leg boots nothing mid-leg and the
+  # family check below still answers it correctly for the splash family — the root is
+  # per-install, so a splash ED's boot enforces the same quota whatever started it.)
+  local fam
+  if [ "$how" = restart ]; then
+    fam=$(em_family 2>/dev/null) || return 0
+  else
+    local out
+    out=$("$PY" "$LIB/engines.py" resolve --provider "$ed_provider" --file "$ENGINES_JSON" 2>/dev/null) || return 0
+    fam=$(printf '%s\n' "$out" | sed -n 's/^family=//p' | head -1)
+  fi
+  [ "$fam" = splash ] || return 0
+  local ctl hy out used quota
+  ctl=$(em_ctl 2>/dev/null) || return 0
+  [ -x "$ctl" ] || return 0
+  out=$("$ctl" hygiene 2>/dev/null) || return 0
+  # `headroom  quota 192G  used 52.2G  free 139.8G  volume 522G free` — the ONE pair of
+  # numbers this rule reads. `quota unset` (no MAX_CACHE_DISK) means the engine's own
+  # default governs and hygiene names no number to compare against: silence.
+  used=$(printf '%s\n' "$out" | sed -n 's/^headroom.*quota [0-9.]*G  used \([0-9.]*\)G.*/\1/p' | head -1)
+  quota=$(printf '%s\n' "$out" | sed -n 's/^headroom.*quota \([0-9.]*\)G.*/\1/p' | head -1)
+  is_num "$used" || return 0
+  is_num "$quota" || return 0
+  fge "$quota" 0.001 || return 0
+  local pct
+  pct=$(awk -v u="$used" -v q="$quota" 'BEGIN { printf "%.1f", u * 100 / q }')
+  awk -v p="$pct" -v w="$CACHE_WARN_PCT" 'BEGIN { exit !(p >= w) }' || return 0
+  log "CACHE  headroom ${used}G/${quota}G = ${pct}% — the mid-leg splash boot enforces the"
+  log "  quota while SM's namespace is unheld: it will likely be evicted and the return COLD."
+  log "  To pre-pay the cold return instead: free DEAD/CANDIDATE siblings first (keeps SM warm):"
+  log "  \`$ctl hygiene\` names them, \`$ctl hygiene --delete <hash>\` reclaims one. (warns at"
+  log "  ${CACHE_WARN_PCT}%, \`PIBAR_CACHE_WARN_PCT\`; a name, not a gate — the swap proceeds.)"
+  return 0
+}
+
 # The drain wait, at both EM-stop seams: SM is dead, nothing has moved, and the engine
 # stands idle here so its background writer finishes the last turns' restore points before the
 # stop's SIGINT has to write them. The knob and the mechanism are named at
@@ -2650,6 +2710,11 @@ run_restart_leg() {
   # first verb, and stopping a hand-started engine is the harm the operator took — so the
   # same rule `restore_em` applies is applied here, before the verb rather than after.
   swap_preflight restart || return 1
+
+  # The cache-headroom precheck, before the first verb: the mid-leg boot is this leg's
+  # own ED `up` on this socket, and the eviction it may cause is decided by the root as
+  # it is NOW, before anything stops.
+  cache_headroom_precheck restart
 
   # The drain wait: SM is dead and the engine stands — idle here, before its first
   # verb, so the cache flush is the engine's own work and not the stop's last resort.
@@ -2762,6 +2827,9 @@ run_quiet_leg() { # stop | none
   # no port, so it never refuses for a drift it does not care about.
   if [ "$how" = stop ]; then
     swap_preflight stop || return 1
+    # The same precheck at the same seam: on a splash-family ED the root is shared, and
+    # the boot that enforces it runs mid-leg while SM's namespace is unheld.
+    cache_headroom_precheck stop "$ed_provider"
   fi
 
   # ED's own triple, asked AGAIN — and asked BEFORE any verb: `ask` gated it minutes ago and a
@@ -3834,6 +3902,12 @@ cmd_ask() {
   fi
   transition=$(printf '%s\n' "$trans_out" | sed -n 's/^transition=//p' | head -1)
   log "transition  $transition — $(printf '%s\n' "$trans_out" | sed -n 's/^reason=//p' | head -1)"
+  # The cache-headroom precheck, answered at the keyboard like the rest of the ask-time
+  # verdicts: a leg whose mid-leg boot may evict SM's namespace gets its cold return
+  # NAMED here, so the operator chooses warm-swap vs pre-wiped cold start instead of
+  # discovering it at comeback. Read-only (hygiene without --apply deletes nothing),
+  # silent on `none`, and it refuses nothing on any transition.
+  cache_headroom_precheck "$transition" "$ed_provider"
   # An EM at tier 0 (readable) offers no ctl verbs, so a leg whose transition needs
   # them is refused here — naming `stop` — before the record exists and before any engine
   # verb. Every rung above it (1, 1.3, 2, 3) carries them. A `none` leg drives nothing,

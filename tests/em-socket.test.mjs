@@ -108,7 +108,7 @@ const resetHome = () => {
 
 beforeEach(() => {
   resetHome();
-  for (const junk of ["busy", "pane-seq", "pane-line", `dies-${port}`, `loading-${port}`])
+  for (const junk of ["busy", "pane-seq", "pane-line", `dies-${port}`, `loading-${port}`, "hygiene.txt"])
     rmSync(join(stateDir, junk), { force: true });
   serve(MODEL);
 });

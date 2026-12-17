@@ -83,7 +83,7 @@ after(() => {
 const serve = (id) => writeFileSync(join(stateDir, String(port)), id);
 
 beforeEach(() => {
-  for (const junk of ["busy", "pane-seq", "pane-line", `dies-${port}`])
+  for (const junk of ["busy", "pane-seq", "pane-line", `dies-${port}`, "hygiene.txt"])
     rmSync(join(stateDir, junk), { force: true });
 });
 
