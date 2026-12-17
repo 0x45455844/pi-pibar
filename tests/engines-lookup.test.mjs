@@ -165,7 +165,7 @@ test("a row without model_tiers answers the provider's tier for every model", ()
 });
 
 test("a malformed model_tiers is bad-row on EVERY resolve — the pair's or not", () => {
-  for (const mt of ["nope", 42, { "": 3 }, { " ": 3 }, { m: 2 }, { m: true }, { m: "3" }, { m: 3.5 }]) {
+  for (const mt of ["nope", 42, { "": 3 }, { " ": 3 }, { m: 2.5 }, { m: true }, { m: "3" }, { m: 3.5 }]) {
     const file = declare({ Bad: { family: "splash", tier: 1, model_tiers: mt } });
     const withModel = engines(["resolve", "--provider", "Bad", "--model", "m", "--file", file]);
     assert.equal(withModel.status, BAD_ROW, `model_tiers=${JSON.stringify(mt)}: ${withModel.stderr}`);
@@ -175,6 +175,23 @@ test("a malformed model_tiers is bad-row on EVERY resolve — the pair's or not"
     const withoutModel = engines(["resolve", "--provider", "Bad", "--file", file]);
     assert.equal(withoutModel.status, BAD_ROW, `provider-level: ${withoutModel.stderr}`);
   }
+});
+
+test("the ladder accepts the revived rungs — 2 and 1.3 resolve and print their rung", () => {
+  const file = declare({
+    Warm: {
+      family: "warmfam", tier: 2,
+      model_tiers: { "cold-model": 1, "idle-model": 1.3 },
+    },
+  });
+  assert.equal(resolveLookup("Warm", { file }).tier, "2");
+  assert.equal(resolvePair("Warm", "cold-model", { file }).tier, "1");
+  assert.equal(resolvePair("Warm", "idle-model", { file }).tier, "1.3");
+});
+
+test("an integer-valued float normalizes — 2.0 is tier 2, printed as 2", () => {
+  const file = declare({ Norm: { family: "nf", tier: 2.0 } });
+  assert.equal(resolveLookup("Norm", { file }).tier, "2");
 });
 
 // ── bad rows, one refusal per shape ─────────────────────────────────────────────
@@ -189,7 +206,7 @@ test("a row with a missing or unusable family is refused", () => {
 });
 
 test("a row with a missing, unusable or out-of-range tier is refused", () => {
-  for (const tier of [undefined, "2", 2, true, 3.5, 4, -1, 2.5]) {
+  for (const tier of [undefined, "1.3", "2", true, 0.5, 1.5, 2.5, 3.5, 4, -1]) {
     const file = declare({ Bad: { family: "splash", ...(tier === undefined ? {} : { tier }) } });
     const r = engines(["resolve", "--provider", "Bad", "--file", file]);
     assert.equal(r.status, BAD_ROW, `tier=${tier}: ${r.stdout} ${r.stderr}`);

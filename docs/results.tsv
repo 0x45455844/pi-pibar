@@ -268,3 +268,9 @@
 2026-12-06 17:20	suite	SU7	close_wall_s	77	s	npm test 448/448 on the closed tree (d5e31e9), wall 77 s against the 3-minute gate — the knob pass (598→380 s), the shard split (371ce51: the one 388 s file became nine shards + harnesses), and both absence sleeps replaced by probe-floor observation waits (a591a97: the guard's own FAKE_CALLS probe count, floor = K×POLL_S sleeps, mutation-checked both directions); no fixed sleep past a whole second remains (grep over tests/); test:fast 338/338 — row gate closed
 # 2026-12-07 16:34  schema=A  kapitsa=0.2.43  legs: kapitsa:8013=super-vl ctx=420k draft=lilicorr  box=Apple M5 Max 128 GB  SU12 gate leg r-2026-12-07-162725
 2026-12-07 16:34	A	r-2026-12-07-162725	ED_rss_gb	73.8	GB	120B SD leg on Kapitsa super-vl @420k; Metal ceiling 107.5 GB — headroom 33.7 GB. Caveats: ps-RSS peak of engine run 1 (the model stopped its own server mid-leg; the owner restarted it; run 2 unsampled — same weights, similar work); ps-RSS undercounts Metal wired memory (weights alone are 75.4 GB); text leg — vision tower (+1.7 GB) never loaded.
+# 2026-12-17 10:35  omlx census  box=Apple M5 Max 128 GB  ED=OMLX :8000  model=Qwen3.8-27B-Uncensored-oQ8e-bf16-mtp-MLX (bare dir id — no org prefix)  probe=~8K tok, max_tokens=8, stream
+2026-12-17 10:35	omlx	omlx-census	cold_ttft_s	3.11	s	first request after up: load + prefill
+2026-12-17 10:35	omlx	omlx-census	warm_ttft_s	0.014	s	same body, no restart — in-process cache
+2026-12-17 10:35	omlx	omlx-census	resume_ttft_s	2.50	s	same body after stop→up; up duration not timed
+2026-12-17 10:35	omlx	omlx-census	cache_survives	cold	verdict	resume 2.50 ≈ cold 3.11, 180x warm 0.014 — no prefix cache survives the restart; tier 1 stands
+2026-12-17 10:35	omlx	omlx-census	served_ids	bare_dir_ids	verdict	/v1/models answers the catalog (dir names, no org prefix); served_model reads rows[0] = catalog head (Bolt-E4B), not residency — the webui load state is the residency read

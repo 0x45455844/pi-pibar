@@ -393,14 +393,14 @@ function seedSessionFile(tools = "read,grep,find,ls,bash,finish", sid = "seed-se
   return file;
 }
 
-test("a chained ask below tier 3 is refused by name — the cold prefill is not paid for nothing", async () => {
-  // dykzei's ruling: chaining is a tier-3 privilege. OMLX declares tier 1 and no
+test("a chained ask at tier 1 is refused by name — the cold prefill is not paid for nothing", async () => {
+  // dykzei's ruling: the chain is an above-tier-1 privilege. OMLX declares tier 1 and no
   // model_tiers override, so the pair the ask resolves is tier 1 and the ask refuses at
   // the keyboard — before the held check, the gates, the record: nothing written.
   const before = readdirSync(join(home, "state")).filter((f) => f.endsWith(".json")).length;
   const r = await pibar(["ask", "--sd-session", "sess-tier", "--ed-provider", "OMLX"]);
   assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert.match(r.stderr, /tier-3 privilege/);
+  assert.match(r.stderr, /above-tier-1 privilege/);
   assert.match(r.stderr, /OMLX/, "the refusal names the pair it judged");
   assert.match(r.stderr, /fresh start/, "and what the lower tier means: every SDn is fresh");
   const after = readdirSync(join(home, "state")).filter((f) => f.endsWith(".json")).length;
@@ -416,7 +416,19 @@ test("a tier-1 provider's model_tiers:3 model PASSES the tier gate — the refus
   const r = await pibar(["ask", "--sd-session", "sess-permodel", "--ed-provider", "Strata"]);
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /names no session any leg stamped/);
-  assert.doesNotMatch(r.stderr, /tier-3 privilege/);
+  assert.doesNotMatch(r.stderr, /above-tier-1 privilege/);
+});
+
+test("a model_tiers:2 model PASSES the tier gate too — above tier 1 is the privilege", async () => {
+  // The revived rung, end to end: Strata's second declared model carries a tier-2
+  // override, so the pair sits above tier 1 and the chain gate lets it through. The
+  // refusal that follows is the record gate's — the proof the tier gate read the
+  // pair's rung, not the provider's name.
+  const r = await pibar(["ask", "--sd-session", "sess-tier2", "--ed-provider", "Strata",
+                         "--ed-model", "qwen3.8-flash-next-ud-q4_k_xl-t2"]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /names no session any leg stamped/);
+  assert.doesNotMatch(r.stderr, /above-tier-1 privilege/);
 });
 
 test("a chain id no record stamped is refused — the chain is a record-to-record fact", async () => {

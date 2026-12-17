@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 139 / 10.3 KB → ok: a new ruling or a new
+     anyone changing how a leg is asked or ended. At 136 / 10.7 KB → ok: a new ruling or a new
      number pays in the same edit, and the number's home is `results.tsv`, not this file.
      Check: ~/.pi/scripts/doc-budget -->
 
@@ -115,6 +115,12 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     turn is dropped, and the line that says why names this ruling. A stranger still stands
     down, busy or not: the ruling is about the weights pibar loaded. (dykzei.)
 
+23. **The ladder is warm-prefill survival; the chain is loop-scoped.** Tiers 3 / 2 / 1.3 / 1:
+    warm prefill survives a process restart / weights unload-reload / unload-by-idle with
+    smart timing / nothing — cold prefill. Above tier 1 the loop reuses ONE SD session (round 1
+    cold, rounds n>1 resumed onto the accumulated context); a finished loop releases the chain
+    and the next loop mints a fresh session. Ladder and gate: `engines.md`; words: `glossary.md`. (dykzei.)
+
 ## What the trial proved
 
 Proved, with rows in `docs/results.tsv`: the swap lands the box back on every exit path — success,
@@ -123,15 +129,6 @@ review round came back with two findings that survived a second review; forward 
 on a 48.6:1 handoff (2 re-derivations, no compaction) and the cold child caught a defect in its own
 brief; the leg's identity is the conductor's to name, not the probe's; and the resume bill is a
 race whose one winnable behaviour is asking the engine for nothing during the lockout.
-
-## Measured (re-run the command before quoting any of these)
-
-| | value | command |
-|---|---|---|
-| this box | 128 GB | `sysctl -n hw.memsize` |
-| decode, both boxes | ~35–42 tok/s | `results.tsv` |
-| full review, 8 files +51/−39, remote | ~1800 s | `NOTES.md`, webuicat row |
-| delta review, remote | ~2400 s | `delegates/NOTES.md` run-1 row |
 
 **A return is not the engine's tax.** The swap is seconds; the session's own bill is whether
 the index still holds its states — fullness is not the discriminator, the largest warm return

@@ -7,14 +7,18 @@ the same rule, so pibar, pi and the launchers read one `engines.json` the way th
 read one `models.json`. This file resolves that declaration and nothing else: no
 state, no engine verb, no probe, nothing written.
 
-The tiers (docs/engines.md): 0 readable, 1 restart-capable, 3 cache-aware —
-tier 3 decides the arms: `return` is offered only with a cache that
-survives the swap, and refused without it. `family` decides which ctl the loop
+The tiers are what warm prefill SURVIVES (docs/engines.md, decisions ruling 23):
+0 readable; 1 cold prefill (the family ctl's up/stop/restart — nothing warm
+survives); 1.3 survives unload-by-idle with smart timing; 2 survives weights
+unload/reload while the process lives; 3 survives a process restart — and tier 3
+decides the arms: `return` is offered only with a cache that survives the swap,
+and refused without it. The chain (`--sd-session`) is an above-tier-1 privilege:
+at tier 1 a chained leg pays the cold prefill every round for a chain that buys
+nothing. `family` decides which ctl the loop
 shells for the EM-side verbs;
-`tier` is the ceiling of what the loop may do with the provider's engine. The
-release door is retired: a declared door is a stale-able copy of a fact the engine
-answers, and the stop transition has no door to declare — a row declaring one is
-refused, not read.
+`tier` is the ceiling of what the loop may do with the provider's engine. The old
+release door stays retired: tier 2 declares a survival class, not a route — the
+engine answers the unload itself.
 
 TIER IS A FACT ABOUT THE PAIR (dykzei): a provider's engine can serve
 different weights with different cache semantics — Kapitsa warm-resumes the
@@ -26,7 +30,7 @@ not (the box default survives only for a leg nobody moved, the same shape the
 delegate model takes in `leg.py`). `resolve` without `--model` answers the
 provider's tier, unchanged for every caller that asks the provider-level
 question. Matching is exact and the map is validated like the tier beside it —
-a model_tiers entry that is not an integer in 0, 1 or 3 is `bad-row`, never a
+a model_tiers entry that is not a declared tier is `bad-row`, never a
 guess.
 
 Usage:
@@ -46,8 +50,8 @@ Verdicts, each its own exit code and its own word:
   3 no-file            no engines.json there, or not JSON, or no `engines` object
   4 no-provider        that name is not declared — the declared names are printed
   5 bad-row            the row declares a key outside {family, tier}, or family
-                       is not a non-empty string, or tier is not an integer in
-                       0, 1 or 3 — a row that is not an object is `no-provider`, not `bad-row`
+                       is not a non-empty string, or tier is not a number in
+                       0, 1, 1.3, 2 or 3 — a row that is not an object is `no-provider`, not `bad-row`
 """
 
 import argparse
@@ -61,7 +65,7 @@ NO_PROVIDER = 4
 BAD_ROW = 5
 
 FIELDS = ("provider", "family", "tier")
-TIERS = (0, 1, 3)
+TIERS = (0, 1, 1.3, 2, 3)
 ALLOWED_KEYS = ("family", "tier", "model_tiers")
 
 
@@ -112,6 +116,24 @@ def row_for(engines, name):
     return row
 
 
+def check_tier(value, what):
+    """One declared tier, validated: a number in TIERS, never a guess.
+
+    1.3 is a rung, so a declared tier is a NUMBER, not an int. An integer-valued
+    float is normalized (2.0 is tier 2, printed as `2` — one shape per rung on
+    the stdout), and a bool is refused because True is not tier 1, it is a
+    mistake.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise Verdict(BAD_ROW, "bad-row",
+                      f"{what} declares tier {value!r}, not a number in 0, 1, 1.3, 2 or 3")
+    tier = int(value) if float(value).is_integer() else float(value)
+    if tier not in TIERS:
+        raise Verdict(BAD_ROW, "bad-row",
+                      f"{what} declares tier {value}, outside 0, 1, 1.3, 2 or 3")
+    return tier
+
+
 def family_tier(row, name):
     """The row's (family, tier), or a refusal naming the key that isn't one."""
     for key in sorted(row):
@@ -122,14 +144,7 @@ def family_tier(row, name):
     if not isinstance(family, str) or not family.strip():
         raise Verdict(BAD_ROW, "bad-row",
                       f"provider {name} declares no family, or a family that is not a string")
-    tier = row.get("tier")
-    if isinstance(tier, bool) or not isinstance(tier, int):
-        raise Verdict(BAD_ROW, "bad-row",
-                      f"provider {name} declares tier {tier!r}, not an integer in 0, 1 or 3")
-    if tier not in TIERS:
-        raise Verdict(BAD_ROW, "bad-row",
-                      f"provider {name} declares tier {tier}, outside 0, 1 or 3")
-    return family.strip(), tier
+    return family.strip(), check_tier(row.get("tier"), f"provider {name}")
 
 
 def model_tiers_of(row, name):
@@ -146,19 +161,13 @@ def model_tiers_of(row, name):
     if not isinstance(declared, dict):
         raise Verdict(BAD_ROW, "bad-row",
                       f"provider {name} declares model_tiers that is not an object")
+    checked = {}
     for model, tier in declared.items():
         if not isinstance(model, str) or not model.strip():
             raise Verdict(BAD_ROW, "bad-row",
                           f"provider {name} declares a model_tiers key that is not a non-empty string")
-        if isinstance(tier, bool) or not isinstance(tier, int):
-            raise Verdict(BAD_ROW, "bad-row",
-                          f"provider {name} declares model {model!r} at tier {tier!r}, "
-                          "not an integer in 0, 1 or 3")
-        if tier not in TIERS:
-            raise Verdict(BAD_ROW, "bad-row",
-                          f"provider {name} declares model {model!r} at tier {tier}, "
-                          "outside 0, 1 or 3")
-    return declared
+        checked[model] = check_tier(tier, f"provider {name} model {model!r}")
+    return checked
 
 
 def cmd_resolve(args):

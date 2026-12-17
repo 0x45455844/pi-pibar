@@ -1,5 +1,5 @@
 <!-- budget: ≤ 225 lines / 17 KB — the vocabulary home: read whole by anyone naming, renaming,
-     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 209 / 15.6 KB
+     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 213 / 16.4 KB
      → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Glossary — pibar's words, named once
@@ -112,20 +112,21 @@ record, never the box (ruling 16, `transition.md`).
 - **chaining** — a leg that RESUMES the SD session a prior leg stamped (`--sd-session ID`)
   instead of launching a fresh one, so the ED warm-prefills across the round boundary. A
   **chained leg**'s line is the **return** entry's bare resume — the brief rides
-  `state/return/msg.<sid>` for pibar-return.js to inject. A tier-3 privilege: the resolved
-  ED pair must declare tier 3, and the **chain guard** answers at the keyboard — record,
-  role, engine pair, session file, declared surface — refusing a chain whose facts
-  disagree with the call. A chained ask never degrades to a fresh leg; the chain's warmth
-  verdict is **chain-warm**, the warm-return gate's sibling.
+  `state/return/msg.<sid>` for pibar-return.js to inject. An above-tier-1 privilege,
+  loop-scoped: one session per loop — round 1 mints it cold, rounds n>1 resume it onto the
+  accumulated context, a finished loop releases the chain — and the **chain guard** answers at
+  the keyboard — record, role, engine pair, session file, declared surface — refusing a chain
+  whose facts disagree with the call. A chained ask never degrades to a fresh leg; the chain's
+  warmth verdict is **chain-warm**, the warm-return gate's sibling.
 - **restore** — three senses, each named where it appears: (1) unqualified, the EXIT RULE's EM
   restoration (`pibar restore`, `restore_em*`); (2) weights restore — the engine restoring
   weights on the next request after a release, always written "restore on request"; (3)
   **restore points** — pi session state a resumed parent takes back (`return-vs-forward.md`),
   never shortened.
 - **release** — also three: (1) lease release — `state.py`'s holder gives up the lease
-  (`released_by` is a liveness field); the bare word's home. (2) weights release — retired with
-  tier 2; the `unload` row above releases weights, always phrased so. (3) the RAM hand-back after a
-  stop is a **settle**, never a release.
+  (`released_by` is a liveness field); the bare word's home. (2) weights release — the old
+  release door, retired; releasing weights now means the `unload` row above, always phrased so.
+  (3) the RAM hand-back after a stop is a **settle**, never a release.
 - **hold / unhold** — `pibar hold "why"`: every engine verb refuses (including `ask --dry-run`)
   until `pibar unhold`. The pen refuses too: its gate runs the repo's own commands, and
   held means pibar runs nothing of yours. Not to be confused with a **held tmux mode** —
@@ -187,10 +188,10 @@ record, never the box (ruling 16, `transition.md`).
   come off the engine are `engine.ed.model` (+ `resolved_from`) and `engine.em.model`
   (`state.py`'s rule).
 - **family / ctl / tier** — family decides which ctl (`$CTL/<family>-ctl`) the conductor shells
-  for the engine verbs; tier is the ceiling the engine earns: **0** readable (key, served id,
-  liveness), **1** restart-capable (`up`/`stop`/`restart`), **3** cache-aware (the cache decides
-  the arms). Tier 2 — the release door — is RETIRED: no declaration declares a door
-  (`engines.md`).
+  for the engine verbs; tier is what warm prefill survives: **0** readable (key, served id,
+  liveness), **1** cold prefill (`up`/`stop`/`restart`), **1.3** survives unload-by-idle with
+  smart timing, **2** survives weights unload/reload, **3** survives a process restart (the
+  cache decides the arms). Validation accepts the whole ladder (`engines.md`).
 - **verdicts** — a port read answers `id` (spoke and named a model), `refused` (something
   IS there and our credential is not its credential), `unanswered` (nothing readable). Only
   `unanswered` may resolve a START; `refused` resolves no switch verb. The failure it guards

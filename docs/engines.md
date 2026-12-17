@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 12 KB — the engine ladder: this box's per-provider capability
      table, the tier verdicts, the dynamic rung, the declaration seam — read whole before
      touching the EM side of the loop. Caps are dykzei's, given with the first commit.
-     At 120 / 8.5 KB → at the line cap; the next fact evicts one. Check: ~/.pi/scripts/doc-budget -->
+     At 119 / 8.7 KB → 1 line under the cap; the next fact evicts one. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine ladder: what each engine offers
 
@@ -9,7 +9,7 @@ Design record for the EM side of the loop. The review loop's principles — SM r
 leg runs on ED, the ping-pong — are engine-agnostic: they must not be splash-shaped. The
 ladder is a capability table, not a tier chart: one line per provider whose engine runs on
 this box, naming the verbs it ships, the verbs it has no shim for, what survives its switch,
-and that switch's measured cost (pibar `docs/results.tsv`, phases `SU6a`/`SU11`/`SU12`). Scope is
+and that switch's measured cost (pibar `docs/results.tsv`). Scope is
 this box only; a second box re-takes the census.
 
 ## The shape of the rule
@@ -28,10 +28,11 @@ this box only; a second box re-takes the census.
 
 ## The capability table
 
-The tier is the ceiling the loop may work at — declared in `engines.json`, an integer in 0/1/3,
-never silently tiered: **0** readable (key resolution, the served id, `/status` liveness);
-**1** restart (the family ctl's `up`/`stop`/`restart`); **3** cache-aware (tier 1 plus
-persistent-cache semantics — the cache decides the arms). Higher tiers contain lower ones.
+The tier is what warm prefill SURVIVES — declared in `engines.json`, never silently tiered:
+**0** readable (key resolution, the served id, `/status` liveness); **1** cold prefill (the
+family ctl's `up`/`stop`/`restart`; nothing warm survives); **1.3** survives unload-by-idle
+with smart timing; **2** survives weights unload/reload while the process lives; **3** survives
+a process restart (the cache decides the arms). Higher tiers contain lower ones.
 Tier is a fact about the PAIR: a row may declare `model_tiers` (exact model id ->
 tier), and `resolve --model` answers that pair's tier; a model nobody moved answers the provider's.
 
@@ -39,13 +40,9 @@ tier), and `resolve --model` answers that pair's tier; a model nobody moved answ
 |---|---|---|---|---|---|
 | `Splash` :8100 — this box's EM | 3 | `splash-ctl` `up`/`stop`/`restart`, `served_model`, `key` | nothing pibar needs | resume + cache, both (cached=4736–5024 on re-hit) | switch 20.9 s (stop 1.5 + settle 4.5 + up 14.9) |
 | `Strata` :8080 | 1 | `strata-ctl` `up`/`stop`/`restart`, `key` | nothing pibar needs | nothing — the settle destroys both caches (cached=0) | switch 28.3 s (stop 11.3 + settle 8.4 + up 8.6) |
-| `OMLX` :8000 | 1 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | resume + cache, both | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
+| `OMLX` :8000 | 1 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | cold — no prefix cache survives stop→up (census 2026-12-17); the live-process unload/reload pair is unmeasured | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
 | `MlxVlm` :8300 — the 120B VL, **parked as an ED** (dykzei; nemotron reviews run on Kapitsa) | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |
 | `Kapitsa` :8013 — the go-to reviewer (nemotron 120B, dykzei's designation) | 1 | `kapi-ctl` `up`/`stop`/`restart` | nothing pibar needs | resume + cache across a full stop→start — Qwen3.5-family measured (unsloth-27b: 8773/8778 tokens read back, 803 MB in 68 ms, resumed answer correct); nemotron not covered — runs COLD | resume from SSD 0.15 s TTFT @ 8.8K vs 10.7 s cold; decode ~57 tok/s (DFlash2); gate leg `r-2026-12-07-162725`: ED_rss 73.8 GB under the 107.5 GB Metal ceiling; the pibar-leg switch cycle still owed |
-
-The tier is the ceiling the shim earns: `omlx-ctl` ships the tier-1 verbs, so `OMLX` is
-declared 1 — its surviving caches are the fact in the row, not a tier claim, and `--mode
-return` on a family stays a dykzei ruling.
 
 ## The dynamic rung
 
@@ -86,9 +83,12 @@ Tier 3 decides the arms twice over: an EM that declares a cache that survives th
 swap offers `return` — SM resumes on its cache. An EM that declares nothing offers forward-only —
 a fresh SM at the end. The cache gate is the mode, not the transition: the `none` leg is still
 offered to a cacheless EM, but `--mode return` is refused at the ask naming the missing
-capability. And `--sd-session` is a tier-3 privilege: the resolved ED PAIR must be tier 3,
-refused by name below it (a cold ED pays the cold prefill every round for a chain that buys
-nothing). A declared tier or model_tiers value outside 0/1/3 is refused by name, never silently tiered.
+capability. And the chain (`--sd-session`) is an above-tier-1 privilege, loop-scoped: a pair
+above tier 1 reuses ONE SD session across the loop — round 1 mints it cold, rounds n>1 resume
+it and ride the accumulated context; when the loop finishes the chain is released and the next
+loop mints a fresh one. A tier-1 pair is refused the chain by name (a cold ED pays the cold
+prefill every round for a chain that buys nothing). Validation accepts the whole ladder
+(0, 1, 1.3, 2, 3); a declared tier or model_tiers value outside it is refused by name, never silently tiered.
 
 An engine that lacks a tier is not refused for its own existence; the transition is *derived
 from the pair* (`same_engine`, `same_box`) exactly as shipped, and a pair whose EM pibar

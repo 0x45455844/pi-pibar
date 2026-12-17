@@ -15,11 +15,13 @@
  *      provider name and never wildcards a tier, and a leg fixture's provider must be
  *      declared there.
  *
- * Tiers (docs/engines.md):
+ * Tiers (docs/engines.md) — what warm prefill survives:
  *   tier 0 readable   — models + /status, no ctl verbs at all;
- *   tier 1 restart    — tier 0 + a sibling ctl with up/stop/restart;
- *   tier 3 cache-aware — tier 1 + persistent-cache semantics (the cache decides the arms).
- * The release door is retired: the fake engine answers no weights block and no
+ *   tier 1 cold       — tier 0 + a sibling ctl with up/stop/restart; nothing warm survives;
+ *   tier 1.3 / 2      — prefill survives unload-by-idle / weights unload-reload: declared
+ *                       rungs, answered by the declarations, not by a route on this fake;
+ *   tier 3 restart-proof — persistent-cache semantics (the cache decides the arms).
+ * The old release door stays retired: the fake engine answers no weights block and no
  * release route — the shape of every tier this fake serves. The tiers are distinguished by
  * what the declarations say (engines.json) and by the ctl twins the providers own.
  */
@@ -186,7 +188,7 @@ test("the fixture engines.json — every provider in the models fixture has a fa
     const row = engines[provider];
     assert.ok(row, `provider ${provider} is absent from engines.json — the ask would refuse it by name, never silently tier it`);
     assert.ok(row.family, `provider ${provider} declares no family`);
-    assert.ok(Number.isInteger(row.tier) && [0, 1, 3].includes(row.tier), `provider ${provider} has no tier in 0, 1 or 3`);
+    assert.ok([0, 1, 1.3, 2, 3].includes(row.tier), `provider ${provider} has no tier on the ladder`);
   }
   // The lookup is exact-key: nothing wildcards a tier, so an absent name is never
   // silently tiered — the absence is the refusal shape the ask walks.

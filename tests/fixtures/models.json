@@ -70,6 +70,13 @@
             "text",
             "image"
           ]
+        },
+        {
+          "id": "qwen3.8-flash-next-ud-q4_k_xl-t2",
+          "reasoning": true,
+          "input": [
+            "text"
+          ]
         }
       ]
     },
