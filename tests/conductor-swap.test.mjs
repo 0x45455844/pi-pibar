@@ -493,6 +493,36 @@ test("the stop bound refuses naming the pane and the agent's last answer", async
   assert.doesNotMatch(callsText(), /C-d/);
 });
 
+test("the polite stop wait renews the lease — a max-length wait never ages it out", async () => {
+  // The C53 mechanism: SM_STOP_S (120) > LEASE_S (90) by default, so a polite wait
+  // that renews nothing ALWAYS expires the lease mid-wait, and a guard watching the
+  // record reads expired lease + live pid + `ready` port as a false wedge. The fix is
+  // the sd_exit_wait discipline: renew at the top of every poll. The test tunes the
+  // seam the bug lives on — LEASE_S below SM_STOP_S — and samples the lease file
+  // past the TTL while the wait is still running: a renewed lease reads alive.
+  const asked = await pibar(["ask"]);
+  const id = requestId(asked.stdout);
+  registerAgent();
+  const leaseFile = join(home, "state", `${id}.lease`);
+  const leaseExpires = () => JSON.parse(readFileSync(leaseFile, "utf8")).expires_at;
+  const run = spawnPibar(["run", id], {
+    env: { FAKE_PANE_CMD: "node", PIBAR_SM_STOP_S: "3", PIBAR_LEASE_S: "1" },
+  });
+  try {
+    await waitFor("the polite wait to begin", () => readLog(id).includes("stop agent is registered"));
+    // Past the TTL, still inside the wait: without the per-poll renew the lease file
+    // would read expired here (it was taken before the wait began).
+    await new Promise((done) => setTimeout(done, 1500));
+    assert.ok(run.exitCode === null, "the leg is still inside the stop wait when the sample is taken");
+    const first = leaseExpires();
+    assert.ok(first > Date.now() / 1000, `the lease aged out mid-wait (expired at ${new Date(first * 1000).toISOString()})`);
+    await new Promise((done) => setTimeout(done, 600));
+    assert.ok(leaseExpires() >= first, "a lease that stops advancing is a wait that stopped renewing");
+  } finally {
+    if (run.exitCode === null) run.kill("SIGKILL");
+  }
+});
+
 test("the fallback keystroke path names a ctrl+D send that failed", async () => {
   const asked = await pibar(["ask"]);
   const id = requestId(asked.stdout);

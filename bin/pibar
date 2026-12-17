@@ -1352,6 +1352,12 @@ sm_close() { # the window this request owns — the SM window
     t0=$(now)
     local grace=0
     while :; do
+      # The lease discipline of every other bounded poll on the leg: a wait that
+      # renews nothing is the guard taking over a swap that was going fine. The
+      # polite bound is LONGER than the lease by default (SM_STOP_S 120 > LEASE_S
+      # 90), so a max-length wait aged the lease out every time and the guard read
+      # the expired lease plus a live pid as `wedged`.
+      lease_renew
       pane=$(pane_cmd "$target")
       case "$pane" in
         zsh | bash | sh | dash | ksh | login | fish | -zsh)
