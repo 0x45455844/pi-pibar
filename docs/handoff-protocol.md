@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 94 / 5.1 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 95 / 5.2 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The handoff as a protocol
 
@@ -87,8 +87,9 @@ discovering it after the box has already switched back.
 
 ## The part that is really a linter
 
-This repo already tests its prose (`test_doc_truth.py`: budgets, `git show`
-pointers that must resolve and touch the file they name, no long-cell essays).
-The same reflex applies here: a handoff is valid when every section is present,
-every number carries a command, no diary markers appear, and every pointer
-resolves. A protocol nobody validates is a convention that rots.
+The reflex has a working precedent in another repo: webuicat's
+`tests/test_doc_truth.py` tests its own prose — budgets, pointers that must
+resolve, no long-cell essays. The same reflex applies here: a handoff is valid
+when every section is present, every number carries a command, no diary markers
+appear, and every pointer resolves. A protocol nobody validates is a convention
+that rots.

@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 34 / 2.0 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 34 / 2.1 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Split the home repo — where it stands, what is left
 
@@ -7,9 +7,9 @@
 
 | item | state | command |
 |---|---|---|
-| packages extracted, loaded in place | `ext-scout`, `ext-delegation`, `ext-context`, `patchkit`, `delegate-loop`, `skill-android` | `ls ~/.pi-pkgs; python3 -c "import json;print(json.load(open('$HOME/.pi/agent/settings.json'))['packages'])"` |
+| packages extracted, loaded in place | `ext-scout`, `ext-context`, `patchkit`, `delegate-loop`, `skill-android`, `pibar` (ext-delegation: cloned for pibar's SD shims, not declared in `settings.json`) | `ls ~/.pi-pkgs; python3 -c "import json;print(json.load(open('$HOME/.pi/agent/settings.json'))['packages'])"` |
 | `no-delegate` marker | gone | `ls ~/.pi/agent/no-delegate` |
-| keys are command references | 0 literals, 5 `!… key --show` | `grep -c '"apiKey": "[^!]' ~/.pi/agent/models.json` |
+| keys are command references | 0 literals, 6 `!…` references | `grep -c '"apiKey": "[^!]' ~/.pi/agent/models.json` |
 | `models.json` tracked, not ignored | un-ignored | `git -C ~/.pi check-ignore -v agent/models.json` |
 
 Per-box behaviour is now a **declaration** — a box that must not delegate simply
