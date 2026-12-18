@@ -569,8 +569,11 @@ test("a RESULT that lands while the delegate is still in the window waits for th
 test("a window that never walks back to a shell gets the line shown, not typed, and the latch stays down", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   // Close eats 1-2; the reopen then reads a delegate that never leaves (line 3 sticks).
+  // The exit wait is not this case's subject — with the pane never a shell it would pay
+  // the SD_EXIT_S default (120 s) before the reopen even starts — so it is tuned down
+  // like the other clocks; the case is about the REOPEN bound and its 2 s stands.
   paneSeq("node", "zsh", "node");
-  const ran = await pibar(["run", id], { env: sdEnv({ PIBAR_POLL_S: "1", PIBAR_SM_REOPEN_S: "2" }) });
+  const ran = await pibar(["run", id], { env: sdEnv({ PIBAR_POLL_S: "1", PIBAR_SM_REOPEN_S: "2", PIBAR_SD_EXIT_S: "1" }) });
   assert.equal(ran.status, 0, ran.stderr);
   const log = readLog(id);
   assert.match(log, /shown in pi:@1 \(pane still 'node' after 2s — not a shell, nothing typed\)/);
