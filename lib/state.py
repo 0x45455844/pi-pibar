@@ -46,6 +46,7 @@ that owns the swap — the shell's `$$`, because this python is only its child):
   state.py unattended FILE HOLDER SECONDS   declare the longest step that cannot renew
 Reads (no writer, no lock, no wait):
   state.py get     FILE key[.sub] [default] one value off the merged view
+  state.py gets    FILE KEY [KEY ...]      several values, ONE startup, one \x1f-line
   state.py view    FILE                     the whole merged record, as JSON
   state.py snapshot FILE                     phase, holder, expires, unattended_max_s, terminal, now_us
   state.py pids    FILE                     every pid the request names, one per line
@@ -904,6 +905,39 @@ def main(argv):
             print(rest[1] if len(rest) > 1 else "")
         else:
             print(value)
+        return 0
+
+    if cmd == "gets":
+        # The batched read: ONE merged view answers every key the reader has AT THIS
+        # MOMENT. It is not a cache — the reader asks, gets, and holds the values in
+        # its own locals; nothing here outlives the call. A record has concurrent
+        # writers by design (run / guard / exit, lease-arbitrated), so a read that
+        # was kept across time would act on stale facts; a read taken in one breath
+        # is exactly as fresh as N single `get`s in that same breath, and pays the
+        # interpreter startup once instead of N times.
+        # One line, fields separated by 0x1f (unit separator, not IFS whitespace, so
+        # empty fields survive a bash `read`) — the `snapshot` convention. A value
+        # that CONTAINS a 0x1f or a newline is refused, not silently mangled: the
+        # record's values are ids, paths and verdict words, and a field that could
+        # desynchronize the reader's positional read is a bug to name, not to eat.
+        if not rest:
+            die("gets needs at least one KEY")
+        out = []
+        for dotted in rest:
+            keys = dotted.split(".")
+            node, _ = dig(rec, keys[:-1])
+            value = None if node is None else node.get(keys[-1])
+            if isinstance(value, (dict, list)):
+                text = json.dumps(value)
+            elif value is None:
+                text = ""
+            else:
+                text = str(value)
+            if "\x1f" in text or "\n" in text:
+                die(f"{dotted} contains a separator or newline; `gets` cannot carry it — "
+                    f"read it with `get`", 2)
+            out.append(text)
+        print("\x1f".join(out))
         return 0
 
     if cmd == "view":

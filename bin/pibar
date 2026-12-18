@@ -420,13 +420,32 @@ WRITER=""
 # --------------------------------------------------------------- small helpers
 
 now() { date +%s; }
-# The leg timer's own clock, in integer microseconds — the same definition the guard's
-# snapshot clock rides (`state.py` field 6), so both deadline readers count against
-# one clock instead of two. A python one-liner like `dur`/`fge`: bash 3.2 has no
-# sub-second clock of its own.
-now_us() { "$PY" -c 'import time;print(int(time.time()*1e6))'; }
-dur() { "$PY" -c 'import time,sys;print(f"{time.time()-float(sys.argv[1]):.1f}")' "$1"; }
-fge() { "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])>=float(sys.argv[2]) else 1)' "$1" "$2"; }
+# The leg timer's own clock, in integer microseconds — the same wall clock the guard's
+# snapshot rides (`state.py`'s `time.time()*1e6`), both derived from the system clock.
+# The interpreter is not booted to read a clock: `date +%s%N` is one fork of a binary
+# this file already forks for every log line, at roughly a quarter of the boot — and
+# the boot was the hot path (`dur` stamps a timing field on every phase). Capability
+# is PROBED once at startup, not assumed: where `%N` does not expand, `date` prints a
+# trailing `N`, and an arithmetic clock must never see it — the python definition
+# stays the fallback there.
+case "$(date +%s%N 2>/dev/null)" in
+  "" | *[!0-9]*) CLOCK_NS=0 ;;
+  *)             CLOCK_NS=1 ;;
+esac
+if [ "$CLOCK_NS" = 1 ]; then
+  now_us() { local n; n=$(date +%s%N); printf '%s' "$(( n / 1000 ))"; }
+  # t0 is a whole-second `$(now)` at every call site, so the difference is integer
+  # µs and the printed tenth is integer arithmetic rounded half-up — the same one
+  # decimal the interpreter printed.
+  dur()    { local d; d=$(( $(now_us) - $1 * 1000000 ))
+             d=$(( (d + 50000) / 100000 ))
+             printf '%d.%d' "$(( d / 10 ))" "$(( d % 10 ))"; }
+else
+  now_us() { "$PY" -c 'import time;print(int(time.time()*1e6))'; }
+  dur() { "$PY" -c 'import time,sys;print(f"{time.time()-float(sys.argv[1]):.1f}")' "$1"; }
+fi
+# A decimal compare is awk's, the file's own idiom for the same job (`is_budget_s`).
+fge() { awk -v a="$1" -v b="$2" 'BEGIN{exit !(a+0 >= b+0)}'; }
 # A number with at most one dot and no exponent. The deadline fields take fractions
 # (the backstop window has to be expressible under a second), and garbage must be
 # REFUSED here, because awk reads "abc" as 0 and a zero backstop takes the box over at once.
@@ -554,6 +573,22 @@ if ! is_budget_s "$DEADLINE_S"; then
 fi
 
 st()      { "$PY" "$LIB/state.py" get "$STATE_FILE" "$1" "${2:-}"; }
+# The batched read: ONE startup answers every question the reader has AT THIS MOMENT.
+# It is NOT a cache: the values land in the caller's locals in the same breath and
+# nothing is kept across time — a record has concurrent writers by design, so a read
+# kept across time would act on stale facts. Freshness within one question-time is the
+# rule; a single `st` stays the right tool for a single question.
+# Usage: st_multi key1 key2 ...; then "${ST_V[0]}", "${ST_V[1]}", ... — the fields in
+# the order the keys were asked. The trailing sentinel field is what makes bash 3.2's
+# `read -a` keep trailing EMPTY fields (it drops them otherwise).
+# ST_V is SCRATCH: any later st_multi overwrites it, so a caller copies what it needs
+# into locals BEFORE calling any function that might itself read the record.
+st_multi(){ local line
+  line=$("$PY" "$LIB/state.py" gets "$STATE_FILE" "$@") || return 1
+  line="${line}"$'\x1f.'
+  IFS=$'\x1f' read -r -a ST_V <<<"$line"
+  unset "ST_V[$(( ${#ST_V[@]} - 1 ))]"
+}
 # One writer per byte: a write appends one fact to THIS writer's log; it never
 # rewrites the record.
 # `--as` names the writer, and `state.py` refuses a field another process owns — so a
@@ -621,11 +656,12 @@ em_engine() { # the engine binary the family ctl will find with `command -v`, in
 
 job_path_from_state() { # a hand-run `pibar run` gets the recorded PATH too
   local recorded
-  recorded=$(st env.path)
+  st_multi env.path env.kapitsa_home engine.bin || return 0
+  recorded="${ST_V[0]}"
   [ -n "$recorded" ] && export PATH="$recorded"
-  recorded=$(st env.kapitsa_home)
+  recorded="${ST_V[1]}"
   [ -n "$recorded" ] && export KAPITSA_HOME="$recorded"
-  recorded=$(st engine.bin)
+  recorded="${ST_V[2]}"
   # The SPLASH_CMD contract is splash-only: a family whose ctl resolves no bare binary
   # gets no export, and a record written by a pre-pin ask (which recorded a splash
   # binary under a non-splash family has never existed, so the old export survives) is
@@ -792,26 +828,28 @@ triple_field() { # k=v-lines, field -> the value (empty when the line is absent)
 # own spelling.
 use_recorded_models() { # reads the open request; no-op when it names no model
   local asked_em asked_ed rec_em rec_ed rec_host rec_port
-  asked_em=$(st engine.em.model)
+  st_multi engine.em.model engine.ed.model engine.em.provider engine.ed.provider \
+           engine.em.family engine.em.host engine.em.port || return 1
+  asked_em="${ST_V[0]}"
   [ -n "$asked_em" ] && EM_MODEL="$asked_em"
-  asked_ed=$(st engine.ed.model)
+  asked_ed="${ST_V[1]}"
   [ -n "$asked_ed" ] && ED_MODEL="$asked_ed"
-  rec_em=$(st engine.em.provider)
+  rec_em="${ST_V[2]}"
   [ -n "$rec_em" ] && EM_PROVIDER="$rec_em"
-  rec_ed=$(st engine.ed.provider)
+  rec_ed="${ST_V[3]}"
   [ -n "$rec_ed" ] && ED_PROVIDER="$rec_ed"
   # The record pins the family the ask resolved from engines.json — the one-shot
   # verbs re-read THAT, never a file that may have moved under them. A record written
   # before the pin names no family: the file is the fallback, and every verb re-resolves
   # it through the standard em_family() path.
-  EM_FAMILY=$(st engine.em.family)
+  EM_FAMILY="${ST_V[4]}"
   # The SOCKET travels with the record the way both models and the family do.
   # A launchd one-shot is handed PATH and HOME and nothing else, so a record whose EM
   # lives on a socket other than the box default would have had its `stop`, its `up`
   # and its restore aimed at the default — an engine verb aimed at a server this leg
   # never named. A record written before the ask pinned a socket keeps the default.
-  rec_host=$(st engine.em.host); [ -n "$rec_host" ] && HOST="$rec_host"
-  rec_port=$(st engine.em.port); [ -n "$rec_port" ] && PORT="$rec_port"
+  rec_host="${ST_V[5]}"; [ -n "$rec_host" ] && HOST="$rec_host"
+  rec_port="${ST_V[6]}"; [ -n "$rec_port" ] && PORT="$rec_port"
   # The one source besides the record is the session's own env, read in the config
   # block. If either side is missing, there is no EM to bring back or to land on — say
   # so HERE, in the reader every verb goes through, not in the verb that would guess.
@@ -1043,8 +1081,7 @@ wait_settle() { # -> GB free when it stops climbing
   while [ "$i" -lt "$SETTLE_MAX" ]; do
     lease_renew
     cur=$(free_gb)
-    if "$PY" -c 'import sys;sys.exit(0 if float(sys.argv[1])-float(sys.argv[2])<0.2 else 1)' \
-        "$cur" "$prev"; then
+    if awk -v c="$cur" -v p="$prev" 'BEGIN{exit !((c+0) - (p+0) < 0.2)}'; then
       flat=$((flat + 1))
       [ "$flat" -ge 2 ] && { printf '%.1f' "$cur"; return 0; }
     else
@@ -1315,20 +1352,27 @@ log_windows() { # $1 the header line; then one line per window of the recorded s
 # exists to refuse.
 sm_close() { # the window this request owns — the SM window
   local target pane t0 early=0
+  # One read of the three window facts this function asks for, at the top: the refusal
+  # branch, the handle line and the stop-agent's session id are the same moment, and
+  # `parent.tmux` — used twice — is read ONCE. (parent.* is a base field: written once
+  # by `ask`, no writer owns it, so reading it early cannot act on a value a later
+  # write would change.)
+  st_multi parent.tmux_id parent.tmux parent.session_id || return 1
+  local p_tid="${ST_V[0]}" p_tname="${ST_V[1]}" p_sid="${ST_V[2]}"
   target=$(sm_target)
   if [ -z "$target" ]; then
     # Two different nothings. A record with no tmux at all (a leg asked from outside a
     # terminal) has no SM window to close and says so; a record that NAMES a window which
     # no longer exists has lost the surface the leg runs in, and that is a refusal — the
     # same shape as an SM that would not close: no engine verb, EM never touched.
-    if [ -n "$(st parent.tmux_id)$(st parent.tmux)" ]; then
-      log "  the window this request owns ($(st parent.tmux_id) / $(st parent.tmux)) is gone or is not this request's — nowhere to run the leg; refusing"
+    if [ -n "$p_tid$p_tname" ]; then
+      log "  the window this request owns ($p_tid / $p_tname) is gone or is not this request's — nowhere to run the leg; refusing"
       return 1
     fi
     log "no tmux target in the record — no window to close"
     return 0
   fi
-  log "  SM window handle $target  (name at ask: $(st parent.tmux))"
+  log "  SM window handle $target  (name at ask: $p_tname)"
   tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
   pane=$(pane_cmd "$target")
   case "$pane" in
@@ -1348,8 +1392,8 @@ sm_close() { # the window this request owns — the SM window
   # session acts only on a request written for it, so the fallback below is what an
   # unregistered parent (no id, or an agent that never loaded) gets — today's
   # discipline, unchanged, with the send's status now checked instead of assumed.
-  local stop_dir="$HOME_DIR/state/stop" agent_sid="" sent=""
-  agent_sid=$(st parent.session_id)
+  local stop_dir="$HOME_DIR/state/stop" sent=""
+  local agent_sid="$p_sid"
   if [ -n "$agent_sid" ] && [ -f "$stop_dir/agent.$agent_sid" ]; then
     log "  SM's stop agent is registered ($agent_sid) — asking it to close politely: draft-safe, waits for the turn up to ${SM_STOP_S}s"
     # A stale sentinel from a refused leg is deleted before a fresh one goes out: the
@@ -1489,30 +1533,38 @@ sm_close() { # the window this request owns — the SM window
 # at a missing artifact sends the returning session looking for a document that was never
 # written; the log it can read is named instead.
 return_msg() {
-  if [ -s "$(st result.path)" ]; then
-    printf 'Read the delegate RESULT at %s and continue from it — it answers the task that was sent.' "$(st result.path)"
+  # One read for the four facts the message is made of — they are one question, asked
+  # at one moment (and `result.path` was asked TWICE).
+  local p
+  st_multi result.path sd.end result.state log || return 1
+  p="${ST_V[0]}"
+  if [ -s "$p" ]; then
+    printf 'Read the delegate RESULT at %s and continue from it — it answers the task that was sent.' "$p"
   else
     printf 'The delegate leg left no RESULT (end=%s state=%s) — read the leg log at %s and decide what to do next.' \
-      "$(st sd.end)" "$(st result.state)" "$(st log)"
+      "${ST_V[1]}" "${ST_V[2]}" "${ST_V[3]}"
   fi
 }
 
 reopen_cmd() {
-  local sid msg mode
-  msg=$(return_msg)
-  mode=$(st result.mode)
+  local sid mode
+  # The mode and the parent's session id are one question: which line to hand back.
+  st_multi result.mode parent.session_id || return 1
+  mode="${ST_V[0]}"; sid="${ST_V[1]}"
   if [ "$mode" = forward ]; then
-    printf 'pibar main %s' "$(q "$msg")"
+    printf 'pibar main %s' "$(q "$(return_msg)")"
     return 0
   fi
-  sid=$(st parent.session_id)
   # The session form is BARE. A message riding the resume line (`pi --session <id>
   # 'msg'`) renders its history unlike the birth process's live streaming, and the cold
   # class was exactly that — the bare resume is warm. The message rides in
   # state/return/msg.<sid> for pibar-return.js to inject ~3 s after the resumed session
   # starts (write_return_msg below). `--continue` has no session id to key the file on,
   # so it keeps the message form; forward opens a fresh session, message and all.
-  if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"; else printf 'pi --continue %s' "$(q "$msg")"; fi
+  # The message is asked only when the line will CARRY it: the bare resume keys the
+  # message on the sid and needs nothing here.
+  if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"
+  else printf 'pi --continue %s' "$(q "$(return_msg)")"; fi
 }
 
 # The return message, on disk, keyed by the parent's session id. The bare resume
@@ -1526,9 +1578,9 @@ reopen_cmd() {
 # to write.
 write_return_msg() {
   local mode sid dir file msg
-  mode=$(st result.mode)
+  st_multi result.mode parent.session_id || return 1
+  mode="${ST_V[0]}"; sid="${ST_V[1]}"
   [ "$mode" = forward ] && return 0
-  sid=$(st parent.session_id)
   [ -n "$sid" ] || return 0
   dir="$HOME_DIR/state/return"
   file="$dir/msg.$sid"
@@ -1553,13 +1605,21 @@ write_return_msg() {
 # the fact — would otherwise add one. The pane is not a log.
 sm_reopen() { # reopen SM after EM is restored
   local target line pane typed
+  # One read for everything this function asks the record: the mode and session id
+  # (for the line), the cwd and the back-EM name (for the log line), the typed stamp,
+  # and the two window facts the no-target refusal names. None of them is written
+  # between here and its use — the writes this function makes are to tmux and to disk.
+  st_multi result.mode parent.session_id parent.cwd engine.em.model \
+           parent.resume_typed parent.tmux_id parent.tmux || return 1
+  local r_mode="${ST_V[0]}" r_sid="${ST_V[1]}" r_cwd="${ST_V[2]}" r_em="${ST_V[3]}"
+  local r_typed="${ST_V[4]}" r_tid="${ST_V[5]}" r_tname="${ST_V[6]}"
   line=$(reopen_cmd)
-  log "RESUME  $line   # mode=$(st result.mode) cwd=$(st parent.cwd)  EM=$EM_PROVIDER/$(st engine.em.model | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
+  log "RESUME  $line   # mode=$r_mode cwd=$r_cwd  EM=$EM_PROVIDER/$(printf '%s' "$r_em" | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
   # The bare resume's message rides in state/return/msg.<sid> — written here, before
   # the line is delivered in any form (typed, shown, or pressed by hand later). A line
   # already typed has already carried it, and a rewrite would resurrect a message the
   # resumed session consumed.
-  typed=$(st parent.resume_typed)
+  typed="$r_typed"
   [ -n "$typed" ] || write_return_msg
   if [ -n "$typed" ]; then
     log "        already typed at $typed — showing it, not typing it twice"
@@ -1567,7 +1627,7 @@ sm_reopen() { # reopen SM after EM is restored
   fi
   target=$(sm_target)
   if [ -z "$target" ]; then
-    log "  no window to type into (record: id '$(st parent.tmux_id)' name '$(st parent.tmux)') — the RESUME line above is the whole answer"
+    log "  no window to type into (record: id '$r_tid' name '$r_tname') — the RESUME line above is the whole answer"
     return 1
   fi
   tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
@@ -1696,9 +1756,15 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # return value travels through stdout would swallow its own error message.
   local id="$1" provider prof role brief
   SD_LINE=""
-  provider=$(st engine.ed.provider)
+  # One read for the six things the launch line is made of. All six are read before
+  # the function's first write to anything, and none is written by this function —
+  # the line, the message file and the script are built from one moment's record.
+  st_multi engine.ed.provider request.role request.temp request.handoff_file \
+           request.sd_session request.repo || return 1
+  provider="${ST_V[0]}"
   [ -n "$provider" ] || provider="$PROVIDER"
-  role=$(st request.role)
+  role="${ST_V[1]}"
+  local l_temp="${ST_V[2]}" l_brief="${ST_V[3]}" l_chain="${ST_V[4]}" l_repo="${ST_V[5]}"
   # `finish` is added to the profile's tool list because --tools is an ALLOWLIST: a
   # profile that does not name it would launch a leg with no way to end itself.
   prof=$("$PY" "$LIB/profile.py" argv --file "$DELEGATOR" --role "$role" \
@@ -1730,7 +1796,7 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # temp adds no slot: the format and the arguments are the same ones they always were,
   # byte for byte (bash 3.2: the guarded-array form, the file's own idiom).
   local req_temp
-  req_temp=$(st request.temp)
+  req_temp="$l_temp"
   # PIBAR_HOME rides on BOTH rungs: the stop agent derives its stop dir from
   # it, so the leg's registration lands in THIS conductor's state tree, not the
   # default it would otherwise derive — the same reason the chained rung carried it
@@ -1762,13 +1828,13 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # typed line is the path in the boundary's own log line. RESOLVED on both rungs: `ask`
   # records the path `publish.py` wrote, or the adopted file resolved the same way, so the
   # pane, the linter and the receipt name one file whatever cwd reads them from.
-  brief=$(st request.handoff_file)
+  brief="$l_brief"
   # The SAME sentence on both rungs — the chained leg hears its brief from a file
   # (a message riding the resume line re-renders cold), the fresh one from the line.
   local brief_msg
   brief_msg="Read $brief and do the job it describes. Call finish with the RESULT when it is done."
   local chained
-  chained=$(st request.sd_session)
+  chained="$l_chain"
   if [ -n "$chained" ]; then
     # A chained leg RESUMES the session a prior leg stamped. The line is a BARE
     # resume: no --name (the session keeps its birth name, and this request's name would
@@ -1804,7 +1870,7 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # work in the repo, so the cd rides in the script — the typed line stays one
   # short token, and the SM window's shell is left in its own cwd for the reopen.
   if ! printf '#!/bin/sh\n# pibar %s — the leg command line, in a FILE because a typed line this\n# long loses its tail in the pane pty. The pane is typed: sh %s\ncd %s\nexec %s\n' \
-        "$ID" "$script" "$(q "$(st request.repo)")" "$SD_LINE" >"$script" 2>/dev/null; then
+        "$ID" "$script" "$(q "$l_repo")" "$SD_LINE" >"$script" 2>/dev/null; then
     log "  ! cannot write the leg's launch script at $script — the leg cannot be launched"
     return 1
   fi
@@ -2050,9 +2116,10 @@ sd_record_session() { # the leg's session -> sd.session_id + sd.session_file
   # session keeps its birth name. The record still names the session, same discipline as
   # the fresh leg's stamp below.
   local chained
-  chained=$(st request.sd_session)
+  st_multi request.sd_session request.sd_session_file || return 0
+  chained="${ST_V[0]}"
   if [ -n "$chained" ]; then
-    st_set "sd.session_id=$chained" "sd.session_file=$(st request.sd_session_file)"
+    st_set "sd.session_id=$chained" "sd.session_file=${ST_V[1]}"
     log "SD session $chained — chained (resumed, not relaunched); the record names it"
     return 0
   fi
@@ -2095,9 +2162,10 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
   # degrades to a fresh leg — the leg ends by name, the exit rule brings the box back, and
   # the parent gets "no RESULT" off the record's own absence.
   local chained chained_file
-  chained=$(st request.sd_session)
+  st_multi request.sd_session request.sd_session_file || return 1
+  chained="${ST_V[0]}"
   if [ -n "$chained" ]; then
-    chained_file=$(st request.sd_session_file)
+    chained_file="${ST_V[1]}"
     if [ ! -f "$chained_file" ]; then
       SD_END=chain_missing
       rc=1
@@ -2112,10 +2180,11 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
     # The window's line names ED's RECORDED triple, not `$HOST:$PORT`: on a non-swap leg the box's
     # socket is a different engine, and a log line that printed it named the wrong machine as
     # the place the leg ran.
-    local ed_host ed_port
-    ed_host=$(st engine.ed.host); [ -n "$ed_host" ] || ed_host="$HOST"
-    ed_port=$(st engine.ed.port); [ -n "$ed_port" ] || ed_port="$PORT"
-    log "SD in $SD_TARGET — $(st request.role) on $(st engine.ed.provider)/$id@$ed_host:$ed_port"
+    local ed_host ed_port ed_role ed_provider
+    st_multi engine.ed.host engine.ed.port request.role engine.ed.provider || return 1
+    ed_host="${ST_V[0]}"; [ -n "$ed_host" ] || ed_host="$HOST"
+    ed_port="${ST_V[1]}"; [ -n "$ed_port" ] || ed_port="$PORT"
+    log "SD in $SD_TARGET — ${ST_V[2]} on ${ST_V[3]}/$id@$ed_host:$ed_port"
     sd_watch "$SD_TARGET" "$deadline" || rc=1
     sd_record_session
   elif [ -z "$SD_END" ]; then
@@ -2139,7 +2208,12 @@ exit_rule() { # reason, terminal phase (done|failed)
   # Everything below this line is the exit rule's, whoever invoked it: the attempt, the
   # restored model, the resume stamp, the terminal phase.
   WRITER="exit"
-  holder=$(st lease.holder)
+  # Lease ownership and the attempt bound are asked in ONE read: nothing writes
+  # between the stand-down check and the bound — the log lines in between touch no pen.
+  local tries max
+  st_multi lease.holder request.attempts_max || return 1
+  holder="${ST_V[0]}"
+  max="${ST_V[1]}"
   if [ -n "$RUNNER" ] && [ -n "$holder" ] && [ "$holder" != "$RUNNER" ]; then
     log "exit rule: lease belongs to $holder — standing down, not touching engines"
     return 0
@@ -2152,8 +2226,6 @@ exit_rule() { # reason, terminal phase (done|failed)
   # request several different notions of how many times it may fail.
   # One attempt is SPENT, not counted-then-written: `attempt` appends the fact and
   # answers how many are spent, so two exit rules cannot both read 2 and both write 3.
-  local tries max
-  max=$(st request.attempts_max)
   case "$max" in "" | *[!0-9]*) max="$ATTEMPTS_MAX" ;; esac
   tries=$("$PY" "$LIB/state.py" attempt "$STATE_FILE" --as exit --pid "$$") || tries=""
   # No count means no bound, and an unbounded recovery loop is the incident this bound was
@@ -2264,8 +2336,9 @@ stop_cold_ed() {
 
 restore_em() {
   local how contract
-  how=$(st engine.em.transition)
-  contract=$(st engine.ed.contract 2>/dev/null)
+  st_multi engine.em.transition engine.ed.contract || return 1
+  how="${ST_V[0]}"
+  contract="${ST_V[1]}"
   case "$how" in
     restart) restore_em_restart ;;
     stop)
@@ -2411,10 +2484,14 @@ settles() { # the id just started
 
 timing_row() { # the terminal phase, not the one the state file still holds
   local row
+  # The row's seven recorded fields in ONE read; the phase argument wins over the
+  # record's, exactly as the per-field reads did.
+  st_multi request.role phase result.exit timing.em_stop_s timing.ram_settle_s \
+           timing.ed_ready_s timing.em_ready_s || return 0
   row=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
-    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$ID" "$(st request.role)" "${1:-$(st phase)}" \
-    "$(st result.exit)" "$(st timing.em_stop_s)" "$(st timing.ram_settle_s)" \
-    "$(st timing.ed_ready_s)" "$(st timing.em_ready_s)")
+    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$ID" "${ST_V[0]}" "${1:-${ST_V[1]}}" \
+    "${ST_V[2]}" "${ST_V[3]}" "${ST_V[4]}" \
+    "${ST_V[5]}" "${ST_V[6]}")
   printf '%s\n' "$row" >>"$TIMINGS" 2>/dev/null || true
   log "TIMING  $(printf '%s\n' "$row" | tr '\t' ' ')"
 }
@@ -2473,8 +2550,14 @@ cmd_run() {
   # Refused BEFORE the handoff boundary and before the first engine verb, so EM keeps standing
   # and the exit rule prints the resume line like it does for every other refusal.
   local transition rec_em
-  transition=$(st engine.em.transition)
-  rec_em=$(st engine.em.provider)
+  st_multi engine.em.transition engine.em.provider request.handoff_file \
+           request.no_measure request.repo || return 1
+  transition="${ST_V[0]}"
+  rec_em="${ST_V[1]}"
+  local r_repo="${ST_V[4]}"
+  local handoff="${ST_V[2]}" waived_on="${ST_V[3]}"
+  local handoff_ok handoff_rc handoff_why handoff_err="$HOME_DIR/handoff.err" hline
+  local sep=$'\x1f'
   # A record written by ask names, by construction, the provider this box drives EM through —
   # the ask-time refusal already forced it to be the SM session's. What remains is the
   # hand-edited record: the provider it names must resolve in the declaration, or there is no
@@ -2492,10 +2575,6 @@ cmd_run() {
   # typed never passed through the writer's ask, and this file IS the brief the leg
   # reads. Asked here, before the first engine verb, because the box is still standing on
   # EM and a re-write costs a minute; after `stop EM` the same refusal costs a whole swap.
-  local handoff handoff_ok handoff_rc handoff_why handoff_err="$HOME_DIR/handoff.err" hline
-  local sep=$'\x1f' waived_on
-  handoff=$(st request.handoff_file)
-  waived_on=$(st request.no_measure)
   # A REQUEST THAT NAMES NO HANDOFF IS REFUSED, and THIS verb owns that rule now: the
   # task-file fallback is deleted, `ask` composes a handoff for every request it records, so
   # an empty `request.handoff_file` is a record `ask` did not write — a hand-edited state
@@ -2511,7 +2590,7 @@ cmd_run() {
   fi
   mkdir -p "$HOME_DIR" 2>/dev/null || true
   handoff_ok=$("$PY" "$LIB/handoff.py" check "$handoff" \
-    --repo "$(st request.repo)" 2>"$handoff_err")
+    --repo "$r_repo" 2>"$handoff_err")
   handoff_rc=$?
   if [ "$handoff_rc" = 0 ]; then
     # The separator is a variable, not `$'\x1f'` inside the substitution: inside double
@@ -2830,10 +2909,11 @@ run_restart_leg() {
 run_quiet_leg() { # stop | none
   local how="$1" ed_host ed_port ed_provider ed_asked id rc=0 leg_rc=0 leg_t0 t0
   local ed_contract="" ed_ctl="" ed_ready_s=0 t0w gb
-  ed_host=$(st engine.ed.host);         [ -n "$ed_host" ]     || ed_host="$HOST"
-  ed_port=$(st engine.ed.port);         [ -n "$ed_port" ]     || ed_port="$PORT"
-  ed_provider=$(st engine.ed.provider); [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
-  ed_asked=$(st engine.ed.model)
+  st_multi engine.ed.host engine.ed.port engine.ed.provider engine.ed.model || return 1
+  ed_host="${ST_V[0]}";         [ -n "$ed_host" ]     || ed_host="$HOST"
+  ed_port="${ST_V[1]}";         [ -n "$ed_port" ]     || ed_port="$PORT"
+  ed_provider="${ST_V[2]}";     [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
+  ed_asked="${ST_V[3]}"
   log "leg  $how — ED $ed_provider/$ed_asked @ $ed_host:$ed_port; EM $EM_PROVIDER on $HOST:$PORT"
 
   # `stop` only: the port may have changed hands since `ask` — the same rule `run_restart_leg`
@@ -4367,13 +4447,16 @@ tmux_boot() {
 # original creation, minutes after the ask; the id alone misses every restart.
 sm_target() { # -> the window handle to address; non-zero when there is none
   local id name boot boot_now
-  id=$(st parent.tmux_id)
+  # The two recorded facts come in ONE read: both are base fields (no writer owns
+  # parent.*), so the liveness question the tmux call answers below is the only thing
+  # that needs the live moment — the record's own words do not change under this call.
+  st_multi parent.tmux_id parent.tmux_boot || return 0
+  id="${ST_V[0]}"; boot="${ST_V[1]}"
   if [ -n "$id" ]; then
     # One call answers both questions: is the window there, and is its session the one the
     # ask stood in.
     boot_now=$(tmux list-panes -t "$id" -F '#{session_created}' 2>/dev/null | head -1)
     [ -n "$boot_now" ] || return 1
-    boot=$(st parent.tmux_boot)
     if [ -n "$boot" ] && [ "$boot_now" != "$boot" ]; then
       log "  $id is in a session created at $boot_now, not the recorded $boot — the tmux server restarted" >&2
       return 1

@@ -179,7 +179,10 @@ export function env(over = {}) {
   const merged = {
     // FAKE_BIN on PATH because the conductor resolves the ENGINE binary from PATH,
     // the way splash-ctl does (`command -v splash`); see tests/fake-bin/splash.
-    PATH: `${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,
+    // The spawn-census seam (tests/live/spawn-census.sh): when the env names a shim
+    // dir, it goes FIRST so every exec the conductor makes is logged and passed on.
+    // Unset — every normal run — and the PATH is byte-identical to what it was.
+    PATH: `${process.env.PIBAR_SPAWN_CENSUS ? `${process.env.PIBAR_SPAWN_CENSUS}:` : ""}${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,
     HOME: process.env.HOME,
     PIBAR_HOME: home,
     PIBAR_CTL: FAKE_BIN,
