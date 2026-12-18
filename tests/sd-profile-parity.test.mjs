@@ -29,11 +29,14 @@
  *    nobody follows), and EVERY finding rather than a top N (the finding a cap drops is
  *    the one the next round pays to rediscover). The no-count-cap scan over the files
  *    that ASK for findings lives in pi-home's suite — those texts are that suite's.
- *  - the extensions: a role with a guard-map line must name the shim by full path (the
+ *  - the extensions: a role with a guard-map line must name the shim by path (the
  *    path is how a child knows its role), the shim must exist, and the file at that path
  *    must bind THIS role — a same-basename copy elsewhere passes a path check and serves
- *    every leg at the wrong number. Gated on ext-delegation being present: a box without
- *    it runs no SD route, and there is nothing here to pin.
+ *    every leg at the wrong number. The guards live IN this repo (`extensions/`), so the
+ *    pins cannot skip: a missing dependency once turned this gate green vacuously.
+ *  - no shipped profile names an absolute path: profile paths are relative to the
+ *    profile file's dir and resolved by `profile.py`; a baked checkout path names a box
+ *    and breaks the next checkout.
  *  - the box's repeat guard: a reviewer with no line loops to its deadline unguarded —
  *    the file exists to catch that, so its absence is a failure, not a skip. warn/stop
  *    are integers above the measured ceiling on legitimate repetition (3 in a row, once,
@@ -51,7 +54,10 @@ import { test } from "node:test";
 const REPO = resolve(import.meta.dirname, "..");
 const SD = join(REPO, "profiles", "sd.json");
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-const EXT_DELEGATION = join(homedir(), ".pi-pkgs", "ext-delegation");
+const SD_DIR = join(REPO, "profiles");
+// Relative profile paths resolve against the profile file's directory — the rule
+// `profile.py` resolves them by at launch.
+const sdPath = (p) => (p.startsWith("/") ? p : join(SD_DIR, p));
 
 const sd = JSON.parse(readFileSync(SD, "utf8"));
 const reviewer = sd?.profiles?.reviewer;
@@ -90,8 +96,25 @@ test("the reviewer declares a deadlineMs above the measured clean maximum and be
     "past that a cap is a number, not a bound");
 });
 
+test("no shipped profile names an absolute path", () => {
+  // The profile ships inside the checkout; a baked checkout path names a box, and the
+  // box that pulls this repo would have to edit the file to restore its own.
+  for (const [role, prof] of Object.entries(sd?.profiles ?? {})) {
+    if (!prof) continue;
+    const named = ["prompt", ...(prof.extensions ?? []).map(() => "extensions")];
+    for (const key of named) {
+      for (const v of key === "extensions" ? prof.extensions : [prof[key]]) {
+        if (v === undefined) continue;
+        assert.ok(!String(v).startsWith("/"),
+          `${SD}: ${role}.${key} names an absolute path (${v}) — a shipped profile names ` +
+          "its siblings relative to the profile file, not by a checkout path");
+      }
+    }
+  }
+});
+
 test("the prompt file exists and carries the contract", () => {
-  const file = reviewer?.prompt;
+  const file = sdPath(reviewer?.prompt);
   assert.ok(file, "sd.json's reviewer declares no prompt file");
   assert.ok(existsSync(file), `the prompt file is gone: ${file} — profile.py refuses the ask without it`);
   const text = readFileSync(file, "utf8");
@@ -119,11 +142,7 @@ test("the prompt file exists and carries the contract", () => {
   assert.ok(text.length < 8192, `the prompt is bloated: ${text.length} B`);
 });
 
-test("the reviewer's guard shims exist and bind it — gated on ext-delegation being present", () => {
-  if (!existsSync(EXT_DELEGATION)) {
-    // A box without the package runs no SD route; there is nothing here to pin.
-    return;
-  }
+test("the reviewer's guard shims exist and bind it", () => {
   const exts = reviewer?.extensions ?? [];
   const repeatMap = existsSync(join(AGENT_DIR, "delegate-repeat.json"))
     ? JSON.parse(readFileSync(join(AGENT_DIR, "delegate-repeat.json"), "utf8")) : null;
@@ -137,11 +156,12 @@ test("the reviewer's guard shims exist and bind it — gated on ext-delegation b
         "the path is how a child knows its role");
     }
     if (!named) continue;
-    assert.ok(existsSync(named), `the named shim is gone: ${named}`);
-    const bound = readFileSync(named, "utf8");
+    const namedPath = sdPath(named);
+    assert.ok(existsSync(namedPath), `the named shim is gone: ${namedPath}`);
+    const bound = readFileSync(namedPath, "utf8");
     const fn = family === "role-temperature" ? "roleTemperature" : "delegateRepeatGuard";
     assert.ok(new RegExp(`${fn}\\(\\s*"reviewer"\\s*\\)`).test(bound),
-      `the file at ${named} binds another role — a swapped shim is invisible to a path check`);
+      `the file at ${namedPath} binds another role — a swapped shim is invisible to a path check`);
   }
 });
 

@@ -8,8 +8,12 @@ The profile's HOME is this repo's `profiles/sd.json`, not the box's
 `pi-delegator.json`: conductor policy that rides per-box config is shipped to every box
 that pulls the home repo, including the box that runs no conductor, and it makes a
 conductor change a per-box commit. `PIBAR_DELEGATOR` overrides the path, `--file` the
-path for one call. The paths INSIDE the file are absolute because `pi --extension` and
-`--append-system-prompt` take paths, so another box edits this file, not `bin/pibar`.
+path for one call. The paths INSIDE the file are RELATIVE to the file's own directory
+(`../extensions/x.ts`, `reviewer.md`) and resolved here into the absolute paths
+`pi --extension` and `--append-system-prompt` take: a shipped profile that baked a
+checkout path would name a box, and the box that pulls this repo would edit the file to
+restore its own paths — the failure this header's first paragraph refuses. An absolute
+path still passes through untouched (a fixture or an out-of-tree file names its own home).
 A prompt file that is gone fails here (exit 2, so `ask` refuses before anything stops);
 an extension path that is gone is pi's to complain about at launch.
 What the trial changes is the SHAPE of the launch, not the policy: the
@@ -65,6 +69,20 @@ def load(path):
     return doc.get("profiles") or {}
 
 
+def resolve_path(path, base):
+    """A profile path relative to the profile file's own directory, absolute kept.
+
+    The profile ships inside the checkout and names its siblings (`../extensions/…`,
+    `reviewer.md`); the launch line needs absolute paths, so they are resolved here,
+    against the REAL directory of the profile file — through a symlinked launcher the
+    siblings sit with the checkout, not with the link (the same `realpath` rule as
+    DEFAULT)."""
+    path = str(path)
+    if os.path.isabs(path):
+        return path
+    return os.path.normpath(os.path.join(base, path))
+
+
 def profile(doc, role):
     if role not in doc:
         die(f"no profile for role {role!r} (have: {', '.join(sorted(doc)) or 'nothing'})")
@@ -96,6 +114,9 @@ def main(argv):
         return 2
     cmd, rest = argv[1], list(argv[2:])
     path = take(rest, "--file") or os.environ.get("PIBAR_DELEGATOR") or DEFAULT
+    # The directory relative profile paths hang off: the file's real dir, so a
+    # symlinked --file still finds its siblings next to the checkout.
+    base = os.path.dirname(os.path.realpath(path))
     role = take(rest, "--role")
     if cmd != "roles" and not role:
         die(f"`{cmd}` needs --role")
@@ -139,7 +160,7 @@ def main(argv):
         die(f"unknown command {cmd!r}")
 
     tools = [str(t) for t in prof.get("tools") or []]
-    extensions = [str(e) for e in prof.get("extensions") or []]
+    extensions = [resolve_path(e, base) for e in prof.get("extensions") or []]
     while True:
         extra_tool = take(rest, "--extra-tool")
         if extra_tool is None:
@@ -169,9 +190,10 @@ def main(argv):
         out += ["--skill", str(skill)]
     prompt = prof.get("prompt")
     if prompt:
-        if not os.path.isfile(str(prompt)):
+        prompt = resolve_path(prompt, base)
+        if not os.path.isfile(prompt):
             die(f"role {role!r} names a prompt file that does not exist: {prompt}")
-        out += ["--append-system-prompt", str(prompt)]
+        out += ["--append-system-prompt", prompt]
     print(" ".join(shlex.quote(str(token)) for token in out))
     return 0
 

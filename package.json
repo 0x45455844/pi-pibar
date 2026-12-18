@@ -6,7 +6,8 @@
   "description": "Same-box engine conductor: swap the one resident engine from the main leg to the delegate leg and back, and never leave the box without an engine",
   "scripts": {
     "test": "ls tests/*.test.mjs > /dev/null && node --experimental-strip-types --no-warnings --test \"tests/*.test.mjs\"",
-    "test:fast": "ls tests/*.test.mjs > /dev/null && node --experimental-strip-types --no-warnings --test $(ls tests/*.test.mjs | grep -v '^tests/conductor')"
+    "test:fast": "ls tests/*.test.mjs > /dev/null && node --experimental-strip-types --no-warnings --test $(ls tests/*.test.mjs | grep -v '^tests/conductor')",
+    "probe": "ls probe/*.mjs > /dev/null && for f in probe/*.mjs; do node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"$f\" || exit 1; done"
   },
   "gates": {
     "iteration": "npm run test:fast",

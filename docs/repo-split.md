@@ -7,14 +7,17 @@
 
 | item | state | command |
 |---|---|---|
-| packages extracted, loaded in place | `ext-scout`, `ext-context`, `patchkit`, `delegate-loop`, `skill-android`, `pibar` (ext-delegation: cloned for pibar's SD shims, not declared in `settings.json`) | `ls ~/.pi-pkgs; python3 -c "import json;print(json.load(open('$HOME/.pi/agent/settings.json'))['packages'])"` |
+| packages extracted, loaded in place | `ext-scout`, `ext-context`, `patchkit`, `delegate-loop`, `skill-android`, `pibar` | `ls ~/.pi-pkgs; python3 -c "import json;print(json.load(open('$HOME/.pi/agent/settings.json'))['packages'])"` |
 | `no-delegate` marker | gone | `ls ~/.pi/agent/no-delegate` |
 | keys are command references | 0 literals, 6 `!…` references | `grep -c '"apiKey": "[^!]' ~/.pi/agent/models.json` |
 | `models.json` tracked, not ignored | un-ignored | `git -C ~/.pi check-ignore -v agent/models.json` |
 
-Per-box behaviour is now a **declaration** — a box that must not delegate simply
-does not declare `ext-delegation` — instead of a filename that happened to be
-ignored — which was the complaint this note was written to raise.
+Per-box behaviour is now a **declaration** — a box that runs no SD route simply
+never runs `pibar ask` — instead of a filename that happened to be
+ignored — which was the complaint this note was written to raise. The SD
+leg's guards live in this repo's `extensions/` and `profiles/sd.json` names
+them by paths relative to the profile file, so cloning pibar is the whole
+install for the SD route; no second package rides along.
 
 ## Still open: one home repo for two boxes
 

@@ -6,12 +6,12 @@
       "deadlineMs": 9000000,
       "tools": ["read", "grep", "find", "ls", "bash"],
       "extensions": [
-        "/Users/dykzei/.pi-pkgs/ext-delegation/extensions/session-runaway-guard.ts",
-        "/Users/dykzei/.pi-pkgs/ext-delegation/extensions/role-temperature-reviewer.ts",
-        "/Users/dykzei/.pi-pkgs/ext-delegation/extensions/delegate-repeat-guard-reviewer.ts"
+        "../extensions/session-runaway-guard.ts",
+        "../extensions/role-temperature-reviewer.ts",
+        "../extensions/delegate-repeat-guard-reviewer.ts"
       ],
       "skills": [],
-      "prompt": "/Users/dykzei/.pi-pkgs/pibar/profiles/reviewer.md"
+      "prompt": "reviewer.md"
     }
   }
 }
