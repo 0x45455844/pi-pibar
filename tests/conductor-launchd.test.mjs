@@ -51,6 +51,35 @@ test("the job spec is RunAtLoad with no KeepAlive, and carries the PATH", async 
   }
 });
 
+test("the job spec carries the submitting shell's KAPITSA_HOME, and omits it when unset", async () => {
+  // kapitsa resolves its model catalog through KAPITSA_HOME, and a launchd job inherits
+  // none of the submitting shell's env: a box that moved its kapitsa home out of
+  // ~/.cache/kapitsa cold-starts the ED against an empty default home and re-downloads
+  // the model instead of serving the one on disk (measured: r-2026-12-18-174420). The
+  // plist must carry the recorded value, exactly as it carries PATH.
+  const kh = join(root, "weights-kapitsa");
+  const r = await pibar(["ask"], { env: { PIBAR_SUBMIT: "plist", KAPITSA_HOME: kh } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const id = requestId(r.stdout);
+  const dir = join(home, "launchd");
+  for (const suffix of ["", ".guard"]) {
+    const plist = readFileSync(join(dir, `${LABEL_PREFIX}.${id}${suffix}.plist`), "utf8");
+    assert.match(plist, new RegExp(`<key>KAPITSA_HOME</key><string>${kh.replace(/[/]/g, "\\/")}`),
+      `${suffix}: the job must inherit the KAPITSA_HOME the submitting shell had`);
+  }
+  // Drive the first request to a terminal phase — an open `requested` one makes the next
+  // ask refuse ("a swap is already in flight"), the same way the duplicate-run case runs
+  // its request to done before asking again.
+  assert.equal((await pibar(["run", id])).status, 0);
+  // Unset on the submitting shell -> no key, and the job falls to kapitsa's own default.
+  const r2 = await pibar(["ask"], { env: { PIBAR_SUBMIT: "plist", KAPITSA_HOME: "" } });
+  assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+  const id2 = requestId(r2.stdout);
+  const plist2 = readFileSync(join(dir, `${LABEL_PREFIX}.${id2}.plist`), "utf8");
+  assert.doesNotMatch(plist2, /<key>KAPITSA_HOME<\//,
+    "an unset KAPITSA_HOME writes no key — the job keeps kapitsa's default home");
+});
+
 test("a duplicate run on a finished request touches no engine verb", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   assert.equal((await pibar(["run", id])).status, 0);

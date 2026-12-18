@@ -382,6 +382,15 @@ PI="${PIBAR_PI:-pi}"
 # the first live swap stopped EM and then could not start anything. `ask` records the
 # submitting shell's PATH, the plist carries it, run/guard export it from the record.
 JOB_PATH="${PIBAR_PATH:-$PATH}"
+# The KAPITSA_HOME the JOB gets. kapitsa resolves its model catalog through
+# KAPITSA_HOME, and a launchd job inherits NONE of the submitting shell's env — so a
+# box that moved its kapitsa home out of ~/.cache/kapitsa (the weights live in
+# ~/Weights) cold-starts the ED against an empty default home and begins re-downloading
+# the model instead of serving the one on disk (measured: r-2026-12-18-174420, a 76 GB
+# re-download that wedged the cold-start past its ready window). `ask` records the
+# submitting shell's KAPITSA_HOME, the plist carries it, run/guard export it from the
+# record — the same shape as JOB_PATH above.
+JOB_KAPITSA_HOME="${PIBAR_KAPITSA_HOME:-${KAPITSA_HOME:-}}"
 DOMAIN="gui/$(id -u)"
 LAUNCHD_DIR="$HOME_DIR/launchd"
 # The operator's switch, and the point past which pibar stops trying to fix the box.
@@ -614,6 +623,8 @@ job_path_from_state() { # a hand-run `pibar run` gets the recorded PATH too
   local recorded
   recorded=$(st env.path)
   [ -n "$recorded" ] && export PATH="$recorded"
+  recorded=$(st env.kapitsa_home)
+  [ -n "$recorded" ] && export KAPITSA_HOME="$recorded"
   recorded=$(st engine.bin)
   # The SPLASH_CMD contract is splash-only: a family whose ctl resolves no bare binary
   # gets no export, and a record written by a pre-pin ask (which recorded a splash
@@ -3152,6 +3163,7 @@ job_write() { # label, program, args... -> plist path on stdout
     printf '  <key>EnvironmentVariables</key><dict>\n'
     printf '    <key>PATH</key><string>%s</string>\n' "$(xml "$JOB_PATH")"
     printf '    <key>HOME</key><string>%s</string>\n' "$(xml "$HOME")"
+    [ -n "$JOB_KAPITSA_HOME" ] && printf '    <key>KAPITSA_HOME</key><string>%s</string>\n' "$(xml "$JOB_KAPITSA_HOME")"
     printf '  </dict>\n'
     printf '  <key>StandardOutPath</key><string>%s</string>\n' "$(xml "$LOG_DIR/$label.out")"
     printf '  <key>StandardErrorPath</key><string>%s</string>\n' "$(xml "$LOG_DIR/$label.err")"
@@ -4277,7 +4289,7 @@ cmd_ask() {
     "engine.em.model=$id" "engine.em.transition=$transition" "engine.em.family=$EM_FAMILY" \
     "engine.ed.provider=$ED_PROVIDER" "engine.ed.host=$ed_host" "engine.ed.port=$ed_port" \
     "engine.ed.model=$ed_model" "engine.ed.contract=${ed_contract}" \
-    "engine.bin=$(em_engine)" "env.path=$JOB_PATH" \
+    "engine.bin=$(em_engine)" "env.path=$JOB_PATH" "env.kapitsa_home=$JOB_KAPITSA_HOME" \
     "result.path=$result_file" \
     "log=$LOG" phase=requested "request.created_at=$(now)" || {
     log "could not write the state file"
