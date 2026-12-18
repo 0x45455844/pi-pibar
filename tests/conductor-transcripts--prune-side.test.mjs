@@ -25,6 +25,10 @@ test("pibar prune takes a finished leg's transcript and claim and leaves a swap 
   };
   writeFileSync(files.log, "the leg's whole pane\n");
   writeFileSync(files.claim, "");
+  // A takeover round killed between its temp and its replace leaves the temp behind;
+  // the prune is the only verb that eats it.
+  const claimTemp = `${files.claim}.99991`;
+  writeFileSync(claimTemp, "99991\n");
   assert.ok(existsSync(files.result), "the leg wrote its RESULT — the thing a prune must survive");
 
   // A second request, asked and never run: not terminal, so not disk yet.
@@ -40,6 +44,7 @@ test("pibar prune takes a finished leg's transcript and claim and leaves a swap 
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, new RegExp(`removed .*${done}\\.sd\\.log`));
   assert.match(r.stdout, new RegExp(`removed .*${done}\\.resume-claim`));
+  assert.ok(!existsSync(claimTemp), "a takeover round's temp file is disk no more");
   assert.ok(!existsSync(files.log) && !existsSync(files.claim),
     "a finished leg's transcript and claim are disk no more");
   assert.ok(existsSync(files.result), "the RESULT survives its own prune");

@@ -358,6 +358,13 @@ STOP_DRAIN_S="${PIBAR_STOP_DRAIN_S:-3}"
 # RESULT and the delegate's process exits some time later, and the exit rule runs the moment
 # the file lands — so the pane is routinely still the delegate when the reopen asks.
 SM_REOPEN_S="${PIBAR_SM_REOPEN_S:-30}"
+# How old a resume claim may be before it reads as a corpse instead of a round in
+# flight. A live claim is seconds old — taken at the shell, released at the keystroke —
+# so this bounds only the taker that died mid-window, and it is the lease slot's own
+# bound (lib/state.py SLOT_MAX_AGE_S): a pid is RECYCLED, so the pid alone cannot prove
+# a claim alive, and the age is what stops a recycled pid wedging every later comeback
+# for good. Cost of being wrong: one reopen types a line a dead taker never delivered.
+CLAIM_MAX_AGE_S="${PIBAR_CLAIM_MAX_AGE_S:-60}"
 # How long the pre-flight waits for the recorded launcher's OWN in-flight generation to end
 #: the ask carries the session's declaration, the EM serves that session, so a
 # mid-turn on the port is the launcher's own generation — patience, not override. A
@@ -1281,14 +1288,50 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
 # Single window, SM restarts from the shell.
 
 # The reopen's mutex, and the filesystem is the only lock this file takes: `set -C`
-# (noclobber) makes `: > file` an O_CREAT|O_EXCL, so of several processes inside the wait
-# exactly ONE may press the key. It is a mutex, not a receipt — the record stays the answer
-# (`parent.resume_typed` is stamped only when the Enter went out) and a keystroke that
-# failed gives the claim back, so a later exit rule can still deliver the comeback.
+# (noclobber) makes the create exclusive, so of several processes inside the wait
+# exactly ONE may press the key. It is a mutex, not a receipt — the record stays the
+# answer (`parent.resume_typed` is stamped only when the Enter went out) and a keystroke
+# that failed gives the claim back, so a later exit rule can still deliver the comeback.
+#
+# The claim carries the taker's pid, and a claim whose taker is gone is a CORPSE that
+# the next exit rule reaps: a SIGKILL between claim and keystroke leaves the file on
+# disk, and no EXIT trap can release what a SIGKILL never lets the process notice —
+# the kill is exactly the window this mutex spans. The takeover is the lease slot's
+# round (create aside, replace, re-read): two late exit rules may both decide the
+# corpse is reapable, but the re-read names ONE winner and the loser shows the line.
 resume_claim() { # 0 = this process won the right to type the resume line
   local f="${STATE_FILE:-$HOME_DIR/state/$ID.json}"; f="${f%.json}.resume-claim"
-  ( set -C; : >"$f" ) 2>/dev/null
+  ( set -C; printf '%s\n' "$$" >"$f" ) 2>/dev/null && return 0
+  claim_abandoned "$f" || return 1
+  local mine="$f.$$"
+  printf '%s\n' "$$" >"$mine" 2>/dev/null || return 1
+  mv -f "$mine" "$f" 2>/dev/null || { rm -f "$mine" 2>/dev/null; return 1; }
+  # The re-read is the round's verdict: a rival's replace that landed after this one
+  # names ITS pid, and this claim is lost — one winner, and the loser's reopen shows.
+  if [ "$(head -1 "$f" 2>/dev/null)" = "$$" ]; then
+    return 0
+  fi
+  rm -f "$mine" 2>/dev/null
+  return 1
 }
+
+claim_abandoned() { # 1 = the claim at $1 is a live taker's round; 0 = nobody will finish it
+  # Two tests, the lease slot's: age first — a recycled pid makes a corpse look alive,
+  # and the age is the bound that still reaps it — then the taker itself. A claim that
+  # names no process is abandoned (the slot rule's choice): waiting the full age for a
+  # claim nobody can attribute would strand every comeback after a crash, and the cost
+  # lands the other way only against a rival that then loses the re-read below.
+  # `kill -0` answers EPERM for another user's live pid as "not mine"; same-user is the
+  # only population here, and the age bounds even that reading.
+  local f="$1" m pid
+  m=$(stat -f %m "$f" 2>/dev/null) || return 0
+  [ "$(( $(now) - m ))" -gt "$CLAIM_MAX_AGE_S" ] && return 0
+  pid=$(head -1 "$f" 2>/dev/null)
+  [ -n "$pid" ] || return 0
+  kill -0 "$pid" 2>/dev/null && return 1
+  return 0
+}
+
 resume_release() { # the keystroke failed; hand the comeback back to the next exit rule
   local f="${STATE_FILE:-$HOME_DIR/state/$ID.json}"
   rm -f "${f%.json}.resume-claim"
@@ -3374,6 +3417,12 @@ prune_targets() { # id, record path -> the two paths a finished request may give
   rf=$("$PY" "$LIB/state.py" get "$file" result.path 2>/dev/null)
   [ -n "$rf" ] || rf="$HOME_DIR/result/$id.md"
   printf '%s\n' "${rf%/*}/$id.sd.log" "${file%.json}.resume-claim"
+  # A takeover round killed between its temp and its replace leaves the temp behind;
+  # it carries a pid in the name and nothing else, and this is the only verb that eats it.
+  local t
+  for t in "${file%.json}.resume-claim".[0-9]*; do
+    [ -e "$t" ] && printf '%s\n' "$t"
+  done
 }
 
 cmd_prune() { # the disk a finished leg left, off disk

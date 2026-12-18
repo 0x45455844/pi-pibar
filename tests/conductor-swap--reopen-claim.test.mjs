@@ -22,8 +22,9 @@ const registerAgent = (sid = "sess-parent-1") => {
 test("a reopen already claimed by another exit rule is shown, never typed a second time", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   // Another conductor is inside its own wait on this request: the mutex exists before
-  // this one arrives at the shell.
-  writeFileSync(join(home, "state", `${id}.resume-claim`), "");
+  // this one arrives at the shell. The claim names that taker — a live pid (this test
+  // process, alive for the whole run) — so it is a round in flight, not a corpse.
+  writeFileSync(join(home, "state", `${id}.resume-claim`), `${process.pid}\n`);
   paneSeq("node", "zsh");
   const ran = await pibar(["run", id], { env: sdEnv() });
   // The box outranks the comeback: EM is restored and the run succeeds whatever the pane did.
@@ -51,6 +52,47 @@ test("a reopen whose keystroke failed gives the claim back so a later exit rule 
   assert.equal((await pibar(["restore"])).status, 0);
   assert.match(callsText(), /send-keys -t pi:@1 -l pi --session/);
   assert.ok(readState(id).parent.resume_typed, "the retry stamped the latch");
+});
+test("a claim whose taker died mid-window is reaped, and the later exit rule types", async () => {
+  // The disk state a SIGKILL between claim and keystroke leaves behind — the exact
+  // window the two-process design exists for, and the one no EXIT trap can release.
+  const id = requestId((await pibar(["ask"])).stdout);
+  const dead = await deadPid();
+  writeFileSync(join(home, "state", `${id}.resume-claim`), `${dead}\n`);
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv() });
+  assert.equal(ran.status, 0, ran.stderr);
+  const log = readLog(id);
+  assert.doesNotMatch(log, /claimed by another exit rule/,
+    "a dead taker's claim must not refuse a live comeback");
+  assert.match(log, /typed into pi:@1 — Enter sent/);
+  assert.match(callsText(), /send-keys -t pi:@1 -l pi --session/);
+  assert.ok(readState(id).parent.resume_typed, "the line was typed and Entered, not shown");
+});
+test("an aged claim is abandoned even while its pid lives — the bound that outlives pid recycling", async () => {
+  // A recycled pid makes a corpse look like a live round forever; the age bound is
+  // what still reaps it, so a wedged comeback ages itself (the slot's own rule).
+  const id = requestId((await pibar(["ask"])).stdout);
+  const f = join(home, "state", `${id}.resume-claim`);
+  writeFileSync(f, `${process.pid}\n`); // this pid is alive — only the age says corpse
+  const old = new Date(Date.now() - 120000);
+  utimesSync(f, old, old);
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv() });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.match(readLog(id), /typed into pi:@1 — Enter sent/);
+  assert.ok(readState(id).parent.resume_typed);
+});
+test("a claim naming no process is abandoned — an unattributable claim must not strand the comeback", async () => {
+  // The slot rule's choice: a claim that names no taker waits for nobody. This is also
+  // the upgrade path — a claim written before the pid stamp existed names nothing.
+  const id = requestId((await pibar(["ask"])).stdout);
+  writeFileSync(join(home, "state", `${id}.resume-claim`), "");
+  paneSeq("node", "zsh");
+  const ran = await pibar(["run", id], { env: sdEnv() });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.match(readLog(id), /typed into pi:@1 — Enter sent/);
+  assert.ok(readState(id).parent.resume_typed);
 });
 test("the window handle is the id; the name the close leaves behind is refused", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
