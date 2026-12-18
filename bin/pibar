@@ -2713,7 +2713,7 @@ drain_wait() {
 # The `restart` transition: today's swap, VERB FOR VERB — stop EM, wait for the RAM, load ED on
 # the same port, run the leg, stop ED, restore EM. It is a function now so that both non-swap
 # transitions can share the lease and the handoff boundary above it, and because a pinned verb
-# sequence (tests/transition-pairs.test.mjs) is the one thing standing between a future edit and a
+# sequence (tests/transition-pairs--row1.test.mjs) is the one thing standing between a future edit and a
 # live swap whose shape changed on nobody's purpose. The rule changed one thing in this body: the
 # pre-flight below its first verb now stands down on a refusal, which is the one verdict it
 # used to read as "nothing home". Every other verb of the swap is untouched.

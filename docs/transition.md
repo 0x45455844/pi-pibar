@@ -111,7 +111,8 @@ All from `~/.tools/splash/1.7.2/server/` (this box's build; `splash` → `curren
 
 ## The gate that closes the transition
 
-`tests/transition-pairs.test.mjs` and `tests/transition-refusals.test.mjs`, all three
+`tests/transition-pairs--*.test.mjs` (row1 / zero-verbs / stop-leg / cold-start) and
+`tests/transition-refusals.test.mjs`, all three
 clauses, in the commit that lands the branch:
 
 1. a `none` leg logs **zero** engine verbs against ED and leaves EM untouched — assert on the

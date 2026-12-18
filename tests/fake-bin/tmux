@@ -67,7 +67,7 @@
 #                     Enters: the SD launch, and the reopen line — the comeback is
 #                     typed AND Entered now, so the fake runs the reopen too, which
 #                     is how the cases tell the leg's exec from the reopen's
-#                     (conductor-legs.test.mjs: the leg's exec carries --tools).
+#                     (conductor-legs--bad-legs.test.mjs: the leg's exec carries --tools).
 #                     It also runs a `pipe-pane -O` command
 #                     once, with one line on stdin, which is how tmux runs it — the
 #                     only way to test that the pane-log path survives two shells.
