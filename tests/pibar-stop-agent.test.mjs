@@ -5,7 +5,7 @@
  * `createStopAgent` directly with injected clock and editor seams: what the
  * agent writes, what it refuses, and what survives a shutdown. The pi wiring
  * (the default export) is thin and is pinned end to end by the conductor's own
- * cases in conductor-swap.test.mjs, which play the conductor half.
+ * cases in conductor-swap--stop-agent.test.mjs, which play the conductor half.
  */
 import { test, afterEach } from "node:test";
 import assert from "node:assert";

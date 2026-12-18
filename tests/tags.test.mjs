@@ -41,7 +41,7 @@ const EXEMPT = new Set(["docs/results.tsv", "tests/tags.test.mjs"]);
 
 // keep-list: file -> regex of the tags allowed THERE, and nothing else.
 const KEEP = [
-  ["tests/conductor-legs.test.mjs", /\bR[12]\b/],
+  ["tests/conductor-legs--chain.test.mjs", /\bR[12]\b/],
   ["tests/session-tools.test.mjs", /\bR[12]\b/],
   ["tests/census.test.mjs", /\bSU6a\b/],
   ["tests/live/census.sh", /\bSU6a\b/],

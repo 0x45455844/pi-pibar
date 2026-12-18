@@ -2,7 +2,7 @@
  * The quirks: the matcher is per-provider, and the `no-status` door is allowed.
  * The row's other two halves live where their verdict lives now: a busy ED is a warning,
  * pinned in `transition-refusals.test.mjs`, and the bystander refusal is gone, pinned in
- * `conductor-box.test.mjs` — both subsume the cases this file used to carry.
+ * `conductor-box--*.test.mjs` — both subsume the cases this file used to carry.
  *
  * The gate is the matcher's own cases, plus one half the row leaves lying in the seat:
  * the multi-model refusal path must stay UNCHANGED while the single-model path is added —

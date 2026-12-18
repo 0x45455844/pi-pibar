@@ -3,6 +3,7 @@
  *
  * A shard of the conductor suite — see conductor-harness.mjs for the setup and the seams.
  */
+
 import { test } from "node:test";
 import {
   assert, spawn, spawnSync, existsSync, readFileSync, readdirSync, rmSync, utimesSync,
@@ -12,52 +13,15 @@ import {
   env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
   waitFor, phaseIs, resetHome, re, stateRun, deadPid, initRepo, bodyAt, withBrief,
 } from "./conductor-harness.mjs";
+const piArgs = () => {
+  const lines = callsText().split("\n").filter((l) => /^pi( arg=|$)/.test(l));
+  assert.ok(lines.length, `pibar execs no pi client. calls:\n${callsText()}`);
+  return lines[lines.length - 1].split(" arg=").slice(1);
+};
+const noLauncher = (text) =>
+  assert.doesNotMatch(text, /splash-up|strata-up/,
+    "the session start is pibar's own act — the launcher's resolution rules are not it");
 
-
-// ------------------------------------------------------------- the session start
-//
-// `pibar main` is the escape hatch: the command you would type yourself once the box is
-// back on the main leg. The rule: pibar BUILDS that line — provider and model from
-// the record and the port — rather than execing an engine launcher and taking whatever
-// resolution rules it happens to have. Two stubs pin the halves of that:
-// tests/fake-bin/{splash-up,strata-up} exit 99 and record the call if pibar reaches them,
-// and tests/fake-bin/pi records the argv it was handed, so "the line" and "no launcher"
-// are pinned by the same run.
-
-// ------------------------------------------------- the record carries the ask
-//
-// The env declaration is the ASK's: pi launches with --provider/--model, so a session's
-// env carries it, and an outside ask with no declaration is refused at that door (the
-// refusal half is pinned in leg-resolve.test.mjs). What the ask WRITES is the carrier for
-// everything after it: launchd one-shots carry none of the submitting session's env, so a
-// retry proceeds off the record alone — and the comeback names the RECORDED parent session,
-// which is how a retry outside the session can bring the session back at all.
-
-test("the record carries the declaration: a retry from a bare env proceeds and names the recorded session", async () => {
-  const id = requestId((await pibar(["ask"])).stdout);
-  const state = readState(id);
-  assert.equal(state.engine.em.provider, "Splash", "the ask records the declaration it was given");
-  assert.equal(state.engine.em.model, EM);
-  assert.equal(state.parent.session_id, "sess-parent-1");
-  // The retry: a launcher with NO declaration in its env — launchd's shape — walks the
-  // whole swap off the record, and the resume line it types names the record's session.
-  const ran = await pibar(["run", id], { env: { PI_PROVIDER: "", PI_MODEL: "", PI_SESSION_ID: "" } });
-  assert.equal(ran.status, 0, ran.stderr);
-  assert.match(callsText(), /send-keys -t pi:@1 -l pi --session sess-parent-1/,
-    "the comeback is typed from the record, not from a caller env that no longer exists");
-  assert.doesNotMatch(callsText(), /pi --continue/,
-    "a record that names the session must not fall to --continue");
-});
-
-// ------------------------------------------------- the bare comeback
-//
-// The cold class is the message-carrying resume: `pi --session <id> 'msg'` renders its
-// history unlike the birth process's live streaming, and the bare resume is warm. So
-// the comeback is typed BARE, and the message rides state/return/msg.<sid> for
-// pibar-return.js to inject ~3s after the resumed session starts — the same
-// sentinel-keyed-by-sid pattern as the stop agent. The extension's half of the contract
-// is pinned in pibar-return-agent.test.mjs; this pins the conductor's half: the line,
-// the file, and the log that names both.
 
 test("the comeback is bare and the message rides state/return/msg.<sid>", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
@@ -80,16 +44,6 @@ test("the comeback is bare and the message rides state/return/msg.<sid>", async 
   // The log names the file, so a pending message is discoverable from the run alone.
   assert.match(readLog(id), new RegExp(`return message -> ${re(msgFile)}`));
 });
-
-const piArgs = () => {
-  const lines = callsText().split("\n").filter((l) => /^pi( arg=|$)/.test(l));
-  assert.ok(lines.length, `pibar execs no pi client. calls:\n${callsText()}`);
-  return lines[lines.length - 1].split(" arg=").slice(1);
-};
-const noLauncher = (text) =>
-  assert.doesNotMatch(text, /splash-up|strata-up/,
-    "the session start is pibar's own act — the launcher's resolution rules are not it");
-
 test("pibar main names the provider and the resolved model itself, and execs no launcher", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   assert.equal((await pibar(["run", id])).status, 0);
@@ -103,7 +57,6 @@ test("pibar main names the provider and the resolved model itself, and execs no 
   assert.doesNotMatch(piArgs().join(" "), /--thinking/,
     "the level is pi's and models.json's to pick, not a flag the conductor invents");
 });
-
 test("pibar main asks the port too: the record never silently outranks what is resident", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   assert.equal((await pibar(["run", id])).status, 0);
@@ -118,7 +71,6 @@ test("pibar main asks the port too: the record never silently outranks what is r
     "a record naming a weight the engine no longer holds is said out loud, never trusted quietly");
   noLauncher(callsText());
 });
-
 test("pibar main falls back to the port, then to the session declaration, and says which it used", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   const state = readState(id);
@@ -140,7 +92,6 @@ test("pibar main falls back to the port, then to the session declaration, and sa
     "a line that cannot connect says so before the session fails, not after");
   noLauncher(callsText());
 });
-
 test("pibar main --print prints one runnable line and starts nothing", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   assert.equal((await pibar(["run", id])).status, 0);
@@ -158,7 +109,6 @@ test("pibar main --print prints one runnable line and starts nothing", async () 
     "--print touches no engine verb");
   noLauncher(callsText());
 });
-
 test("pibar main with no pi client on PATH prints the line it could not run, and exits 127", async () => {
   const id = requestId((await pibar(["ask"])).stdout);
   const r = await pibar(["main", "--session", "s-1"], { env: { PIBAR_PI: "no-such-pi-client" } });
@@ -169,7 +119,6 @@ test("pibar main with no pi client on PATH prints the line it could not run, and
   assert.doesNotMatch(r.stdout, /(^|\s)pi --provider/, "the line names the client that was refused");
   noLauncher(callsText());
 });
-
 test("pibar main with no EM source anywhere refuses instead of guessing a model", async () => {
   // A session that declares no provider or model is the one case with no EM source:
   // the record names none either (this case writes none), and the port answers
@@ -187,7 +136,6 @@ test("pibar main with no EM source anywhere refuses instead of guessing a model"
     [], "no pi was exec'd");
   noLauncher(callsText());
 });
-
 test("pibar main is refused while the box is held, like every other verb", async () => {
   writeFileSync(join(home, "hold"), "held by hand — the box is mine now\n");
   const r = await pibar(["main", "--print"]);

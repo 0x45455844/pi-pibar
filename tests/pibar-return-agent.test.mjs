@@ -5,7 +5,7 @@
  * `createReturnAgent` directly with injected clock and send seams: what the agent
  * injects, when, and what the response records. The conductor half — writing
  * msg.<sid> before the bare resume line is delivered — is pinned by the conductor's
- * own cases (conductor-legs.test.mjs), which play the writer.
+ * own cases (conductor-legs--polite-wait.test.mjs), which play the writer.
  */
 import { test, afterEach } from "node:test";
 import assert from "node:assert";

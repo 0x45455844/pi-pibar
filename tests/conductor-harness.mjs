@@ -15,19 +15,28 @@
  * a locked-out session, so it is run for real — a real child, a real SIGKILL, a
  * real guard that notices.
  *
- * The suite runs as one shard per topic (conductor-swap / -legs / -box / -guard /
- * -launchd / -prune / -transcripts / -main, and -deadline split into five: -leg /
- * -fallback / -guard / -pane / -record): `node --test` gives one process per FILE and
- * runs files in parallel, so a single 3000-line file is serial while its sections are
- * not. This module holds the setup, the seams, and the helpers; each shard holds the
- * cases of its sections, unchanged.
+ * The suite runs as `topic--section.test.mjs` files: each topic (conductor-swap /
+ * -legs / -box / -guard / -launchd / -prune / -transcripts / -main / -deadline, and
+ * transition-pairs) is split at its own `// ----` fences, and a section too big for one
+ * file is split by case groups (swap's polite stop became -stop-agent / -stop-bound /
+ * -reopen-wait / -reopen-claim; box's exit rule became -exit-restore / -exit-engines /
+ * -exit-refusals-doctor). `node --test` gives one process per FILE and runs files in
+ * parallel, so a single 3000-line file is serial while its sections are not. This
+ * module holds the setup, the seams, and the helpers; each shard imports them and
+ * holds its cases, unchanged — a shard never reads another shard's files. The
+ * `conductor-` prefix is load-bearing: `test:fast` excludes the conductor shards by
+ * it. New shards keep it.
  *
  * The refinements: shards balance by MEASURED time, not test count, and the wall
  * follows the slowest FILE under load — after a split the wall moves to the next-
  * slowest file, so measure per file before calling the lever done. And measure per
  * CASE before splitting a file: one case can hold half a shard's wall by paying a
  * bound it is not about — the shown-not-typed case ran the SD_EXIT_S default before
- * the reopen it pinned, and a per-case timer beat any split. This doctrine is
+ * the reopen it pinned, and a per-case timer beat any split. What the split does NOT
+ * buy: a longer poll. Raising the suite's PIBAR_POLL_S to spend fewer spawn-cycles
+ * made the wall LONGER (the polls are waits, not burns), and the floor under every
+ * `run` case is the ~150 processes it spawns, most of them `state.py` reads — that is
+ * batched-state work, not layout work. This doctrine is
  * pibar's (dykzei): another repo adopts it when its own suite feels the pain, never
  * before — pibar is the citadel, not the missionary.
  */
