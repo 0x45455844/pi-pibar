@@ -24,7 +24,10 @@
  *
  * The refinements: shards balance by MEASURED time, not test count, and the wall
  * follows the slowest FILE under load — after a split the wall moves to the next-
- * slowest file, so measure per file before calling the lever done. This doctrine is
+ * slowest file, so measure per file before calling the lever done. And measure per
+ * CASE before splitting a file: one case can hold half a shard's wall by paying a
+ * bound it is not about — the shown-not-typed case ran the SD_EXIT_S default before
+ * the reopen it pinned, and a per-case timer beat any split. This doctrine is
  * pibar's (dykzei): another repo adopts it when its own suite feels the pain, never
  * before — pibar is the citadel, not the missionary.
  */
