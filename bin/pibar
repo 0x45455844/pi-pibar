@@ -1375,11 +1375,10 @@ sm_close() { # the window this request owns — the SM window
   log "  SM window handle $target  (name at ask: $p_tname)"
   tmux has-session -t "${target%%:*}*" 2>/dev/null || { log "  (tmux target $target is gone)"; return 1; }
   pane=$(pane_cmd "$target")
-  case "$pane" in
-    zsh | bash | sh | dash | ksh | login | fish | -zsh)
-      log "  SM is already at a shell in $target"
-      return 0 ;;
-  esac
+  if is_shell "$pane"; then
+    log "  SM is already at a shell in $target"
+    return 0
+  fi
   cancel_mode "$target" || {
     log "  the pane will not leave its mode — refusing: a ctrl+D sent now feeds tmux, not pi"
     log_windows "  windows at the refusal"; return 1; }
@@ -1419,13 +1418,12 @@ sm_close() { # the window this request owns — the SM window
       # the expired lease plus a live pid as `wedged`.
       lease_renew
       pane=$(pane_cmd "$target")
-      case "$pane" in
-        zsh | bash | sh | dash | ksh | login | fish | -zsh)
-          log "  SM closed via its stop agent in $target ($(dur "$t0")s) — the exit was pi's own, and any draft is in the sidecar for the resume"
-          rm -f "$stop_dir/request.$agent_sid" "$stop_dir/request.$agent_sid.consumed" \
-                "$stop_dir/response.$agent_sid"
-          return 0 ;;
-      esac
+      if is_shell "$pane"; then
+        log "  SM closed via its stop agent in $target ($(dur "$t0")s) — the exit was pi's own, and any draft is in the sidecar for the resume"
+        rm -f "$stop_dir/request.$agent_sid" "$stop_dir/request.$agent_sid.consumed" \
+              "$stop_dir/response.$agent_sid"
+        return 0
+      fi
       # The agent's answer, and only this leg's: a response from a previous leg
       # names a different request id and must not refuse this one.
       if [ -f "$stop_dir/response.$agent_sid" ]; then
@@ -1466,11 +1464,10 @@ sm_close() { # the window this request owns — the SM window
   fi
   while :; do
     pane=$(pane_cmd "$target")
-    case "$pane" in
-      zsh | bash | sh | dash | ksh | login | fish | -zsh)
-        log "  SM closed in $target ($(dur "$t0")s)"
-        return 0 ;;
-    esac
+    if is_shell "$pane"; then
+      log "  SM closed in $target ($(dur "$t0")s)"
+      return 0
+    fi
     if [ "$(( $(now) - t0 ))" -ge "$SM_CLOSE_S" ]; then break; fi
     # A scroll between the gesture and this poll parks the pane in a mode again. Clear
     # it — the window is still owed a listener for whatever pi does next — but send no
@@ -1647,46 +1644,44 @@ sm_reopen() { # reopen SM after EM is restored
       log "  (tmux target $target is gone at the reopen)"
       return 1
     fi
-    case "$pane" in
-      zsh | bash | sh | dash | ksh | login | fish | -zsh)
-        # A mode held at the shell takes the resume line into ITSELF: the walk
-        # reads `pane_current_command`, which still answers the shell, while
-        # `send-keys` feeds the mode's key table. The close's discipline again — cancel
-        # first; a mode that will not clear refuses the typing with the state named, and
-        # the line is SHOWN so the human still has it.
-        if ! cancel_mode "$target"; then
-          tmux display-message -t "$target" -p "pibar: $line" 2>/dev/null &&
-            log "  shown in $target (the pane is a shell but held in a tmux mode that will not clear — not typed)"
-          log_windows "  windows at the refused reopen typing"
-          return 1
-        fi
-        # CLAIM BEFORE THE KEYSTROKE. The `parent.resume_typed` check above cannot close
-        # this: the wait widened the gap between READING that latch and STAMPING it to the
-        # whole bound, and `pibar restore` force-takes the lease and runs the exit rule in
-        # its own process, so two conductors can sit in the wait together and both type the
-        # line into one shell — a second copy concatenates into one broken input line.
-        if ! resume_claim; then
-          log "  the reopen is claimed by another exit rule — showing it, not typing it twice"
-          return 1
-        fi
-        if tmux send-keys -t "$target" -l "$line" 2>/dev/null &&
-           tmux send-keys -t "$target" Enter 2>/dev/null; then
-          # Bring the window forward: the reopen has to land where the human is looking.
-          tmux select-window -t "$target" 2>/dev/null
-          st_set "parent.resume_typed=$(now)"
-          log "  typed into $target — Enter sent; SM is coming back from the RESULT"
-          return 0
-        fi
-        # The keystroke failed: the claim goes back, or the lost line would also have lost
-        # every later attempt to bring SM back. Named in the log because the release is the
-        # only reason a later `restore` is allowed to try at all.
-        resume_release &&
-          log "  the claim is given back — a later exit rule can still deliver the comeback"
-        log "  could not type into $target"
-        log_windows "  windows at the reopen (the typing failed)"
-        return 1 ;;
-      "") ;;
-    esac
+    if is_shell "$pane"; then   # an empty answer is not a shell: poll again
+      # A mode held at the shell takes the resume line into ITSELF: the walk
+      # reads `pane_current_command`, which still answers the shell, while
+      # `send-keys` feeds the mode's key table. The close's discipline again — cancel
+      # first; a mode that will not clear refuses the typing with the state named, and
+      # the line is SHOWN so the human still has it.
+      if ! cancel_mode "$target"; then
+        tmux display-message -t "$target" -p "pibar: $line" 2>/dev/null &&
+          log "  shown in $target (the pane is a shell but held in a tmux mode that will not clear — not typed)"
+        log_windows "  windows at the refused reopen typing"
+        return 1
+      fi
+      # CLAIM BEFORE THE KEYSTROKE. The `parent.resume_typed` check above cannot close
+      # this: the wait widened the gap between READING that latch and STAMPING it to the
+      # whole bound, and `pibar restore` force-takes the lease and runs the exit rule in
+      # its own process, so two conductors can sit in the wait together and both type the
+      # line into one shell — a second copy concatenates into one broken input line.
+      if ! resume_claim; then
+        log "  the reopen is claimed by another exit rule — showing it, not typing it twice"
+        return 1
+      fi
+      if tmux send-keys -t "$target" -l "$line" 2>/dev/null &&
+         tmux send-keys -t "$target" Enter 2>/dev/null; then
+        # Bring the window forward: the reopen has to land where the human is looking.
+        tmux select-window -t "$target" 2>/dev/null
+        st_set "parent.resume_typed=$(now)"
+        log "  typed into $target — Enter sent; SM is coming back from the RESULT"
+        return 0
+      fi
+      # The keystroke failed: the claim goes back, or the lost line would also have lost
+      # every later attempt to bring SM back. Named in the log because the release is the
+      # only reason a later `restore` is allowed to try at all.
+      resume_release &&
+        log "  the claim is given back — a later exit rule can still deliver the comeback"
+      log "  could not type into $target"
+      log_windows "  windows at the reopen (the typing failed)"
+      return 1
+    fi
     [ "$(( $(now) - t0 ))" -ge "$SM_REOPEN_S" ] && break
     sleep "$POLL_S"
   done
@@ -1732,6 +1727,17 @@ sd_target() { # the window this request owns — the SM window, which the leg
 
 pane_cmd() { # what is running IN the pane right now
   tmux display-message -p -t "$1" '#{pane_current_command}' 2>/dev/null
+}
+
+is_shell() { # one owner of "is this pane_cmd answer a shell"
+  # Six readers once carried this list as six byte-identical case copies, so adding
+  # a shell was six edits and a miss made close and watch disagree about what a
+  # shell is — the file's own named defect class: a second reader that knows the
+  # shape is a second rule about it. Every site asks this instead.
+  case "$1" in
+    zsh | bash | sh | dash | ksh | login | fish | -zsh) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 pane_in_mode() { # 1 when tmux owns the keystrokes for this pane (copy-mode, a prompt)
@@ -1960,11 +1966,10 @@ sd_exit_wait() { # the pane target: wait for the delegate's pi to DEPART, bounde
       return 0
     fi
     pane=$(pane_cmd "$target")
-    case "$pane" in
-      zsh | bash | sh | dash | ksh | login | fish | -zsh)
-        log "  the delegate's pi exited $(dur "$t0")s after its RESULT — the pane is a shell; the engine may stop"
-        return 0 ;;
-    esac
+    if is_shell "$pane"; then
+      log "  the delegate's pi exited $(dur "$t0")s after its RESULT — the pane is a shell; the engine may stop"
+      return 0
+    fi
     if [ "$(( $(now) - t0 ))" -ge "$SD_EXIT_S" ]; then
       log "  the delegate is still standing ${SD_EXIT_S}s after its RESULT (the pane is on '${pane:-?}') — the swap proceeds; stopping ED under it is the error this wait exists to avoid, and the bound says wait no longer"
       return 1
@@ -2017,28 +2022,29 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
       fi
       pane=""
     fi
-    case "$pane" in
-      zsh | bash | sh | dash | ksh | login | fish | -zsh)
-        # The pane walking back to a shell is the leg ending. It has to have been
-        # something else first, or a launch that never woke up reads as a finished one.
-        if [ "$seen" = 1 ]; then SD_END=exited; return 0; fi
-        if [ "$(( $(now_us) - SD_T0 ))" -ge "$(( SD_START_S * 1000000 ))" ]; then
-          # A leg that never woke is the failure this file could not see for a month: the line
-          # was typed, the shell never ran it, and the log said only `never_started`. The pane
-          # log is the artifact that says WHY — a half-line sitting at a prompt is a launch that
-          # lost its tail — so its last line is quoted here instead of left for a hunt.
-          SD_END=never_started
-          log "  the leg never started: the pane is a shell and no delegate process was seen"
-          if [ -s "$SD_LOG" ]; then
-            log "  last the pane printed ($(basename "$SD_LOG")): $(LC_ALL=C tr -d '\000\r' <"$SD_LOG" | sed "s/$(printf '\033')\[[0-9;?]*[a-zA-Z]//g" | tail -1 | cut -c1-200)"
-          else
-            log "  no pane log at $SD_LOG — nothing to quote about why"
-          fi
-          return 0
-        fi ;;
-      "") ;;   # the target answered nothing on the first confirmation: poll again
-      *) seen=1 ;;
-    esac
+    if is_shell "$pane"; then
+      # The pane walking back to a shell is the leg ending. It has to have been
+      # something else first, or a launch that never woke up reads as a finished one.
+      if [ "$seen" = 1 ]; then SD_END=exited; return 0; fi
+      if [ "$(( $(now_us) - SD_T0 ))" -ge "$(( SD_START_S * 1000000 ))" ]; then
+        # A leg that never woke is the failure this file could not see for a month: the line
+        # was typed, the shell never ran it, and the log said only `never_started`. The pane
+        # log is the artifact that says WHY — a half-line sitting at a prompt is a launch that
+        # lost its tail — so its last line is quoted here instead of left for a hunt.
+        SD_END=never_started
+        log "  the leg never started: the pane is a shell and no delegate process was seen"
+        if [ -s "$SD_LOG" ]; then
+          log "  last the pane printed ($(basename "$SD_LOG")): $(LC_ALL=C tr -d '\000\r' <"$SD_LOG" | sed "s/$(printf '\033')\[[0-9;?]*[a-zA-Z]//g" | tail -1 | cut -c1-200)"
+        else
+          log "  no pane log at $SD_LOG — nothing to quote about why"
+        fi
+        return 0
+      fi
+    elif [ -n "$pane" ]; then
+      # The target answered nothing on the first confirmation (empty pane_cmd): poll
+      # again without counting it as a delegate process seen.
+      seen=1
+    fi
     # The countdown rides the leg's own µs clock, the same definition the guard's
     # snapshot clock uses — `$(( ))` stays integer and exact: both operands are integers,
     # so no awk is needed here (unlike the sums, where the fraction is the point).
