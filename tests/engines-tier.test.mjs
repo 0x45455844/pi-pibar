@@ -20,7 +20,7 @@
  *   tier 1 cold       — tier 0 + a sibling ctl with up/stop/restart; nothing warm survives;
  *   tier 1.3 / 2      — prefill survives unload-by-idle / weights unload-reload: declared
  *                       rungs, answered by the declarations, not by a route on this fake;
- *   tier 3 restart-proof — persistent-cache semantics (the cache decides the arms).
+ *   tier 3 restart-proof — persistent-cache semantics (the cache makes the return warm).
  * The old release door stays retired: the fake engine answers no weights block and no
  * release route — the shape of every tier this fake serves. The tiers are distinguished by
  * what the declarations say (engines.json) and by the ctl twins the providers own.

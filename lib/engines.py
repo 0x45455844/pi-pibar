@@ -10,9 +10,8 @@ state, no engine verb, no probe, nothing written.
 The tiers are what warm prefill SURVIVES (docs/engines.md, decisions ruling 23):
 0 readable; 1 cold prefill (the family ctl's up/stop/restart — nothing warm
 survives); 1.3 survives unload-by-idle with smart timing; 2 survives weights
-unload/reload while the process lives; 3 survives a process restart — and tier 3
-decides the arms: `return` is offered only with a cache that survives the swap,
-and refused without it. The chain (`--sd-session`) is an above-tier-1 privilege:
+unload/reload while the process lives; 3 survives a process restart — and tier 3 makes the return warm; the cache NAMES
+it, it does not gate (ruling 20). The chain (`--sd-session`) is an above-tier-1 privilege:
 at tier 1 a chained leg pays the cold prefill every round for a chain that buys
 nothing. `family` decides which ctl the loop
 shells for the EM-side verbs;

@@ -200,7 +200,7 @@ record, never the box (ruling 16, `transition.md`).
   for the engine verbs; tier is what warm prefill survives: **0** readable (key, served id,
   liveness), **1** cold prefill (`up`/`stop`/`restart`), **1.3** survives unload-by-idle with
   smart timing, **2** survives weights unload/reload, **3** survives a process restart (the
-  cache decides the arms). Validation accepts the whole ladder (`engines.md`).
+  cache makes the return warm). Validation accepts the whole ladder (`engines.md`).
 - **verdicts** — a port read answers `id` (spoke and named a model), `refused` (something
   IS there and our credential is not its credential), `unanswered` (nothing readable). Only
   `unanswered` may resolve a START; `refused` resolves no switch verb. The failure it guards
