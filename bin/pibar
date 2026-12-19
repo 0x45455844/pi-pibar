@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--temp N] [--session ID] [--sd-session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M]
-#   THREE DIFFERENT CALLS, not three ways of the same one — pick one:
+#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--temp N] [--session ID] [--sd-session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M] [--standalone]
+#   FOUR DIFFERENT CALLS, not four ways of the same one — pick one:
 #     a live call, e.g. `pibar ask --task BRIEF.md --role reviewer --mode return --repo DIR`:
 #       composes §1/§2/§3/§5/§6 (§0/§4/§7 are composed by ask, never typed) into the
 #       RESOLVED handoff — $PIBAR_HOME/handoff/<request-id>.md plus its receipt — records the
@@ -102,6 +102,17 @@
 #   swap (tier 3, engines.json) — a cacheless EM answers `--mode forward` (a fresh SM at
 #   the end) or the none leg, and `ask` refuses `return` naming the missing capability
 #  . The role gate is separate: only the reviewer may go forward.
+#   --standalone: the FOURTH CALL SHAPE (ruling 24), not a mode of the swap: ONE leg,
+#   no SM, no swap. The box must be IDLE — a resident engine on the leg's socket or on
+#   the box's is a refusal, not a swap partner (the global RAM rule) — so pibar loads
+#   the engine the call names, runs the leg as ONE `pi -p` child (ruling 25), and stops
+#   the engine on every exit path; the log at result/<id>.sd.log is the headless stand-in
+#   for the watched pane (ruling 24). There is no return/forward and no SM to resume: the
+#   caller reads the RESULT file. --mode, --session, --sd-session and --em-provider
+#   are refused with it — each names machinery the shape does not have. A run that
+#   ends without a valid RESULT is `failed` on the record and re-asking is the remedy:
+#   the engine is stopped either way and the box is back to idle (dykzei's recovery
+#   clause — a caller like webuicat retries a failed prompt-expansion leg).
 #
 # Schema B (docs/decisions.md rulings 13/17): the DEFAULT leg is BOTH legs on the session's
 # provider — one server, weights swapped. EM is the SM session's engine (whatever weights
@@ -618,8 +629,23 @@ lease_force() { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$1" "$LEASE_S" --forc
 # the same sentence a human would read before intervening, and the only honest way
 # to tell a load in progress from a conductor that stopped moving.
 engine_state() {
-  local out
-  out=$("$(em_ctl)" status "$PORT" 2>/dev/null) || { echo unknown; return 0; }
+  local out standalone ed_provider ed_port ed_ctl
+  # A standalone record's loading engine is the LEG's, on ED's own port through the
+  # family's own ctl (ruling 24): the box's engine is down by the shape's premise, so
+  # reading it would answer "down" for a leg whose engine is mid-load — and "down" is
+  # a wedge, where "loading" is patience (the guard's own distinction). The record
+  # names the engine; the declaration names the ctl; an unresolvable one is "unknown",
+  # the same answer a missing ctl gives on the swap path.
+  st_multi request.standalone engine.ed.provider engine.ed.port 2>/dev/null || { echo unknown; return 0; }
+  standalone="${ST_V[0]}"
+  if [ "$standalone" = 1 ]; then
+    ed_provider="${ST_V[1]}"; [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
+    ed_port="${ST_V[2]}";     [ -n "$ed_port" ]     || ed_port="$PORT"
+    ed_ctl=$(ed_cold_ctl "$ed_provider" 2>/dev/null) || { echo unknown; return 0; }
+    out=$("$ed_ctl" status "$ed_port" 2>/dev/null) || { echo unknown; return 0; }
+  else
+    out=$("$(em_ctl)" status "$PORT" 2>/dev/null) || { echo unknown; return 0; }
+  fi
   case "$out" in
     *READY*) echo ready ;;
     *loading*) echo loading ;;
@@ -834,9 +860,9 @@ triple_field() { # k=v-lines, field -> the value (empty when the line is absent)
 # field holds the id the engine SERVED, which is the same weights under the engine's
 # own spelling.
 use_recorded_models() { # reads the open request; no-op when it names no model
-  local asked_em asked_ed rec_em rec_ed rec_host rec_port
+  local asked_em asked_ed rec_em rec_ed rec_host rec_port standalone
   st_multi engine.em.model engine.ed.model engine.em.provider engine.ed.provider \
-           engine.em.family engine.em.host engine.em.port || return 1
+           engine.em.family engine.em.host engine.em.port request.standalone || return 1
   asked_em="${ST_V[0]}"
   [ -n "$asked_em" ] && EM_MODEL="$asked_em"
   asked_ed="${ST_V[1]}"
@@ -860,13 +886,19 @@ use_recorded_models() { # reads the open request; no-op when it names no model
   # The one source besides the record is the session's own env, read in the config
   # block. If either side is missing, there is no EM to bring back or to land on — say
   # so HERE, in the reader every verb goes through, not in the verb that would guess.
-  if [ -z "$EM_PROVIDER" ]; then
-    echo "pibar: no EM provider — the record names none and the SM session declares no \$PI_PROVIDER" >&2
-    exit 2
-  fi
-  if [ -z "$EM_MODEL" ]; then
-    echo "pibar: no EM model — the record names none and the SM session declares no \$PI_MODEL" >&2
-    exit 2
+  # A standalone record has no EM (ruling 24): its engine.em.* names the box's main
+  # socket and nothing else, so the two refusals answer a question the shape never
+  # asks — there is no EM to bring back, and the leg's engine is the ED triple above.
+  standalone="${ST_V[7]}"
+  if [ "$standalone" != 1 ]; then
+    if [ -z "$EM_PROVIDER" ]; then
+      echo "pibar: no EM provider — the record names none and the SM session declares no \$PI_PROVIDER" >&2
+      exit 2
+    fi
+    if [ -z "$EM_MODEL" ]; then
+      echo "pibar: no EM model — the record names none and the SM session declares no \$PI_MODEL" >&2
+      exit 2
+    fi
   fi
   return 0
 }
@@ -1276,6 +1308,69 @@ leg_gates() { # host, port, provider, asked-id -> 0 and LEG_ID; non-zero with th
   LEG_ID="$PORT_ID"
   accept_line ED "$PORT_ID" "${ed_pid_now:-?}" "resolved on ED's own triple $host:$port" "$host" "$port"
   return 0
+}
+
+# The standalone contention gate (ruling 24) — the box must be IDLE, and this is the
+# only question that answers it. A standalone leg loads its OWN engine and stops it on
+# every exit path, so a resident engine anywhere it would matter contends for the RAM
+# the leg's engine needs — the global RAM rule — and pibar refuses rather than swap or
+# share. The probe is the port authority's `report`: it decides nothing, and any ANSWER
+# is "something is home" — an id (a server answering with its name) or a refusal
+# (something answering that our key is not its key). Only `unanswered` is idle, and a
+# port pibar could not ASK at all is not idle either: a box it cannot read is a box it
+# cannot prove idle, and the safe direction is the refusal.
+#
+# Two sockets are read: the leg's own (the engine pibar is about to load — anything
+# standing there is one pibar did not load and cannot stop) and the box's main socket
+# (the resident engine the global RAM rule names — the one serving the operator's
+# session, or anyone else's). One socket when the two are the same spelling: hosts
+# compare VERBATIM, the way leg.py's transition derivation compares them.
+sa_idle_gate() { # leg host, leg port, leg provider -> 0 when the box is idle
+  local lh="$1" lp="$2" prov="$3" bh="$HOST" bp="$PORT" rc=0
+  if [ "$lh" = "$bh" ] && [ "$lp" = "$bp" ]; then
+    sa_idle_probe "the leg's socket" "$lh" "$lp" "$prov" || rc=1
+    return "$rc"
+  fi
+  sa_idle_probe "the leg's socket" "$lh" "$lp" "$prov" || rc=1
+  sa_idle_probe "the box's main socket" "$bh" "$bp" "$prov" || rc=1
+  return "$rc"
+}
+
+sa_idle_probe() { # label, host, port, provider -> 0 when nothing answers
+  local label="$1" lh="$2" lp="$3" prov="$4" rc=0
+  port_check report "$prov" "" "$lh" "$lp" || rc=$?
+  case "$rc" in
+    0) ;;
+    *)
+      # A bad call (an undeclared provider, no declaration) is not an idle box: the
+      # port was never asked, and an unasked box is not proven idle.
+      log_err "standalone: $label $lh:$lp could not be asked (${PORT_REASON:-no answer}) — the box is not proven idle"
+      return 1 ;;
+  esac
+  case "$PORT_VERDICT" in
+    unanswered) return 0 ;;
+    id)
+      log_err "standalone: the box is not idle — $label $lh:$lp serves $PORT_ID"
+      return 1 ;;
+    refused)
+      log_err "standalone: the box is not idle — $label $lh:$lp answers, and our key is not its key (${PORT_ID:+id $PORT_ID})"
+      return 1 ;;
+    *)
+      log_err "standalone: $label $lh:$lp answered ${PORT_VERDICT:-nothing readable} — the box is not proven idle"
+      return 1 ;;
+  esac
+}
+
+# The guard's done-verify for a standalone record (ruling 24): `done` claimed an IDLE
+# box, so the verify asks the same question the gate did — the leg's socket and the
+# box's, read off the record — and the answer is the same probe's.
+sa_verify_idle() { # -> 0 when the box is idle on both sockets
+  local ed_host ed_port ed_provider
+  st_multi engine.ed.host engine.ed.port engine.ed.provider || return 1
+  ed_host="${ST_V[0]}"; [ -n "$ed_host" ]     || ed_host="$HOST"
+  ed_port="${ST_V[1]}"; [ -n "$ed_port" ]     || ed_port="$PORT"
+  ed_provider="${ST_V[2]}"; [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
+  sa_idle_gate "$ed_host" "$ed_port" "$ed_provider"
 }
 
 # ----------------------------------------------------------------- the comeback
@@ -2152,6 +2247,9 @@ sd_fork() { # what the leg left behind, into the record, and the mode the exit r
   fi
   SD_STATE="$state"
   if [ "$state" = valid ] && [ "$(st request.mode)" = forward ]; then mode=forward; fi
+  # A standalone record has no mode (ruling 24): there is no resume to arm — the
+  # caller reads the RESULT file — and `none` says the field carries no claim.
+  if [ "$(st request.standalone)" = 1 ]; then mode=none; fi
   st_set "result.state=$state" "result.mode=$mode" "result.verdict=$verdict" \
     "result.findings=${n:-0}" "result.reason=$reason"
   log "RESULT  state=$state mode=$mode findings=${n:-0} end=${SD_END:-?}  ${verdict:-$reason}"
@@ -2259,7 +2357,7 @@ sd_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the
 # twice: `up` no-ops on a ready server, so a wrong-model EM needs the restart.
 EXIT_DONE=0
 exit_rule() { # reason, terminal phase (done|failed)
-  local reason="$1" phase="${2:-failed}" holder
+  local reason="$1" phase="${2:-failed}" holder standalone
   [ "$EXIT_DONE" = 1 ] && return 0
   EXIT_DONE=1
   # Everything below this line is the exit rule's, whoever invoked it: the attempt, the
@@ -2268,12 +2366,22 @@ exit_rule() { # reason, terminal phase (done|failed)
   # Lease ownership and the attempt bound are asked in ONE read: nothing writes
   # between the stand-down check and the bound — the log lines in between touch no pen.
   local tries max
-  st_multi lease.holder request.attempts_max || return 1
+  st_multi lease.holder request.attempts_max request.standalone || return 1
   holder="${ST_V[0]}"
   max="${ST_V[1]}"
+  standalone="${ST_V[2]}"
   if [ -n "$RUNNER" ] && [ -n "$holder" ] && [ "$holder" != "$RUNNER" ]; then
     log "exit rule: lease belongs to $holder — standing down, not touching engines"
     return 0
+  fi
+  # The standalone exit rule (ruling 24): there is no EM to restore, no SM to reopen
+  # and no resume line to print — the guarantee is the other one: the engine pibar
+  # loaded is stopped on EVERY exit path, and the box is back to idle. It takes the
+  # record before the EM machinery below reads it, because that machinery answers
+  # questions this shape never asks.
+  if [ "$standalone" = 1 ]; then
+    sa_exit_rule "$reason" "$phase" "$max"
+    return $?
   fi
   # A bounded number of tries. Without this the recovery path itself became the
   # incident: a job that came back every 10 s stopped the operator's own server over and
@@ -2362,6 +2470,55 @@ exit_rule() { # reason, terminal phase (done|failed)
   lease_release
   # The exit code is part of the record. A rule that could not leave EM standing
   # is not a success, whichever caller ran it and whichever phase it asked for.
+  return "$rc"
+}
+
+# The standalone exit rule (ruling 24) — the same shape as the swap's, with the one
+# guarantee the shape carries: the engine pibar loaded is stopped on EVERY exit path,
+# and the box is back to idle. There is no restore_em (nothing was swapped), no SM
+# (nothing was closed), no pipe-pane (the log is a direct redirect, never a capture),
+# and no resume line (there is no parent to return to — the caller reads the RESULT).
+# The attempt bound and the lease discipline are the swap's, word for word: a rule
+# that came back every 10 s is the incident the bound was added for, on any shape.
+sa_exit_rule() { # reason, terminal phase, the attempt bound
+  local reason="$1" phase="${2:-failed}" max="$3" tries rc=0 state
+  case "$max" in "" | *[!0-9]*) max="$ATTEMPTS_MAX" ;; esac
+  tries=$("$PY" "$LIB/state.py" attempt "$STATE_FILE" --as exit --pid "$$") || tries=""
+  case "$tries" in '' | *[!0-9]*) tries=$(( max + 1 )) ;; esac
+  if [ "$tries" -gt "$max" ]; then
+    log "GIVE UP  the restore bound ($max) is spent — pibar will not touch the"
+    log "  engine again. If the leg's engine is standing, the box is yours: the record"
+    log "  names it (engine.ed.*) and its family's ctl stops it on its own port."
+    st_phase abandoned
+    lease_release
+    return 1
+  fi
+  log "exit rule ($reason) [attempt $tries/$max]"
+  # The engine pibar loaded is stopped on every path — the cold-start contract's own
+  # verb (the record's contract field marks it pibar-started), best effort and never
+  # fatal: the failure is named, not swallowed, and not dressed as the box's.
+  stop_cold_ed
+  # `done` is earned by a box that ends idle AND a RESULT that answered the contract
+  # (dykzei's recovery clause): the leg's job WAS the answer, so a clean engine stop
+  # over no RESULT — or one `finish` refused — is a failure the caller retries. The
+  # record keeps the detail (result.state, result.reason); the phase is the one field
+  # a caller like webuicat branches on.
+  state=$(st result.state)
+  if [ "$phase" = done ] && [ "$state" != valid ]; then
+    log "not done: the RESULT is ${state:-none} — the contract was not answered; re-ask is the remedy (the engine is stopped either way)"
+    phase=failed
+    reason="$reason (RESULT ${state:-none})"
+  fi
+  # `keep` means the request was already terminal: history — no timing row, no
+  # rewritten result.exit (the swap rule's, same discipline).
+  if [ "$phase" != keep ]; then
+    st_set "result.exit=$reason"
+    timing_row "$phase"
+    st_phase "$phase"
+  else
+    log "state left at $(st phase): this request was already terminal — the engine was the question, not the record"
+  fi
+  lease_release
   return "$rc"
 }
 
@@ -2606,25 +2763,30 @@ cmd_run() {
   # and a leg whose key, host and port all came from that one declaration is the point of the whole change.
   # Refused BEFORE the handoff boundary and before the first engine verb, so EM keeps standing
   # and the exit rule prints the resume line like it does for every other refusal.
-  local transition rec_em
+  local transition rec_em standalone
   st_multi engine.em.transition engine.em.provider request.handoff_file \
-           request.no_measure request.repo || return 1
+           request.no_measure request.repo request.standalone || return 1
   transition="${ST_V[0]}"
   rec_em="${ST_V[1]}"
   local r_repo="${ST_V[4]}"
   local handoff="${ST_V[2]}" waived_on="${ST_V[3]}"
+  standalone="${ST_V[5]}"
   local handoff_ok handoff_rc handoff_why handoff_err="$HOME_DIR/handoff.err" hline
   local sep=$'\x1f'
   # A record written by ask names, by construction, the provider this box drives EM through —
   # the ask-time refusal already forced it to be the SM session's. What remains is the
   # hand-edited record: the provider it names must resolve in the declaration, or there is no
-  # leg this box can run.
-  if [ -z "$rec_em" ] || ! leg_resolve "$rec_em" >/dev/null 2>&1; then
-    log "REFUSED  the record names EM=${rec_em:-(none)}, which no declaration names"
-    log "  EM is the engine \`$(em_ctl)\` stops and starts, and pibar brings back no other"
-    log "  one. No engine verb has run: EM still stands, and nothing was swapped."
-    exit_rule "EM provider not drivable (${rec_em:-(none)})" failed
-    return 1
+  # leg this box can run. A standalone record has no EM (ruling 24) — its engine.em.* names
+  # the box's main socket and nothing else — so this check answers a question the shape
+  # never asks, and the standalone branch below takes the record before it reaches here.
+  if [ "$standalone" != 1 ]; then
+    if [ -z "$rec_em" ] || ! leg_resolve "$rec_em" >/dev/null 2>&1; then
+      log "REFUSED  the record names EM=${rec_em:-(none)}, which no declaration names"
+      log "  EM is the engine \`$(em_ctl)\` stops and starts, and pibar brings back no other"
+      log "  one. No engine verb has run: EM still stands, and nothing was swapped."
+      exit_rule "EM provider not drivable (${rec_em:-(none)})" failed
+      return 1
+    fi
   fi
 
   # --- the handoff boundary -------------------------------------------------
@@ -2699,6 +2861,16 @@ cmd_run() {
     # standing, and Decided 9 asks that the resume line print on EVERY exit path.
     exit_rule "$handoff_why" failed
     return 1
+  fi
+
+  # --- standalone: no SM, no swap, no EM ----------------------------------
+  # The fourth call shape (ruling 24) branches HERE — after everything the shape
+  # shares with the swap (the lease, the traps, the handoff boundary: the brief is
+  # still checked before the first engine verb) and before the two things it does
+  # not have: the SM close and the transition dispatch.
+  if [ "$standalone" = 1 ]; then
+    run_standalone_leg
+    return $?
   fi
 
   # --- SM goes dead before anything is stopped ----------------------------
@@ -3102,6 +3274,333 @@ run_quiet_leg() { # stop | none
   return "$rc"
 }
 
+# ------------------------------------------------------- the standalone leg (ruling 24)
+
+# The fourth call shape: ONE headless leg, no SM, no swap. The box must be idle, so
+# pibar loads the engine the call names, runs the leg as ONE `pi -p` child (ruling
+# 25), and stops the engine on every exit path — the exit rule's standalone branch is
+# the guarantee, and it is the same lease/guard machinery the swap uses: the child is
+# the leg, the log is the pane, and the record is the answer.
+run_standalone_leg() {
+  local ed_host ed_port ed_provider ed_asked id ed_ctl leg_rc=0 rc=0 t0 gb
+  st_multi engine.ed.host engine.ed.port engine.ed.provider engine.ed.model || return 1
+  ed_host="${ST_V[0]}"; [ -n "$ed_host" ]     || ed_host="$HOST"
+  ed_port="${ST_V[1]}"; [ -n "$ed_port" ]     || ed_port="$PORT"
+  ed_provider="${ST_V[2]}"; [ -n "$ed_provider" ] || ed_provider="$ED_PROVIDER"
+  ed_asked="${ST_V[3]}"
+  log "leg  standalone — $ed_provider/$ed_asked @ $ed_host:$ed_port; no SM, no swap, the caller reads the RESULT"
+
+  # The box must STILL be idle: `ask` gated it minutes ago and a port changes hands in
+  # between — the same re-probe discipline `swap_preflight` applies before its first
+  # verb. A resident engine now is a refusal, not a swap partner: the shape loads its
+  # own engine and stops it, so anything already standing is one pibar cannot stop.
+  sa_idle_gate "$ed_host" "$ed_port" "$ed_provider" || {
+    exit_rule "box not idle — a resident engine would contend (ruling 24)" failed
+    return 1
+  }
+
+  # The engine up: the same ctl the cold-start gate booked, re-resolved at the run —
+  # the record names the provider, the declaration names the ctl, and a family that
+  # cannot be started here is refused by name before any verb.
+  ed_ctl=$(ed_cold_ctl "$ed_provider") || {
+    exit_rule "ED $ed_provider cannot be cold-started — $ed_ctl" failed
+    return 1
+  }
+  st_phase ed_loading
+  t0=$(now)
+  # `up` blocks until the server answers and nothing in this process renews while the
+  # box works — the same unattended window the cold-start contract declares.
+  "$PY" "$LIB/state.py" unattended "$STATE_FILE" "$RUNNER" "$UNATTENDED_S" ||
+    log "  ! could not declare the unattended window — the guard keeps its default grace"
+  lease_renew
+  run_cmd "start ED" "$(cmd_ed_up "$ed_ctl" "$ed_asked" "$ed_port")" || {
+    exit_rule "ED start failed"; return 1; }
+  id=$(wait_ready "$READY_S" "$ed_provider" "$ed_host" "$ed_port") || id=""
+  if [ -z "$id" ]; then
+    # Name the verdict the wait ended on — a refusal is not an empty port (the
+    # cold-start contract's own discipline, word for word).
+    port_check report "$ed_provider" "" "$ed_host" "$ed_port"
+    if [ "$PORT_VERDICT" = refused ]; then
+      exit_rule "ED port refuses our key on $ed_host:$ed_port — the wait ended on a refusal, not an empty port" failed
+    else
+      exit_rule "ED never answered on $ed_host:$ed_port within ${READY_S}s — the wait expired" failed
+    fi
+    return 1
+  fi
+  st_set "timing.ed_ready_s=$(dur "$t0")" "engine.ed.model=$id" \
+    "engine.ed.resolved_from=/v1/models"
+  st_phase ed_ready
+  # Identity is re-checked, not assumed: the wait says SOMETHING answered, the gate
+  # says it is the leg's engine (the cold-start contract's discipline).
+  leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_asked" || {
+    exit_rule "ED answered but not ready on $ed_host:$ed_port (verdict ${PORT_VERDICT:-?})" failed
+    return 1
+  }
+
+  # --- the leg: ONE pi -p child, the log the pane's stand-in -------------------
+  st_phase running
+  RESULT_FILE=$(st result.path)
+  [ -n "$RESULT_FILE" ] || RESULT_FILE="$HOME_DIR/result/$ID.md"
+  mkdir -p "${RESULT_FILE%/*}" 2>/dev/null || true
+  t0=$(now)
+  sa_leg "$id" || leg_rc=1
+  st_set "timing.delegate_wall_s=$(dur "$t0")"
+  if [ "$leg_rc" != 0 ]; then
+    # The leg ate its whole budget: the child is killed (headless — there is no
+    # window for an operator to close), and the engine stops through the exit rule
+    # on every path — the standalone branch's own guarantee, not this line's.
+    exit_rule "delegate leg: SD deadline after $(dur "$t0")s" failed
+    return 1
+  fi
+
+  # --- the engine down: pibar loaded it, pibar stops it ------------------------
+  # The box goes back to idle — the standalone shape's promise, and the guarantee the
+  # exit rule re-asserts on every path this one misses.
+  st_phase ed_stopped
+  run_cmd "stop ED" "$(cmd_ed_stop "$ed_ctl" "$ed_port")" || {
+    exit_rule "ED stop failed"; return 1; }
+  st_set "timing.ed_stop_s=$(dur "$t0")"
+  t0=$(now)
+  gb=$(wait_settle)
+  log "RAM settled at ${gb} GB reclaimable — the box is back to idle"
+
+  # `done` is earned by a box that ends idle AND a RESULT that answered the contract
+  # (the exit rule's standalone branch downgrades it otherwise): the leg's job was the
+  # answer, and a clean engine stop over no RESULT is a failure the caller retries.
+  exit_rule "standalone complete (SD ${SD_END:-?}, RESULT ${SD_STATE:-none})" done || rc=1
+  return "$rc"
+}
+
+sa_leg() { # the resolved ED id; sets SD_END / SD_STATE, returns non-zero on the deadline
+  local id="$1" deadline rc=0
+  # The leg's own t0 in µs, off the same clock the guard's backstop counts against —
+  # the same definition `sd_leg` uses, and the guard's deadline reads `sd.started_at`
+  # off this stamp.
+  SD_T0=$(now_us)
+  SD_DEADLINE_S=$(st request.deadline_s)
+  is_budget_s "$SD_DEADLINE_S" || SD_DEADLINE_S="$DEADLINE_S"
+  deadline=$(awk -v t0="$SD_T0" -v d="$SD_DEADLINE_S" 'BEGIN{printf "%.0f", t0 + d*1000000}')
+  SD_LOG="${RESULT_FILE%/*}/$ID.sd.log"
+  st_set "sd.deadline_s=$SD_DEADLINE_S" "sd.log=$SD_LOG"
+  # No chain (ruling 24 refuses --sd-session): the leg is ONE shot, and the session
+  # stamp below is archaeology, never a resume target.
+  if sa_open "$id"; then
+    st_set "sd.launch=$SD_LINE" "sd.started_at=$(( SD_T0 / 1000000 ))" "sd.t0_us=$SD_T0" "sd.pid=$SA_PID"
+    log "SD standalone — the leg runs as ONE pi -p child (pid $SA_PID); the log at $SD_LOG is the headless stand-in for the watched pane"
+    sa_watch "$deadline" || rc=1
+    sd_record_session
+  else
+    SD_END=launch_failed
+    log "LAUNCH FAILED — the standalone leg's child never started; the box comes back and the record says why"
+  fi
+  st_set "sd.end=${SD_END:-launch_failed}" "sd.ended_at=$(now)"
+  sd_fork
+  return "$rc"
+}
+
+sa_open() { # the resolved ED id -> 0 once the child is spawned and its pid is known
+  # Sets SD_LINE / SA_PID rather than printing them: the failure path LOGS, and a
+  # function whose return value travels through stdout would swallow its own error.
+  # The line is the fresh rung's — the same env, the same profile surface, the same
+  # brief — with two changes the shape makes: `-p` (ruling 25: ONE shot, the process
+  # exits when the turn is done) and a LAUNCHER that reaps, because the conductor's
+  # watch polls the child's pid with `kill -0` and a zombie answers that too. The
+  # launcher is the child's parent and reaps it; the conductor never waits, never
+  # reaps, and reads the pid off the file the launcher writes.
+  local id="$1" provider prof role brief rc=0 t0
+  SD_LINE=""; SA_PID=""
+  st_multi engine.ed.provider request.role request.temp request.handoff_file \
+           request.repo request.shape || return 1
+  provider="${ST_V[0]}"; [ -n "$provider" ] || provider="$PROVIDER"
+  role="${ST_V[1]}"
+  # Six fields, no chain: a standalone leg is ONE shot (ruling 24 refuses --sd-session),
+  # so the slot `sd_launch`'s seven-field read spends on the chain target is not here.
+  local l_temp="${ST_V[2]}" l_brief="${ST_V[3]}" l_repo="${ST_V[4]}" l_shape="${ST_V[5]}"
+  prof=$("$PY" "$LIB/profile.py" argv --file "$DELEGATOR" --role "$role" \
+          --extra-tool finish --extra-extension "$FINISH_EXT" 2>"$HOME_DIR/profile.err") || {
+    log "  ! $(head -1 "$HOME_DIR/profile.err" 2>/dev/null)"
+    return 1
+  }
+  # The env construction is `sd_launch`'s, slot for slot: TMPDIR because a launchd
+  # job hands its children none, PIBAR_HOME because the stop agent derives its dir
+  # from it, and the invocation's number when THIS call declared one. The slots are
+  # the five vars AND the command — built as one string the launcher execs.
+  local sd_tmp="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)}"
+  [ -n "$sd_tmp" ] || sd_tmp="$HOME_DIR"
+  [ -n "$l_shape" ] || l_shape="$LIB/result.py"
+  local env_fmt='env %s %s %s %s %s %s'
+  local env_args=(
+    "$(q "PIBAR_RESULT=$RESULT_FILE")"
+    "$(q "PIBAR_RESULT_CHECK=$l_shape")"
+    "$(q "PIBAR_PY=$PY")"
+    "$(q "TMPDIR=$sd_tmp")"
+    "$(q "PIBAR_HOME=$HOME_DIR")"
+  )
+  if [ -n "$l_temp" ]; then
+    env_fmt="$env_fmt %s"
+    env_args+=("$(q "DELEGATE_TEMPERATURE=$l_temp")")
+  fi
+  brief="Read $l_brief and do the job it describes. Call finish with the RESULT when it is done."
+  # The line: `-p` after the binary, then the fresh rung's own slots — provider, the
+  # RECORDED served id, the session name the stamp discovers by, the conductor's
+  # --no-extensions/--no-skills/--no-mcp, the stop agent, the profile surface, the brief.
+  SD_LINE=$(printf "$env_fmt -p --provider %s --model %s --name %s --no-extensions --no-skills --no-mcp -e %s %s %s" \
+    ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$provider")" "$(q "$id")" "$(q "$SD_WINDOW-$ID")" \
+    "$(q "$STOP_EXT")" "$prof" "$(q "$brief")")
+  # The launcher: cd to the repo (the leg works there, as the pane script did),
+  # spawn, write the pid, reap. The script is the record's `sd.launch` sibling —
+  # one artifact per request, named for it. The comment carries NO apostrophes: the
+  # format is single-quoted, and one `'` in it ends the string and hands printf the
+  # argument-recycling that turns the script into garbage (measured: the launcher
+  # exited 0 without ever spawning, and the watch read it as a dead launch).
+  local script="$HOME_DIR/launch/$ID-sa.sh" pidfile="$HOME_DIR/launch/$ID.sa-pid"
+  mkdir -p "$HOME_DIR/launch" 2>/dev/null || true
+  rm -f "$pidfile" 2>/dev/null || true
+  if ! printf '#!/bin/sh\n# pibar %s — the standalone leg launcher: spawn the leg, write its\n# pid for the watch, and REAP it — the conductor polls the pid with kill -0,\n# and a zombie answers that too; the parent reaps.\ncd %s\n%s &\nleg=$!\nprintf "%%s\\n" "$leg" > %s\nwait $leg\nexit $?\n' \
+        "$ID" "$(q "$l_repo")" "$SD_LINE" "$(q "$pidfile")" >"$script" 2>/dev/null; then
+    log "  ! cannot write the standalone leg's launcher at $script — the leg cannot be launched"
+    return 1
+  fi
+  chmod 600 "$script" 2>/dev/null || true
+  # Spawned with the log as its stdout+stderr: `pi -p` writes the final assistant text
+  # to stdout, and the log is the artifact a later session reads when the RESULT is
+  # silent — the headless stand-in for the pane transcript (ruling 24).
+  sh "$script" >>"$SD_LOG" 2>&1 &
+  local launcher=$!
+  # The pidfile is the launch's proof: it appears when the launcher has the child's
+  # pid. Bounded by SD_START_S — the same bound the pane's never-started check uses —
+  # and a launcher that DIED without writing one is a launch that failed, named as one.
+  t0=$(now)
+  while [ ! -s "$pidfile" ]; do
+    if ! kill -0 "$launcher" 2>/dev/null; then
+      SD_END=launch_failed
+      log "the launcher died before writing the leg's pid — see $SD_LOG"
+      return 1
+    fi
+    if [ "$(( $(now) - t0 ))" -ge "$SD_START_S" ]; then
+      SD_END=launch_failed
+      log "the launcher never wrote the leg's pid within ${SD_START_S}s — see $SD_LOG"
+      return 1
+    fi
+    sleep "$POLL_S"
+  done
+  SA_PID=$(head -1 "$pidfile" 2>/dev/null)
+  case "$SA_PID" in '' | *[!0-9]*)
+    SD_END=launch_failed
+    log "the pidfile carries no pid ($(head -1 "$pidfile" 2>/dev/null)) — the leg cannot be watched"
+    return 1 ;;
+  esac
+  return 0
+}
+
+sa_watch() { # the µs epoch the leg must end by; sets SD_END, returns non-zero on the deadline
+  local deadline="$1" warned="" left gone=0
+  local warn_us
+  # The warn threshold rides the same µs seam as the deadline: awk reads the fraction
+  # `$(( ))` cannot (the pane watch's own rule, same clock).
+  warn_us=$(awk -v w="$SD_WARN_S" 'BEGIN{printf "%.0f", w*1000000}')
+  while :; do
+    # Before EVERY poll — the same lease discipline as the pane's watch: a healthy
+    # leg can sit in this loop for its whole budget, and a lease that ages out behind
+    # it is the guard taking over a leg that was going fine.
+    lease_renew
+    # The file first, and `-s` means the WHOLE file because `finish` writes a temp and
+    # renames: a reader must never see half a RESULT and call it a finished run. The
+    # file is the verdict; the wait is the departure.
+    if [ -s "$RESULT_FILE" ]; then
+      sa_depart "$SA_PID"
+      SD_END=finished
+      return 0
+    fi
+    # The child first — and it is the LAUNCHER's child, reaped by the launcher, so
+    # `kill -0` answers honestly here: gone means gone, never a zombie. Two polls
+    # must agree before the leg is called ended, the pane watch's own confirmation.
+    if kill -0 "$SA_PID" 2>/dev/null; then
+      gone=0
+    else
+      gone=$(( gone + 1 ))
+      if [ "$gone" -ge 2 ]; then
+        [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
+        # The child died without handing back a RESULT. The LOG is the witness to
+        # whether it ever ran: empty is a launch that failed before pi wrote a word,
+        # and a log with bytes is a leg that ran and ended — the two failures a
+        # caller remediates differently.
+        if [ -s "$SD_LOG" ]; then
+          SD_END=exited
+        else
+          SD_END=never_started
+          log "  the leg never started: the child died before pi wrote a word to the log"
+        fi
+        if [ -s "$SD_LOG" ]; then
+          log "  last the leg printed ($(basename "$SD_LOG")): $(LC_ALL=C tr -d '\000\r' <"$SD_LOG" | tail -1 | cut -c1-200)"
+        else
+          log "  no leg log at $SD_LOG — nothing to quote about why"
+        fi
+        return 0
+      fi
+    fi
+    # The countdown rides the leg's own µs clock, the same definition the guard's
+    # snapshot clock uses.
+    left=$(( deadline - $(now_us) ))
+    if [ "$left" -le 0 ]; then
+      # The instant the deadline bit, off the leg's own clock — the record field the
+      # firing-instant test reads.
+      st_set "sd.fired_us=$(now_us)"
+      log "  the leg's deadline (${SD_DEADLINE_S}s) passed with the child still standing"
+      # Headless, the deadline kills the child: there is no window for an operator to
+      # close (ruling 24 — the log is the pane's stand-in, and the conductor is the
+      # operator here). The engine stops on every path either way.
+      sa_kill "$SA_PID"
+      [ -s "$RESULT_FILE" ] && { SD_END=finished; return 0; }
+      SD_END=deadline
+      return 1
+    fi
+    if [ -z "$warned" ] && [ "$left" -le "$warn_us" ]; then
+      # The pane watch warns IN the pane; headless there is no pane, so the warning
+      # rides the log — the child hears nothing, and the record says it was told.
+      warned=1
+      log "  warned in the log: $(( left / 1000000 ))s left on this leg — the child hears nothing (headless); the deadline kills it"
+    fi
+    sleep "$POLL_S"
+  done
+}
+
+sa_depart() { # the child's pid: the bounded wait for the departure, then the TERM
+  # `finish` writes the file and calls shutdown, and pi defers the shutdown until the
+  # turn settles — and the turn may still need the engine (the measurement SD_EXIT_S
+  # exists for). The bound spent is a NAME, not a gate: the RESULT is the verdict and
+  # it is already on disk, and headless a child that will not leave is TERMed — the
+  # engine must not stand under it. The session file is on disk either way.
+  local pid="$1" t0
+  t0=$(now)
+  while kill -0 "$pid" 2>/dev/null; do
+    lease_renew
+    if [ "$(( $(now) - t0 ))" -ge "$SD_EXIT_S" ]; then
+      log "  the child did not depart within ${SD_EXIT_S}s — TERMing it: the RESULT is the verdict, and the engine stops either way"
+      kill -TERM "$pid" 2>/dev/null
+      return 0
+    fi
+    sleep "$POLL_S"
+  done
+}
+
+sa_kill() { # the child's pid: TERM, a bounded grace, then KILL — headless, the
+  # conductor is the operator, and a child that will not leave a dead leg's deadline
+  # is not a child to keep. The engine stops on every path either way; this only
+  # decides whether the engine stops under a live pi.
+  local pid="$1" t0
+  kill -TERM "$pid" 2>/dev/null
+  t0=$(now)
+  while kill -0 "$pid" 2>/dev/null; do
+    [ "$(( $(now) - t0 ))" -ge "$SD_EXIT_S" ] && break
+    sleep "$POLL_S"
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    log "  the child did not take the TERM within ${SD_EXIT_S}s — KILLing it"
+    kill -KILL "$pid" 2>/dev/null
+  fi
+}
+
 # ------------------------------------------------------------------- the guard
 
 cmd_guard() {
@@ -3165,6 +3664,23 @@ cmd_guard() {
         fi
         case "$VERIFY_S" in '' | *[!0-9]*) VERIFY_S=0 ;; esac
         [ "$VERIFY_S" -gt 0 ] && sleep "$VERIFY_S"
+        # A standalone `done` is a claim about an IDLE box (ruling 24): the engine
+        # pibar loaded is stopped, and nothing stands on the leg's socket or the
+        # box's. The same probe answers it, and the same exit rule re-asserts when
+        # it does not — `keep`, because the request is history and the engine is the
+        # question.
+        if [ "$(st request.standalone)" = 1 ]; then
+          if sa_verify_idle; then
+            log "guard: phase=$ph is terminal, the exit rule already ran — standing down (the box is idle)"
+            return 0
+          fi
+          log "guard: the record reads $ph but an engine still stands — the exit rule did not hold"
+          EXIT_DONE=0
+          lease_force "$RUNNER"
+          local verify_rc=0
+          exit_rule "post-run verify" keep || verify_rc=1
+          return "$verify_rc"
+        fi
         if em_standing; then
           log "guard: phase=$ph is terminal, the exit rule already ran — standing down (EM verified on :$PORT)"
           return 0
@@ -3712,6 +4228,11 @@ cmd_ask() {
   local sd_session=""
   sd_session_file=""
   local mode=return handoff="" no_measure="" arg spec
+  # The fourth call shape (ruling 24) and the two facts its refusals read back: whether
+  # --mode and --session were TYPED (the defaults ride in from the environment and a
+  # standalone call inherits them without anyone asking for them — refusing an untyped
+  # default would refuse every call).
+  local standalone=0 mode_asked=0 session_asked=0
   # The two legs and what each is ASKED of. The defaults are today's box: both legs
   # are `$PROVIDER` (Decided 13) and the delegate model is `$ED_MODEL`. A flag moves the LEG,
   # never the box: `$HOST`/`$PORT`/`$CTL` still say which engine this process can drive.
@@ -3757,8 +4278,8 @@ cmd_ask() {
           --repo) repo="$1" ;;
           --deadline) deadline="$1" ;;
           --temp) temp="$1" ;;
-          --mode) mode="$1" ;;
-          --session) session="$1" ;;
+          --mode) mode="$1"; mode_asked=1 ;;
+          --session) session="$1"; session_asked=1 ;;
           # The chain id this leg resumes — the SD session a prior leg stamped.
           --sd-session) sd_session="$1" ;;
           # The provider each leg resolves its declaration through, and the id the
@@ -3774,6 +4295,8 @@ cmd_ask() {
       # other. It is not a licence to write anything — the pen writes nothing the
       # linter refuses — it is the difference between a waiver and a hole.
       --no-measure) no_measure=1 ;;
+      # The fourth call shape: ONE headless leg, no SM, no swap (ruling 24).
+      --standalone) standalone=1 ;;
       # A declared measurement, recorded on the request as `request.measure.N` in the order
       # typed. `ask` RECORDS a declaration and PREVIEWS it; it does not take the
       # reading — the pen (`pibar handoff`) does, in the one moment before the swap when a
@@ -3816,16 +4339,21 @@ cmd_ask() {
   # EM is the SM session's engine, never a constant — the session's own declaration is the
   # only source, so a session that declares no provider or model is a bad call HERE, before
   # anything is written or probed, not a pre-flight refusal wearing the wrong coat.
-  if [ -z "$em_provider" ]; then
-    echo "pibar ask: the SM session declares no provider (\$PI_PROVIDER) — pi is launched --provider;" >&2
-    echo "  EM is the SM session's engine and pibar will not guess which engine it is. Nothing was written." >&2
-    return 2
-  fi
-  if [ -z "$EM_MODEL" ]; then
-    echo "pibar ask: the SM session declares no EM model (\$PI_MODEL) — pi is launched --model;" >&2
-    echo "  EM is the SM session's engine and pibar will not guess which weights serve it." >&2
-    echo "  Nothing was written and no port was probed." >&2
-    return 2
+  # A standalone call has no SM session (ruling 24), so there is no EM to declare: the
+  # leg's engine is --ed-provider's, and these two refusals answer a question the shape
+  # never asks.
+  if [ "$standalone" != 1 ]; then
+    if [ -z "$em_provider" ]; then
+      echo "pibar ask: the SM session declares no provider (\$PI_PROVIDER) — pi is launched --provider;" >&2
+      echo "  EM is the SM session's engine and pibar will not guess which engine it is. Nothing was written." >&2
+      return 2
+    fi
+    if [ -z "$EM_MODEL" ]; then
+      echo "pibar ask: the SM session declares no EM model (\$PI_MODEL) — pi is launched --model;" >&2
+      echo "  EM is the SM session's engine and pibar will not guess which weights serve it." >&2
+      echo "  Nothing was written and no port was probed." >&2
+      return 2
+    fi
   fi
   # ONE BRIEF, ONE ANSWER. `--task` is the BODY the write path composes into
   # $PIBAR_HOME/handoff/<id>.md; `--handoff` ADOPTS a file a hand already wrote. Both at once
@@ -3885,6 +4413,41 @@ cmd_ask() {
     echo "pibar ask: only the reviewer may go forward — role $role returns to the parent" >&2
     return 2
   fi
+  # --standalone is the fourth call shape (ruling 24), and every flag that names
+  # machinery the shape does not have is refused HERE — at the keyboard, exit 2,
+  # nothing written — the same shape as every other bad call above. The three name
+  # the SM's world: a mode resumes an SM that does not exist, a session is the parent
+  # the return line would resume, and --em-provider names the SM session's engine.
+  if [ "$standalone" = 1 ]; then
+    if [ "$mode_asked" = 1 ]; then
+      echo "pibar ask: --standalone takes no --mode — return and forward resume an SM," >&2
+      echo "  and a standalone call has none: the caller reads the RESULT file." >&2
+      echo "  Nothing was written." >&2
+      return 2
+    fi
+    if [ "$session_asked" = 1 ]; then
+      echo "pibar ask: --standalone takes no --session — the session names a parent," >&2
+      echo "  and a standalone call has none to return to: the caller reads the RESULT file." >&2
+      echo "  Nothing was written." >&2
+      return 2
+    fi
+    if [ -n "$sd_session" ]; then
+      echo "pibar ask: --standalone does not chain — --sd-session resumes a session a" >&2
+      echo "  prior leg stamped, and a standalone leg is ONE shot. Nothing was written." >&2
+      return 2
+    fi
+    if [ "$em_from" = '--em-provider' ]; then
+      echo "pibar ask: --standalone takes no --em-provider — EM is the SM session's" >&2
+      echo "  engine and a standalone call has no SM session; the leg's engine is" >&2
+      echo "  --ed-provider/--ed-model. Nothing was written." >&2
+      return 2
+    fi
+    # The record carries NO mode: return and forward are the resume's two arms, and a
+    # standalone call resumes nothing — the caller reads the RESULT file. The default
+    # (`return`) rode in from the environment, not from a decision, so the shape
+    # empties it here rather than record a resume that never happens.
+    mode=""
+  fi
   # The deadline is the REQUEST's, and the profile declares it: a reviewer profile that
   # says 2.5 h means the leg gets 2.5 h unless the call says otherwise.
   local prof_dl
@@ -3904,7 +4467,10 @@ cmd_ask() {
   # about the box, so it answers while held, and it answers without probing a port. The
   # `no-model` code is the one this block branches on; `lib/leg.py` owns the table.
   local em_trip ed_trip ed_rc
-  if ! em_trip=$(leg_resolve "$em_provider"); then
+  # A standalone call resolves no EM (ruling 24): there is no SM session whose engine
+  # is the box's main leg, so the EM-side resolution answers a question the shape never
+  # asks. The leg's own resolution below is the only one this shape needs.
+  if [ "$standalone" != 1 ] && ! em_trip=$(leg_resolve "$em_provider"); then
     echo "pibar ask: $em_from $em_provider is not a provider $MODELS_JSON declares" >&2
     echo "  the verdict word is on the line above; nothing was written and no port was probed" >&2
     return 2
@@ -3967,8 +4533,10 @@ cmd_ask() {
   # The session engine's family and tier, from engines.json — the ask refuses an
   # EM it cannot resolve by name, before anything is written or probed. The record pins
   # the family from this single resolution, so every one-shot verb re-reads it from the
-  # record, never from a file that may have moved under it.
-  if ! em_declaration >/dev/null; then
+  # record, never from a file that may have moved under it. A standalone call resolves
+  # no EM family: the leg's engine is resolved by the cold-start gate below, through
+  # the same declaration file.
+  if [ "$standalone" != 1 ] && ! em_declaration >/dev/null; then
     echo "pibar ask: the session's EM ($em_provider) is not resolvable from $ENGINES_JSON —" >&2
     echo "  nothing was written, no handoff was composed, and no port was probed" >&2
     return 2
@@ -3984,9 +4552,13 @@ cmd_ask() {
   # declared triple: the record and the verbs disagreed about which machine a leg is
   # on, which is the one disagreement this file keeps refusing elsewhere. An explicit
   # `PIBAR_HOST`/`PIBAR_PORT` stays the operator's seam and wins; the declaration
-  # answers whenever the seam says nothing.
-  [ -n "${PIBAR_HOST:-}" ] || HOST="$em_host"
-  [ -n "${PIBAR_PORT:-}" ] || PORT="$em_port"
+  # answers whenever the seam says nothing. A standalone call pins NO declaration: it
+  # has no EM declaration to pin to (ruling 24), so `$HOST`/`$PORT` stand as the env
+  # and the tune file answer them — the box's main socket, the contention probe's target.
+  if [ "$standalone" != 1 ]; then
+    [ -n "${PIBAR_HOST:-}" ] || HOST="$em_host"
+    [ -n "${PIBAR_PORT:-}" ] || PORT="$em_port"
+  fi
   # And the record pins THAT socket, not the one the file happened to name: the
   # one-shot verbs obey the record, so a record that pinned the declaration
   # while the seam drove something else would be a statement about a port nothing
@@ -4038,7 +4610,11 @@ cmd_ask() {
   fi
   mkdir -p "$STATE_DIR" "$LOG_DIR" "$HOME_DIR/result"
   local result_file="$HOME_DIR/result/$ID.md"
-  log "pibar $ID — schema B, EM $PROVIDER on :$PORT"
+  if [ "$standalone" = 1 ]; then
+    log "pibar $ID — standalone: ONE headless leg, no SM, no swap (ruling 24)"
+  else
+    log "pibar $ID — schema B, EM $PROVIDER on :$PORT"
+  fi
 
   # --- the transition the PAIR implies -----------------------------
   # Derived HERE, at the moment both legs are known, and RECORDED, because every later verb —
@@ -4051,15 +4627,20 @@ cmd_ask() {
   # pibar drives no engine is refused here, naming `stop`, before the record exists and before
   # any engine verb — the reason is the missing box, not a missing port (invariant 3).
   local trans_out transition="" trans_rc=0
-  trans_out=$(leg_transition "$em_provider" "$ed_provider") || trans_rc=$?
-  if [ "$trans_rc" != 0 ]; then
-    echo "pibar ask: the pair EM=$em_provider ED=$ed_provider is refused — the verdict is the line above" >&2
-    echo "  it names what is missing. Nothing was written, no handoff was composed, and" >&2
-    echo "  no engine was asked. Choose another ED, or an EM pibar can stop." >&2
-    return 2
+  # A standalone call has no PAIR (ruling 24): one engine, loaded and stopped, so
+  # there is no transition to derive — the record carries none, and `run` branches on
+  # `request.standalone` before it ever reads this field.
+  if [ "$standalone" != 1 ]; then
+    trans_out=$(leg_transition "$em_provider" "$ed_provider") || trans_rc=$?
+    if [ "$trans_rc" != 0 ]; then
+      echo "pibar ask: the pair EM=$em_provider ED=$ed_provider is refused — the verdict is the line above" >&2
+      echo "  it names what is missing. Nothing was written, no handoff was composed, and" >&2
+      echo "  no engine was asked. Choose another ED, or an EM pibar can stop." >&2
+      return 2
+    fi
+    transition=$(printf '%s\n' "$trans_out" | sed -n 's/^transition=//p' | head -1)
+    log "transition  $transition — $(printf '%s\n' "$trans_out" | sed -n 's/^reason=//p' | head -1)"
   fi
-  transition=$(printf '%s\n' "$trans_out" | sed -n 's/^transition=//p' | head -1)
-  log "transition  $transition — $(printf '%s\n' "$trans_out" | sed -n 's/^reason=//p' | head -1)"
   # An EM at tier 0 (readable) offers no ctl verbs, so a leg whose transition needs
   # them is refused here — naming `stop` — before the record exists and before any engine
   # verb. Every rung above it (1, 1.3, 2, 3) carries them. A `none` leg drives nothing,
@@ -4080,7 +4661,9 @@ cmd_ask() {
   # docs/engines.md). An EM that declares none offers forward-only: a fresh SM at the
   # end, no cache needed. Refused here, at the keyboard, before the record exists and
   # before any probe — the mode is the caller's, and this refusal is the reason it is not.
-  if [ "$mode" = return ] && [ "${EM_TIER:-}" != 3 ]; then
+  # A standalone call carries no mode (ruling 24): the gate answers a question the
+  # shape never asks.
+  if [ "$standalone" != 1 ] && [ "$mode" = return ] && [ "${EM_TIER:-}" != 3 ]; then
     echo "pibar ask: EM declares tier ${EM_TIER:-?} — no cache that survives the swap (engines.json," >&2
     echo "  provider $em_provider) — and 'return' needs that cache: a forward leg is a fresh SM at the" >&2
     echo "  end and needs none. This EM offers --mode forward (or the none leg on another box)." >&2
@@ -4094,7 +4677,15 @@ cmd_ask() {
   # evict SM's namespace gets its cold return NAMED here, so the operator chooses
   # warm-swap vs pre-wiped cold start instead of discovering it at comeback. Read-only
   # (hygiene without --apply deletes nothing), silent on `none`, and it refuses nothing.
-  cache_headroom_precheck "$transition" "$ed_provider"
+  if [ "$standalone" = 1 ]; then
+    # The same precheck at the same seam: the mid-leg boot is the leg's OWN engine's
+    # boot, and on a splash-family engine the cache root is shared — the quota the boot
+    # enforces deletes UNHELD directories, and the box's idle namespaces are unheld
+    # even when the box is idle. A NAME, not a gate (ruling 20): it warns and proceeds.
+    cache_headroom_precheck stop "$ed_provider"
+  else
+    cache_headroom_precheck "$transition" "$ed_provider"
+  fi
 
   # The gates split with what the transition DOES. The BOX gates are all true of the machine
   # rather than of the leg — one live session, EM idle, the engine's own port live and serving
@@ -4103,71 +4694,105 @@ cmd_ask() {
   # port the leg does not own is never a refusal — the box gates read the needs, not the
   # bystanders. The LEG gates ask ED, on ED's own recorded triple, and they run for every leg
   # that is not `restart` — on `restart` the ED gate is the `run` phase's, after `up`.
-  case "$transition" in
-    restart)
-      box_preflight "$session" || return $? ;;
-    stop)
-      box_preflight "$session" || return $?
-      if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model"; then
-        :
-      elif [ "$PORT_VERDICT" = unanswered ]; then
-        # The contract: unanswered becomes "start it" — pibar cold-starts the ED through its
-        # DECLARED family's ctl (never a family name in code). The booking question is
-        # the declaration's: the family names the ctl, the tier says whether it carries
-        # verbs. A tier-0 row, or a family with no ctl `up`, is refused by name, and a
-        # REFUSED port is never this case — something IS there and its key is not ours
-        # — and neither is a wrong id; both refusals stand.
-        local ed_cold_out
-        if ed_cold_out=$(ed_cold_ctl "$ed_provider"); then
-          ed_contract=cold-start
-          ed_ctl="$ed_cold_out"
-          log "gates   ED does not answer yet — booking under the cold-start contract"
-          log "        EM stops first, pibar starts ED through $ed_ctl, the wait ends on the recorded id or READY_S=${READY_S}s; the exit rule restores EM on every exit path"
+  if [ "$standalone" = 1 ]; then
+    # The standalone gates (ruling 24): there is no EM to gate for — no box_preflight,
+    # because nothing is stopped — and two questions take its place. First: can pibar
+    # cold-start the engine this call names? The declaration answers through the same
+    # ctl the cold-start contract uses, and an engine pibar cannot start is refused by
+    # name before anything is written. Second: is the box IDLE? A resident engine on
+    # the leg's socket or on the box's main socket contends for the RAM the leg's
+    # engine needs — the global RAM rule — and the box's idle is the shape's premise:
+    # a standalone leg loads its own engine and stops it on every exit path, so an
+    # engine already standing is one pibar did not load and cannot stop.
+    local ed_cold_out
+    if ! ed_cold_out=$(ed_cold_ctl "$ed_provider"); then
+      echo "pibar ask: the leg's engine ($ed_provider) cannot be cold-started: $ed_cold_out" >&2
+      echo "  a standalone leg loads its own engine and stops it on every exit path;" >&2
+      echo "  an engine pibar cannot start is not a standalone leg. Nothing was written." >&2
+      return 1
+    fi
+    ed_contract=cold-start
+    ed_ctl="$ed_cold_out"
+    sa_idle_gate "$ed_host" "$ed_port" "$ed_provider" || return 1
+    log "gates   standalone: the box is idle, and pibar cold-starts $ed_provider through $ed_ctl"
+    log "        the wait ends on the recorded id or READY_S=${READY_S}s; the exit rule stops the engine on every exit path"
+  else
+    case "$transition" in
+      restart)
+        box_preflight "$session" || return $? ;;
+      stop)
+        box_preflight "$session" || return $?  
+        if leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model"; then
+          :
+        elif [ "$PORT_VERDICT" = unanswered ]; then
+          # The contract: unanswered becomes "start it" — pibar cold-starts the ED through its
+          # DECLARED family's ctl (never a family name in code). The booking question is
+          # the declaration's: the family names the ctl, the tier says whether it carries
+          # verbs. A tier-0 row, or a family with no ctl `up`, is refused by name, and a
+          # REFUSED port is never this case — something IS there and its key is not ours
+          # — and neither is a wrong id; both refusals stand.
+          local ed_cold_out
+          if ed_cold_out=$(ed_cold_ctl "$ed_provider"); then
+            ed_contract=cold-start
+            ed_ctl="$ed_cold_out"
+            log "gates   ED does not answer yet — booking under the cold-start contract"
+            log "        EM stops first, pibar starts ED through $ed_ctl, the wait ends on the recorded id or READY_S=${READY_S}s; the exit rule restores EM on every exit path"
+          else
+            log "LEG-GATE FAIL  ED $ed_provider on $ed_host:$ed_port does not answer, and pibar cannot cold-start it"
+            log "  $ed_cold_out"
+            return 1
+          fi
         else
-          log "LEG-GATE FAIL  ED $ed_provider on $ed_host:$ed_port does not answer, and pibar cannot cold-start it"
-          log "  $ed_cold_out"
+          # leg_gates failed and the port is not merely unanswered: its failure
+          # code, made explicit so the code cannot ride an unrelated test's status.
           return 1
-        fi
-      else
-        # leg_gates failed and the port is not merely unanswered: its failure
-        # code, made explicit so the code cannot ride an unrelated test's status.
-        return 1
-      fi ;;
-    none)
-      log "gates   leg-only (none): no engine is stopped, so the box gates do not run"
-      leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
-  esac
+        fi ;;
+      none)
+        log "gates   leg-only (none): no engine is stopped, so the box gates do not run"
+        leg_gates "$ed_host" "$ed_port" "$ed_provider" "$ed_model" || return $? ;;
+    esac
+  fi
   leg_preflight "$role" "$task" "$handoff" "$sd_session" || return $?
 
   local id
-  # A report, not a decision: this line tells a human which box the legs are on before
-  # anything runs. What it must not do is print a BLANK where a verdict belongs — a port
-  # that refuses our key used to be logged as an empty id, which reads as "nothing there".
-  port_check report "$EM_PROVIDER" "$EM_MODEL"
-  id="${PORT_ID:-${PORT_VERDICT:-could-not-ask}}"
-  # On `restart` the delegate's id is a PROMISE until `up` has run; on the two non-swap legs ED is
-  # already up and `leg_gates` has accepted its real id, and an acceptance line that said
-  # "planned" over a resolved one would be the log contradicting the gate above it.
-  [ "$transition" = restart ] &&
-    accept_line ED "$ed_model" "?" "planned — resolved for real only after ED is ready"
-  # The contract leg books against an ED nobody has started yet: its acceptance
-  # line is a promise too, and saying so here keeps the log from contradicting
-  # the gate above it.
-  [ "$transition" = stop ] && [ -n "$ed_contract" ] &&
-    accept_line ED "$ed_model" "?" "planned — pibar cold-starts it through the family's ctl after EM stops; the wait ends on the recorded id or READY_S" "$ed_host" "$ed_port"
-  # Both legs as the DECLARATION describes them, beside the one number the conductor actually
-  # drives the box on. `pibar status` reads the same fields off the record; this line is where
-  # a human sees, before the swap, that the two are not the same box.
-  log "legs  EM $EM_PROVIDER/$id @ $em_host:$em_port   ED $ED_PROVIDER/$ed_model @ $ed_host:$ed_port   # declared in $MODELS_JSON"
-  if [ "$transition" = none ]; then
-    log "  ! pibar drives NO engine on this leg: $(em_ctl) is not named, ED's owner starts"
-    log "    ED, and every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT."
-  elif [ "$transition" = stop ] && [ -n "$ed_contract" ]; then
-    log "  ! pibar drives EM and the cold-started ED: $(em_ctl) stops and restarts EM on $HOST:$PORT,"
-    log "    $ed_ctl starts and stops ED on $ed_host:$ed_port — the family's own ctl, never a name in code"
-  elif [ "$transition" = stop ]; then
-    log "  ! pibar drives EM only: $(em_ctl) stops and restarts EM on $HOST:$PORT"
-    log "    every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT. ED's owner starts ED."
+  if [ "$standalone" = 1 ]; then
+    # A standalone record has no main leg to report (ruling 24): the EM-side id is
+    # empty by shape, and the leg's engine is the PROMISE the cold-start gate booked —
+    # the same acceptance line the cold-start contract prints, aimed at the same wait.
+    id=""
+    accept_line ED "$ed_model" "?" "planned — pibar cold-starts it through the family's ctl; the wait ends on the recorded id or READY_S" "$ed_host" "$ed_port"
+    log "legs  standalone — the leg's engine $ED_PROVIDER/$ed_model @ $ed_host:$ed_port, loaded by pibar and stopped on every exit path   # declared in $MODELS_JSON"
+    log "  the box's main socket ($HOST:$PORT) is the contention probe's: nothing may stand there while this leg runs"
+  else
+    # A report, not a decision: this line tells a human which box the legs are on before
+    # anything runs. What it must not do is print a BLANK where a verdict belongs — a port
+    # that refuses our key used to be logged as an empty id, which reads as "nothing there".
+    port_check report "$EM_PROVIDER" "$EM_MODEL"
+    id="${PORT_ID:-${PORT_VERDICT:-could-not-ask}}"
+    # On `restart` the delegate's id is a PROMISE until `up` has run; on the two non-swap legs ED is
+    # already up and `leg_gates` has accepted its real id, and an acceptance line that said
+    # "planned" over a resolved one would be the log contradicting the gate above it.
+    [ "$transition" = restart ] &&
+      accept_line ED "$ed_model" "?" "planned — resolved for real only after ED is ready"
+    # The contract leg books against an ED nobody has started yet: its acceptance
+    # line is a promise too, and saying so here keeps the log from contradicting
+    # the gate above it.
+    [ "$transition" = stop ] && [ -n "$ed_contract" ] &&
+      accept_line ED "$ed_model" "?" "planned — pibar cold-starts it through the family's ctl after EM stops; the wait ends on the recorded id or READY_S" "$ed_host" "$ed_port"
+    # Both legs as the DECLARATION describes them, beside the one number the conductor actually
+    # drives the box on. `pibar status` reads the same fields off the record; this line is where
+    # a human sees, before the swap, that the two are not the same box.
+    log "legs  EM $EM_PROVIDER/$id @ $em_host:$em_port   ED $ED_PROVIDER/$ed_model @ $ed_host:$ed_port   # declared in $MODELS_JSON"
+    if [ "$transition" = none ]; then
+      log "  ! pibar drives NO engine on this leg: $(em_ctl) is not named, ED's owner starts"
+      log "    ED, and every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT."
+    elif [ "$transition" = stop ] && [ -n "$ed_contract" ]; then
+      log "  ! pibar drives EM and the cold-started ED: $(em_ctl) stops and restarts EM on $HOST:$PORT,"
+      log "    $ed_ctl starts and stops ED on $ed_host:$ed_port — the family's own ctl, never a name in code"
+    elif [ "$transition" = stop ]; then
+      log "  ! pibar drives EM only: $(em_ctl) stops and restarts EM on $HOST:$PORT"
+      log "    every ED-side probe goes to $ed_host:$ed_port — not to $HOST:$PORT. ED's owner starts ED."
+    fi
   fi
 
   log "plan:"
@@ -4189,41 +4814,58 @@ cmd_ask() {
   fi
   # The engine half of the plan, per transition. What the verb list WOULD do is a large part of
   # what a dry run is for, and the lines name exactly the verbs the run will issue.
-  case "$transition" in
-    restart)
-      log "  $(cmd_stop)                                  # EM down"
-      log "  wait for RAM to stop climbing"
-      log "  $(cmd_up "$ed_model")     # ED up" ;;
-    stop)
-      log "  $(cmd_stop)                                  # EM down"
-      if [ -n "$ed_contract" ]; then
+  if [ "$standalone" = 1 ]; then
+    # The standalone plan (ruling 24): load → serve → stop, one engine, no swap, no
+    # window. The lines name the verbs the run will issue — the same ctl the cold-start
+    # gate booked — and the headless leg's two bounds: the deadline (which kills the
+    # child, because headless there is no window for an operator to close) and the
+    # engine stop on every exit path.
+    log "  $(cmd_ed_up "$ed_ctl" "$ed_model" "$ed_port")     # the leg's engine up — pibar cold-starts through the family's ctl"
+    log "  wait for the recorded id on $ed_host:$ed_port (READY_S=${READY_S}s)"
+    log "  the leg: ONE pi -p child, the log at result/$ID.sd.log the headless stand-in for the watched pane"
+    log "  until the RESULT lands or ${deadline}s is up — the deadline kills the child: headless, no window stands for an operator"
+    log "  the leg's surface from the $role profile: the profile's tools, extensions,"
+    log "  thinking and prompt, plus the finish tool; the model from the PORT, never the profile"
+    log "  $(cmd_ed_stop "$ed_ctl" "$ed_port")     # the engine down — pibar started it, pibar stops it"
+    log "  wait for RAM to stop climbing — the box is back to idle"
+    log "  no return line: there is no SM to reopen — the caller reads $result_file"
+  else
+    case "$transition" in
+      restart)
+        log "  $(cmd_stop)                                  # EM down"
         log "  wait for RAM to stop climbing"
-        log "  $(cmd_ed_up "$ed_ctl" "$ed_model" "$ed_port")     # ED up — pibar cold-starts through the family's ctl"
-        log "  wait for the recorded id on $ed_host:$ed_port (READY_S=${READY_S}s; the wait ends on id or expiry, EM restored)"
-      else
-        log "  check ED on $ed_host:$ed_port                     # refuse if not up; its OWNER started it; pibar starts nothing"
-      fi ;;
-    none)
-      log "  no engine verb: ED answers on $ed_host:$ed_port and EM does not move" ;;
-  esac
-  log "  the leg's surface from the $role profile: the profile's tools, extensions,"
-  log "  thinking and prompt, plus the finish tool; the model from the PORT, never the profile"
-  log "  close SM in $(sd_target_preview), run the leg in the same window, reopen SM there — the one window the comeback needs"
-  log "  until the RESULT lands, the pane is a shell again, or ${deadline}s is up"
-  case "$transition" in
-    restart)
-      log "  $(cmd_stop)                                  # ED down"
-      log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg" ;;
-    stop)
-      if [ -n "$ed_contract" ]; then
-        log "  $(cmd_ed_stop "$ed_ctl" "$ed_port")     # ED down — pibar started it, pibar stops it"
-        log "  wait for RAM to stop climbing"
-      fi
-      log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg" ;;
-    none)
-      log "  nothing to restore: EM was never touched, and pibar drives no engine on that box" ;;
-  esac
-  log "  the return line, typed and Entered on every exit path"
+        log "  $(cmd_up "$ed_model")     # ED up" ;;
+      stop)
+        log "  $(cmd_stop)                                  # EM down"
+        if [ -n "$ed_contract" ]; then
+          log "  wait for RAM to stop climbing"
+          log "  $(cmd_ed_up "$ed_ctl" "$ed_model" "$ed_port")     # ED up — pibar cold-starts through the family's ctl"
+          log "  wait for the recorded id on $ed_host:$ed_port (READY_S=${READY_S}s; the wait ends on id or expiry, EM restored)"
+        else
+          log "  check ED on $ed_host:$ed_port                     # refuse if not up; its OWNER started it; pibar starts nothing"
+        fi ;;
+      none)
+        log "  no engine verb: ED answers on $ed_host:$ed_port and EM does not move" ;;
+    esac
+    log "  the leg's surface from the $role profile: the profile's tools, extensions,"
+    log "  thinking and prompt, plus the finish tool; the model from the PORT, never the profile"
+    log "  close SM in $(sd_target_preview), run the leg in the same window, reopen SM there — the one window the comeback needs"
+    log "  until the RESULT lands, the pane is a shell again, or ${deadline}s is up"
+    case "$transition" in
+      restart)
+        log "  $(cmd_stop)                                  # ED down"
+        log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg" ;;
+      stop)
+        if [ -n "$ed_contract" ]; then
+          log "  $(cmd_ed_stop "$ed_ctl" "$ed_port")     # ED down — pibar started it, pibar stops it"
+          log "  wait for RAM to stop climbing"
+        fi
+        log "  $(cmd_up "$EM_MODEL")     # EM back on the main leg" ;;
+      none)
+        log "  nothing to restore: EM was never touched, and pibar drives no engine on that box" ;;
+    esac
+    log "  the return line, typed and Entered on every exit path"
+  fi
   # What §4 would hold, from the SAME resolver the pen calls and in the SAME order — and
   # RUNG ONLY: `measure.py rung` names the rung and the commands, and EXECUTES NOTHING.
   # The preview used to call `ladder`, which was honest only while `ask` could
@@ -4272,21 +4914,28 @@ cmd_ask() {
     fi
   fi
   log "would submit: $(label_for "$ID") and $(label_for "$ID").guard"
-  local resume_preview
-  if [ "$mode" = forward ]; then
-    resume_preview="pibar main 'Read the delegate RESULT …'   # a NEW session on the main leg"
-  elif [ -n "$session" ]; then
-    # The resume line is bare — the message rides state/return/msg.<sid> for
-    # pibar-return.js, injected ~3s after the resumed session starts.
-    resume_preview="pi --session $session   # the parent resumed on the main leg — the message rides state/return/msg.$session"
+  if [ "$standalone" = 1 ]; then
+    # No return line and no resume preview: a standalone call has no SM to bring back
+    # (ruling 24). The ANSWER is the RESULT file — the one artifact the caller reads —
+    # and naming it here is where the log says so before the run exists.
+    log "ANSWER  $result_file   # the caller reads the RESULT; no SM to resume, no line to type"
   else
-    resume_preview="pi --continue"
+    local resume_preview
+    if [ "$mode" = forward ]; then
+      resume_preview="pibar main 'Read the delegate RESULT …'   # a NEW session on the main leg"
+    elif [ -n "$session" ]; then
+      # The resume line is bare — the message rides state/return/msg.<sid> for
+      # pibar-return.js, injected ~3s after the resumed session starts.
+      resume_preview="pi --session $session   # the parent resumed on the main leg — the message rides state/return/msg.$session"
+    else
+      resume_preview="pi --continue"
+    fi
+    # cwd=$PWD, not cwd=$repo: `pi --continue` opens the most recent session FOR THE
+    # CURRENT DIRECTORY, and the session that dies is the one running this ask, not one
+    # sitting in the repo under review. `$PWD` is the same value the state records as
+    # parent.cwd and the exit rule prints, so preview and the return line cannot disagree.
+    log "RESUME  $resume_preview   # cwd=$PWD  EM=$PROVIDER/$id@$HOST:$PORT"
   fi
-  # cwd=$PWD, not cwd=$repo: `pi --continue` opens the most recent session FOR THE
-  # CURRENT DIRECTORY, and the session that dies is the one running this ask, not one
-  # sitting in the repo under review. `$PWD` is the same value the state records as
-  # parent.cwd and the exit rule prints, so preview and the return line cannot disagree.
-  log "RESUME  $resume_preview   # cwd=$PWD  EM=$PROVIDER/$id@$HOST:$PORT"
 
   # --- the brief, composed HERE on the pen's ONE write path --------------------
   #
@@ -4437,6 +5086,7 @@ cmd_ask() {
     "request.handoff_file=$handoff" \
     "request.sd_session=$sd_session" "request.sd_session_file=$sd_session_file" \
     "request.deadline_s=$deadline" "request.temp=$temp" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
+    "request.standalone=$standalone" \
     "request.shape=$shape" \
     ${no_measure:+request.no_measure=1} \
     ${mrecord[@]+"${mrecord[@]}"} \

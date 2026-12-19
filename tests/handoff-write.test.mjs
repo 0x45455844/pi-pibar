@@ -761,6 +761,10 @@ test("pibar help still prints the whole verb list, both handoff modes included",
   // flag nobody finds at 2 a.m.
   assert.match(h.stdout, /\[--em-provider P\] \[--ed-provider P\] \[--ed-model M\]/,
                "the leg flags are not in ask's usage line");
+  // The fourth call shape is a flag like any other: it lives on the usage line, and
+  // the pin is what keeps it there.
+  assert.match(h.stdout, /\[--ed-model M\] \[--standalone\]/,
+               "--standalone is not in ask's usage line");
   assert.match(h.stdout, /^  pibar handoff \[--repo DIR\] FILE\|-\|example/m);
   assert.match(h.stdout, /^  pibar handoff --body FILE\|-/m);
   assert.match(h.stdout, /self-lint, write, record — the measures run HERE/);

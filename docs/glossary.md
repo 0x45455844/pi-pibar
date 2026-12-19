@@ -1,5 +1,5 @@
 <!-- budget: ≤ 225 lines / 17 KB — the vocabulary home: read whole by anyone naming, renaming,
-     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 222 / 16.8 KB
+     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 223 / 16.9 KB
      → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Glossary — pibar's words, named once
@@ -43,7 +43,8 @@ wins and the doc is stale — fix the doc, do not fork the word.
 - **leg** — one delegate run: a provider/port pair plus the work SD does (ruling 16 — a leg is
   never "the word Splash"). **quiet leg** — ED already up at booking: zero verbs against ED.
   **cold-start leg** — ED dead at booking: the contract below. A **live leg** ran for real: it
-  has a row in `results.tsv`.
+  has a row in `results.tsv`. **standalone leg** — ruling 24's fourth call shape: ONE headless
+  leg, no SM, no swap — the caller reads the RESULT.
 - **request** — what `ask` books: the record (id `r-…`) with both legs' triples, the mode, the
   deadline, the measures. `run`/`guard`/`doctor`/`restore` act on one request by id.
 - **phase machine** — `lib/state.py` PHASES: idle → requested → em_stopped → ed_loading →

@@ -96,6 +96,12 @@ fi
 [ -n "${PIBAR_RESULT:-}" ] || exit 0
 case "${FAKE_SD_RESULT:-good}" in
   none) exit 0 ;;
+  hang)
+    # A child that will not leave — the deadline's kill, and the departure bound's
+    # TERM. `exec` so the signal lands on the sleep itself, not on a shell that has
+    # to forward it, and the suite's processes die with the case instead of after it.
+    exec sleep 300
+    ;;
   good)
     cat > "${PIBAR_RESULT}.tmp" <<'RESULT'
 blocker | lib/state.py:84 | a fact appended after the terminal phase is read as history | refuse the append

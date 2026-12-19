@@ -1,6 +1,7 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 136 / 10.7 KB → ok: a new ruling or a new
-     number pays in the same edit, and the number's home is `results.tsv`, not this file.
+     anyone changing how a leg is asked or ended. At 140 / 11.0 KB → ok, AT CAP: the proved
+     section evicted (its receipts live in results.tsv and the tests; the one behaviour fact is
+     nominated in agent/doc-triage.md); a new ruling or a new number pays in the same edit.
      Check: ~/.pi/scripts/doc-budget -->
 
 # What the same-box trial decided, and what it cost
@@ -121,16 +122,19 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     cold, rounds n>1 resumed onto the accumulated context); a finished loop releases the chain
     and the next loop mints a fresh session. Ladder and gate: `engines.md`; words: `glossary.md`. (dykzei.)
 
-## What the trial proved
-
-Proved, with rows in `docs/results.tsv`: the swap lands the box back on every exit path — success,
-ED never ready, deadline, and a `kill -9` on the conductor with the guard finishing the job; a real
-review round came back with two findings that survived a second review; forward mode holds
-on a 48.6:1 handoff (2 re-derivations, no compaction) and the cold child caught a defect in its own
-brief; the leg's identity is the conductor's to name, not the probe's; and the resume bill is a
-race whose one winnable behaviour is asking the engine for nothing during the lockout.
-
-**A return is not the engine's tax.** The swap is seconds; the session's own bill is whether
-the index still holds its states — fullness is not the discriminator, the largest warm return
-beat the cold one (`results.tsv` M4), and the one behaviour that measurably helped is asking
-the engine for nothing during the lockout: block through it, do not poll.
+24. **`--standalone`: a headless leg with no SM.** ONE leg answers the RESULT contract (the
+    profile declares its shape): the box must be IDLE — a resident engine on the leg's
+    socket or the box's is a refusal, not a swap partner (the global RAM rule) — so pibar
+    loads the engine the call names and stops it on every exit path (exit rule, lease and
+    guard carry it); the caller reads the RESULT file. The leg runs WITHOUT an SM tmux
+    window — an explicit exception to ruling 18 (the review leg's window) and, for the
+    one-shot, to ruling 7 ("SD is interactive, in tmux, watched — not `pi -p`"); its log
+    (`result/<id>.sd.log`) is ruling 14's watchable pane, headless. `finish` stays (delivery
+    + shape-check, `--extension` + the `--tools` allowlist); role shims are role-declared in
+    `sd.json`; `--no-extensions --no-skills --no-mcp` stays. (dykzei.)
+25. **The standalone leg is a `pi -p` one-shot; a failed run is remediable.** The conductor
+    spawns `pi -p` as a child, bounded by the request's deadline — the deadline kills the
+    child (TERM then KILL): headless, no window stands for an operator. `done` is earned by
+    a box that ends idle AND a RESULT that answered the contract; a leg without one is
+    `failed`, the engine stopped either way, and RE-ASKING is the remedy — the failed request
+    is terminal and never blocks the next ask (dykzei: a caller like webuicat retries).
