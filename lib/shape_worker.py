@@ -65,8 +65,8 @@ def describe():
 
 def example():
     print("""file: lib/state.py
-file: tests/state.test.mjs
-gate: npm test -> 614 pass, 0 fail
+file: tests/state-record.test.mjs
+gate: npm test -> 619 pass, 0 fail
 minor | lib/state.py:44 | the stamp is written before the claim | take the claim first
 noted: the temp file is renamed, not written in place
 VERDICT: complete — the change is gated and the one finding is named""")

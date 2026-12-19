@@ -69,11 +69,11 @@ def describe():
 
 def example():
     print("""## Where the verdict is read
-lib/result.py:96 the verdict regex is applied to the normalized line
-lib/result.py:104 the position rule: the verdict must be the last non-empty line
+lib/shape.py:63 the verdict regex is applied to the normalized line
+lib/shape.py:70 the position rule: the verdict must be the last non-empty line
 ## What was not found
-not found: no caller outside lib/ and extensions/ asks result.py
-VERDICT: the shape rule lives in result.py check(); the seam reads it in two places""")
+not found: no shape program outside lib/ answers describe and example
+VERDICT: the family rule lives in shape.py check_text(); the seam reads it in two places""")
     return 0
 
 
