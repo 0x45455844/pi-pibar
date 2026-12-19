@@ -31,7 +31,7 @@ test("the deadline leaves the window standing — the operator closes it", async
   assert.ok(!callsText().includes("kill-pane"), "the deadline kills no pane — ruling 14");
   assert.match(log, /the window is left standing for the operator/);
   assert.ok(!/already gone/.test(log), "the window WAS there — the two facts are not interchangeable");
-  assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
+  assert.match(log, /RESULT  state=none findings=0 end=deadline/);
   assert.equal(readState(id).phase, "failed");
   assert.equal(served(), EM, "the window survives; the engine does not stay on the delegate weights");
 });
@@ -53,7 +53,7 @@ test("a deadline that lands on a window the human already closed says the window
   assert.match(log, /the window is already gone — nothing left standing/);
   assert.ok(!/left standing for the operator/.test(log), "nothing was left standing");
   assert.ok(!callsText().includes("kill-pane"), "nothing to kill — and nothing killed either");
-  assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
+  assert.match(log, /RESULT  state=none findings=0 end=deadline/);
   assert.equal(readState(id).phase, "failed");
   assert.equal(served(), EM, "and the box still comes back with EM on the main leg");
 });
@@ -73,7 +73,7 @@ test("the fire-instant read, not the poll's, decides gone vs standing", async ()
   assert.match(log, /the window is already gone — nothing left standing/);
   assert.ok(!/left standing for the operator/.test(log), "the fire instant is the fresher fact — it wins");
   assert.ok(!callsText().includes("kill-pane"), "nothing to kill — and nothing killed either");
-  assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
+  assert.match(log, /RESULT  state=none findings=0 end=deadline/);
   assert.equal(readState(id).phase, "failed");
 });
 

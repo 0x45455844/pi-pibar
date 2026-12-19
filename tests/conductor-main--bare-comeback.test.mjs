@@ -30,7 +30,7 @@ test("the comeback is bare and the message rides state/return/msg.<sid>", async 
   // The typed line carries NO message: exact, to the end of the line.
   assert.match(callsText(), /^tmux send-keys -t pi:@1 -l pi --session sess-parent-1$/m,
     "the comeback is BARE — a message on the line is the cold class the bare resume removed");
-  assert.match(readLog(id), /RESUME  pi --session sess-parent-1   # mode=/);
+  assert.match(readLog(id), /RESUME  pi --session sess-parent-1   # cwd=/);
 
   // The message is on disk, keyed by the recorded parent session. A leg that never
   // ran owes the no-RESULT message, naming the log it can read.

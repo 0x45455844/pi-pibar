@@ -70,7 +70,7 @@ Then:
 - `samplingParams` stay hand-authored per session — `splash-up` stopped writing
   them; the conductor keeps that property (scrub list: `trial-machinery.md`).
 - **Swaps happen between sessions only.** The scout registers live at
-  `session_start`; forward-only means nothing swaps mid-session, so no
+  `session_start`; nothing swaps mid-session, so no
   registration goes stale.
 
 ## The seam map (where a quirk attaches)

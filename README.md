@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 119 / 7.1 KB → ok, one line of headroom: a new fact here is still an eviction,
+     At 116 / 6.9 KB → ok, four lines of headroom: a new fact here is still an eviction,
      not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
      costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
@@ -8,10 +8,9 @@
 One box, one resident engine, ping-pong (schema B). The main session
 (SM) runs on **EM**, the main leg; a review needs the 27B, so pibar closes SM,
 stops EM, starts the same server on the delegate weights (**ED**), runs the leg
-(**SD**) in SM's window, brings EM back, and reopens SM on the RESULT — a fresh
-session (forward) or the parent resumed (return), the opening message typed and
-Entered. Two engines do not fit on 128 GB: no warm path, no overlap. Rulings and
-measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
+(**SD**) in SM's window, brings EM back, and reopens SM in it — the parent resumed, the
+opening message typed and Entered. Two engines do not fit on 128 GB: no warm path, no overlap.
+Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
 
 **A leg is a provider/port pair, not the word `Splash`** (ruling 16; the family comes from
 `engines.json`). A model id cannot say which box served a round, so every round logs
@@ -63,17 +62,16 @@ because it is an allowlist. `extensions/pibar-finish.js` loads by `--extension`,
 `finish` ends the leg and is where the RESULT's **shape** is argued: it runs
 `lib/result.py`, refuses a verdict-less RESULT in front of the delegate while ED is warm,
 renames the file into place, and shuts the session down. `run` asks the **same** program at
-the boundary — a file a hand typed never passed through the tool — and then forks:
+the boundary — a file a hand typed never passed through the tool — and then:
 
 | the leg ended | RESULT | SM comes back as |
 |---|---|---|
-| finished | valid, and the request asked `--mode forward` | a NEW session: `pibar main "Read the delegate RESULT …"` |
-| finished | valid, mode `return` | the parent: `pi --session <id>` |
+| finished | valid | the parent: `pi --session <id>` — the message names the RESULT |
 | exited / never started / no window | none or invalid | the parent, with the reason in the record |
 | deadline | whatever | warned in-pane, the **window left standing** for the operator (ruling 14), then the exit rule |
 
-Only the reviewer may ask `forward`; every other role returns to the parent, the session
-that knows what it asked for. The leg's budget is `request.deadline_s` — the profile's
+The parent is the comeback for every role — the session that knows what it asked for.
+The leg's budget is `request.deadline_s` — the profile's
 `deadlineMs` unless the call overrides it — and the guard's backstop is that number plus
 its grace, so a guard cannot overtake a leg still inside its own deadline. SD writes the
 FILE, `run` writes the RECORD: `result.*` is `run`'s, and a fourth writer stamping its own
@@ -89,8 +87,7 @@ names provider and resolved model itself rather than going through an engine lau
 
 Pre-flight refuses **before** stopping anything: a stalled swap (exit 7, `doctor`
 reconciles), a missing binary / profile / prompt / `finish` extension (exit 8), a busy or
-foreign port, `--mode forward` on a role that may not go forward (exit 2). The full list
-is `bin/pibar`'s header, which is where a new refusal gets written.
+foreign port. The full list is `bin/pibar`'s header, which is where a new refusal gets written.
 
 ## Seams
 
@@ -110,8 +107,8 @@ tuning values live beside them — `$PIBAR_HOME/tune.local` (env > file > code d
 `npm test` — fake engines only, and **the case names are the list** of what it pins. Three
 carry a ruling: the happy path walks every phase with both acceptance lines; **`kill -9`
 mid-swap** — the moment the box has no engine — ends with EM on the main leg and SM
-reopened; and the fork is pinned from both sides, a finished SD landing a new SM and a
-killed one landing the parent.
+reopened; and the comeback is pinned from both sides — a finished SD and a killed one
+both landing the parent.
 
 The live gate stops the engine a session is sitting on, so **dykzei runs it between SM
 runs**, log path in the commit message, `--help` the flag list: `tests/live/census.sh --go`,

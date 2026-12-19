@@ -638,13 +638,13 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
   // the resolver is that a leg's credential comes from the row ITS provider declares, so the
   // proof is a conductor run whose provider is not Splash, read off which ctl was
   // called and with what. Port 1 again: pre-flight resolves the key, then refuses an
-  // unanswered port with 3, and no engine verb runs. The session declares Strata — and
-  // the ask carries `--mode forward`: a Strata EM is cacheless (tier 1), and the cache rule refuses
-  // the default `--mode return` (forward-only is the arm this EM offers).
+  // unanswered port with 3, and no engine verb runs. The session declares Strata — a
+  // cacheless EM (tier 1): the ask NAMES the cold return (a name, not a gate) and
+  // proceeds to the port probe.
   const dir = join(root, "shell-strata");
   mkdirSync(dir, { recursive: true });
   const calls = join(dir, "calls");
-  const res = spawnSync(BIN, ["ask", "--dry-run", "--mode", "forward"], {
+  const res = spawnSync(BIN, ["ask", "--dry-run"], {
     encoding: "utf8",
     env: bare({
       PATH: `${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,

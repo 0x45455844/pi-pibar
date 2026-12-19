@@ -171,7 +171,7 @@ const requestId = (text) => {
 };
 
 test("the pre-flight asks the socket the session declared", async () => {
-  const r = await pibar(["ask", "--dry-run", "--role", "reviewer", "--mode", "forward",
+  const r = await pibar(["ask", "--dry-run", "--role", "reviewer",
                          "--ed-provider", "Strata", "--ed-model", SIBLING]);
   assert.equal(r.status, 0, `the declared socket was refused:\n${r.stdout}${r.stderr}`);
   assert.doesNotMatch(r.stdout, new RegExp(`:${DEFAULT_PORT}\\b`),
@@ -180,14 +180,14 @@ test("the pre-flight asks the socket the session declared", async () => {
 });
 
 test("an explicit PIBAR_PORT stays the operator's seam", async () => {
-  const r = await pibar(["ask", "--dry-run", "--role", "reviewer", "--mode", "forward",
+  const r = await pibar(["ask", "--dry-run", "--role", "reviewer",
                          "--ed-provider", "Strata", "--ed-model", SIBLING],
                         { env: { PIBAR_PORT: String(port) } });
   assert.equal(r.status, 0, `the seam was overridden:\n${r.stdout}${r.stderr}`);
 });
 
 test("the escape hatch drives the recorded socket, not the default", async () => {
-  const asked = await pibar(["ask", "--role", "reviewer", "--mode", "forward",
+  const asked = await pibar(["ask", "--role", "reviewer",
                              "--ed-provider", "Strata", "--ed-model", SIBLING,
                              "--task", bodyFile]);
   assert.equal(asked.status, 0, asked.stderr);

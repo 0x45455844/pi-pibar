@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 71 / 4.6 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 70 / 4.6 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Reuse the launchers — the ping-pong is mostly already written
 
@@ -11,7 +11,6 @@ Checked `~/.local/bin/{strata-up,splash-up,strata-ctl,splash-ctl}`, `pi --help`.
 |---|---|
 | engine ready, then a session | both `*-up` end in `exec pi --provider … --model … "$@"` **only when they are given arguments** — **positional args pass straight through to pi**. A bare `splash-up` now stops at the engine and prints the `pi` line instead, so a launch line that wants a session keeps passing the flags; `--thinking` is one of those flags now, not something the launcher adds |
 | *return* path | `strata-up --session <parent-id>` → that becomes `pi --session …` |
-| *forward* path | `splash-up -p "$(cat TASK.md)"` → headless, one shot |
 | SD's whole policy as flags | `--tools read,grep,find,ls,bash`, `--append-system-prompt <reviewer.md>`, `--extension <session-runaway-guard>`, `--no-mcp`, `-p` |
 | catalogue repair | `engine-sync.py --provider X --adopt --write` |
 | engine identity + liveness | `*-ctl status` (readiness, busy/queued, pid, uptime, log, shared settings, context check) |

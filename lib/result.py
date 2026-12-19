@@ -4,8 +4,8 @@
 `finish` (the extension SD loads) asks it IN TURN, while ED is warm and one more
 turn costs nothing, and refuses the delegate in front of it. `pibar run` asks it
 AGAIN at the boundary, because the file on disk may have been typed by a hand that
-never went through the tool — and a forward SM opened on a verdict-less RESULT is
-the failure this whole fork exists to catch.
+never went through the tool — and a verdict-less RESULT stamped valid on the record
+is the failure this check exists to catch.
 
 One rule, one implementation — and the rule has one home: `lib/shape.py` owns the
 family invariant (exactly one `VERDICT:` line, last) and the finding grammar (a

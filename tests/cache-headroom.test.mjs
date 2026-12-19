@@ -137,7 +137,7 @@ test("a refused leg stays silent: the precheck answers after the ask-time refusa
   // verbs the family does not offer), and a leg that will not happen earns no
   // cold-return warning.
   hygiene(188, 192);
-  const r = await pibar(["ask", "--mode", "forward"],
+  const r = await pibar(["ask"],
                         { env: { PI_PROVIDER: "Remote27B", PI_MODEL: ED_REMOTE } });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /tier 0/);

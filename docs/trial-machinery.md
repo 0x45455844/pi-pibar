@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 40 / 3.4 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 40 / 3.5 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # What the trial changes in existing machinery
 
@@ -27,7 +27,7 @@ Checked, not assumed: `~/Library/LaunchAgents/`, `launchctl list`,
 | the trial's entry point | `delegate` tool | `pibar ask` — the conductor spawns SD directly, so `singleEngine` still refuses a background delegate on a shared engine, which is the behaviour you want to keep |
 | `pi-delegator` profiles | `background: true`, per-profile `deadlineMs`; the file is per-box | the conductor **interprets the profile JSON itself** (`tools[]`, `prompt`, `thinking`, `extensions[]`, `deadlineMs`) — one policy source, and the deadline is actually enforced on a run nobody is watching. SD's role is a **new file in the conductor's repo**, not an edit to `pi-delegator.json` |
 | SD's surface | inherited from the parent | `--no-extensions --extension session-runaway-guard --no-mcp --tools read,grep,find,ls,bash`. The runaway guard is the one thing that stops a reviewer holding a cold engine indefinitely |
-| `adaptive-compaction` | compacts on the active model's `contextWindow` | **sequence around it, don't disable it**: the handoff is written before it fires, and its `session_before_compact` hook is the *cliff signal* the return/forward dial wants logged |
+| `adaptive-compaction` | compacts on the active model's `contextWindow` | **sequence around it, don't disable it**: the handoff is written before it fires, and its `session_before_compact` hook is the *cliff signal* worth logging |
 | `strata-ctl up` env | applies `TEMPERATURE`/`TOP_P`/`TOP_K`/`SEED` to the server's **shared settings**; `CTX` is a standing order that may restart a busy server | the conductor **scrubs** all of them before every `*-ctl up`, and passes `STRATA_MODEL`/`MODEL` explicitly so it never blocks on a menu it cannot answer |
 
 ## The one thing to keep watching

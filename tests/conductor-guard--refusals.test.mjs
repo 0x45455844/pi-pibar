@@ -106,7 +106,7 @@ test("one field, one writer: a write names who is writing, and the record refuse
   // writes the RECORD — and the most specific owner still wins inside the subtree, or
   // the fork could overwrite the reason the box exited.
   assert.equal(stateRun(["set", f, "--as", "run", "result.verdict=VERDICT: safe",
-    "result.mode=forward", "sd.window=pibar-r-1"]).status, 0);
+    "sd.window=pibar-r-1"]).status, 0);
   const crossed = stateRun(["set", f, "--as", "run", "result.exit=swap complete"]);
   assert.equal(crossed.status, 2, crossed.stderr);
   assert.match(crossed.stderr, /belongs to 'exit', not 'run'/);

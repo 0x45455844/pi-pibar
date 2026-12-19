@@ -345,8 +345,8 @@ test("a section that is present and empty is refused too", () => {
 
 test("a §7 RESULT at send time is the tell of a handoff a hand typed", () => {
   // The conductor appends the RESULT when the leg ends. One that arrives already written
-  // did not come from a leg — and forwarding a fresh SM onto it is the failure the fork
-  // exists for, so the ABSENCE of §7 is part of the shape.
+  // did not come from a leg — and a RESULT the record never checked is the failure the
+  // boundary check exists for, so the ABSENCE of §7 is part of the shape.
   refuses(GOOD() + "\n## 7. RESULT\n\nVERDICT: safe to reintegrate\n",
     /§7 RESULT is present at send time/);
 });

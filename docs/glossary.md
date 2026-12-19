@@ -1,5 +1,5 @@
 <!-- budget: ≤ 225 lines / 17 KB — the vocabulary home: read whole by anyone naming, renaming,
-     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 223 / 16.9 KB
+     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 222 / 16.9 KB
      → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Glossary — pibar's words, named once
@@ -92,16 +92,15 @@ record, never the box (ruling 16, `transition.md`).
   retired — the cold class it chased was the resume's message form, not the engine's cache
   (`return` below). Mechanism: `drain_wait()` and the knob block.
 
-## Modes and weight states
+## The resume and weight states
 
-- **return** — resume the parent session on its cache; offered only to an EM declaring a cache
-  that survives the swap (tier 3); every role but the reviewer. The resume is BARE
+- **return** — the ONE resume: the parent session resumed on its cache. The resume is BARE
   (`pi --session <id>`): a message riding the line renders history unlike the birth process's
   live streaming — the cold class — so the message rides `state/return/msg.<sid>` and
   `extensions/pibar-return.js` injects it ~3 s after the resumed session starts (busy →
-  `followUp`); the sid-less `--continue` keeps the message form.
-  **forward** — open a fresh session from the handoff (`pibar main`); deliberate compaction;
-  reviewer-only (ruling 3).
+  `followUp`); the sid-less `--continue` keeps the message form. An EM declaring no cache
+  that survives the swap (not tier 3) makes the return COLD — named at the ask (a name, not
+  a gate, ruling 20), verdicted by the warm-return gate below.
 - **warm** — the engine holds what the next request needs: weights resident (ED is warm while
   the leg runs) or prefix cache resident. **cold** — its verdicts: cold load (weights read from
   disk into RAM), a cold return (cached < threshold), the cold-start contract above, a cold
@@ -122,7 +121,7 @@ record, never the box (ruling 16, `transition.md`).
 - **restore** — three senses, each named where it appears: (1) unqualified, the EXIT RULE's EM
   restoration (`pibar restore`, `restore_em*`); (2) weights restore — the engine restoring
   weights on the next request after a release, always written "restore on request"; (3)
-  **restore points** — pi session state a resumed parent takes back (`return-vs-forward.md`),
+  **restore points** — pi session state a resumed parent takes back (`return.md`),
   never shortened.
 - **release** — also three: (1) lease release — `state.py`'s holder gives up the lease
   (`released_by` is a liveness field); the bare word's home. (2) weights release — the old

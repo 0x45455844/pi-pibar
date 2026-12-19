@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 12 KB — the engine ladder: this box's per-provider capability
      table, the tier verdicts, the dynamic rung, the declaration seam — read whole before
      touching the EM side of the loop. Caps are dykzei's, given with the first commit.
-     At 119 / 8.7 KB → 1 line under the cap; the next fact evicts one. Check: ~/.pi/scripts/doc-budget -->
+     At 118 / 8.4 KB → 2 lines under the cap; a new fact evicts one. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine ladder: what each engine offers
 
@@ -22,8 +22,8 @@ this box only; a second box re-takes the census.
 - **The ping-pong is provisioned from capabilities** — which tiers the engine offers, never from
   an engine name or a hardcoded ctl path. An engine that lacks an ability is a refusal naming the
   missing verb, never a guessed verb.
-- **The menu is chosen per call** — same-box restart (the trial's way), same-box forward-only
-  (SM loads a fresh session on EM at the end), and m2-box true parallel (no EM verbs — the SM
+- **The menu is chosen per call** — same-box restart (the trial's way) and m2-box true parallel
+  (no EM verbs — the SM
   session is untouched) are presentations of the same loop over the same record.
 
 ## The capability table
@@ -32,7 +32,7 @@ The tier is what warm prefill SURVIVES — declared in `engines.json`, never sil
 **0** readable (key resolution, the served id, `/status` liveness); **1** cold prefill (the
 family ctl's `up`/`stop`/`restart`; nothing warm survives); **1.3** survives unload-by-idle
 with smart timing; **2** survives weights unload/reload while the process lives; **3** survives
-a process restart (the cache decides the arms). Higher tiers contain lower ones.
+a process restart (the cache makes the return warm). Higher tiers contain lower ones.
 Tier is a fact about the PAIR: a row may declare `model_tiers` (exact model id ->
 tier), and `resolve --model` answers that pair's tier; a model nobody moved answers the provider's.
 
@@ -79,11 +79,10 @@ reads back a decision, and no call site re-decides what an empty string means. `
 served_model` is the reference implementation of the verdicts, and the codes here mirror it
 rather than inventing a second vocabulary.
 
-Tier 3 decides the arms twice over: an EM that declares a cache that survives the
-swap offers `return` — SM resumes on its cache. An EM that declares nothing offers forward-only —
-a fresh SM at the end. The cache gate is the mode, not the transition: the `none` leg is still
-offered to a cacheless EM, but `--mode return` is refused at the ask naming the missing
-capability. And the chain (`--sd-session`) is an above-tier-1 privilege, loop-scoped: a pair
+Tier 3 decides the warmth: an EM that declares a cache that survives the
+swap returns WARM — SM resumes on its cache. An EM that declares none is NAMED, not refused:
+its return is COLD (a name at the ask, not a gate — ruling 20), and the warm-return gate
+verdicts it after the fact. And the chain (`--sd-session`) is an above-tier-1 privilege, loop-scoped: a pair
 above tier 1 reuses ONE SD session across the loop — round 1 mints it cold, rounds n>1 resume
 it and ride the accumulated context; when the loop finishes the chain is released and the next
 loop mints a fresh one. A tier-1 pair is refused the chain by name (a cold ED pays the cold

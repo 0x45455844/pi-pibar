@@ -111,7 +111,7 @@ RESULT
     ;;
   verdictless)
     cat > "${PIBAR_RESULT}.tmp" <<'RESULT'
-major | bin/pibar:640 | the fork forwards a RESULT nobody validated | check the shape before the mode
+major | bin/pibar:640 | the fork stamps a RESULT nobody validated | check the shape before the record
 noted: the pane name is long
 RESULT
     ;;

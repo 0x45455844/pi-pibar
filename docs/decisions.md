@@ -1,5 +1,5 @@
 <!-- budget: ≤ 140 lines / 12 KB — the trial's rulings and its measured costs, read whole by
-     anyone changing how a leg is asked or ended. At 140 / 11.0 KB → ok, AT CAP: the proved
+     anyone changing how a leg is asked or ended. At 140 / 10.9 KB → ok, AT CAP: the proved
      section evicted (its receipts live in results.tsv and the tests; the one behaviour fact is
      nominated in agent/doc-triage.md); a new ruling or a new number pays in the same edit.
      Check: ~/.pi/scripts/doc-budget -->
@@ -12,9 +12,9 @@ Re-run before quoting. A number in THIS file is a ruling's cost, not a measureme
 
 **The shape in one paragraph.** SM runs on EM in one tmux window. A review needs a second model,
 so pibar closes SM, stops EM, starts the same server on the delegate weights (ED), runs the leg
-(SD) in that same window, stops it, brings EM back, and reopens SM in it — typed and Entered:
-`pibar main` on the RESULT (forward) or the parent session resumed (return). One engine is
-resident, so there is no warm path and no overlap; the mode is chosen per call (ruling 18).
+(SD) in that same window, stops it, brings EM back, and reopens SM in it — the PARENT resumed,
+typed and Entered. One engine is
+resident, so there is no warm path and no overlap (ruling 18).
 
 ## Rulings
 
@@ -24,11 +24,11 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
    Ordering: stop → RAM actually free → load. The settle answers a value, not a verdict, so its
    answer is checked: below `PIBAR_RAM_FLOOR_GB` (default 48 GB; `0` disables) the swap warns
    and proceeds (ruling 20); the exit rule restores EM on every path regardless.
-3. **The mode is chosen per call, not by a dial.** Return resumes the parent,
-   forward opens a fresh session from the handoff; dykzei pre-chooses, and
-   **only the reviewer may go forward — every other role returns.** Detail and
-   the cache numbers: `docs/return-vs-forward.md`.
-4. **Go-forward is deliberate compaction.** The p4 kit's `SESSION_A…G.md` chain
+3. **There is ONE resume: the parent.** The fresh-session arm and the mode dial are
+   retired — tier 3's persistent cache holds the return warm on this box — and the
+   cacheless EM's cold return is NAMED at the ask, never refused (ruling 20).
+   Detail: `docs/return.md`.
+4. **The handoff chain is deliberate compaction.** The p4 kit's `SESSION_A…G.md` chain
    is already this system; the spike automates producing one.
 5. **The model writes intent; the tool writes measurement** — a handoff typed by
    hand goes stale. Detail: `docs/handoff-protocol.md`.
@@ -75,7 +75,7 @@ resident, so there is no warm path and no overlap; the mode is chosen per call (
     SD starts (the polite stop — pibar asks pi to exit itself, keystroke as fallback —
     pibar cannot see pi's editor state, and guessing is the one move it must not make) and reopens it after EM is restored, typed AND Entered: the opening message
     is the session's to triage, and a line typed without Enter is a decision left to a human.
-    `return` types `pi --session <id> <msg>`, `forward` types `pibar main <msg>`. Multi-window
+    The resume is the bare `pi --session <id>` (message rides `state/return/msg.<sid>`). Multi-window
     was rejected: the return message can only land where SM is dead, and one window is where
     the deadness is verifiable. An unclosable SM is a refusal — no engine verb runs.
     **The window is addressed by id, never by name.** A window name is a label the window

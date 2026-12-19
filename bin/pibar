@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # pibar — the same-box conductor: one resident engine, swapped.
 #
-#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--mode return|forward] [--repo DIR] [--deadline S] [--temp N] [--session ID] [--sd-session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M] [--standalone]
+#   pibar ask [--dry-run] [--print] (--task FILE | --handoff FILE) [--measure L::CMD]... [--role R] [--repo DIR] [--deadline S] [--temp N] [--session ID] [--sd-session ID] [--no-measure] [--em-provider P] [--ed-provider P] [--ed-model M] [--standalone]
 #   FOUR DIFFERENT CALLS, not four ways of the same one — pick one:
-#     a live call, e.g. `pibar ask --task BRIEF.md --role reviewer --mode return --repo DIR`:
+#     a live call, e.g. `pibar ask --task BRIEF.md --role reviewer --repo DIR`:
 #       composes §1/§2/§3/§5/§6 (§0/§4/§7 are composed by ask, never typed) into the
 #       RESOLVED handoff — $PIBAR_HOME/handoff/<request-id>.md plus its receipt — records the
 #       state file, submits the launchd job, stops EM, loads ED, runs the leg, restores EM.
@@ -97,18 +97,19 @@
 #   file; a call
 #   site states which verb it resolves and what to do with the answer, never what an empty
 #   string means. `docs/engines.md` tier 0 states the contract once.
-#   --mode return|forward: the resume after the leg. `return` resumes the parent session
-#   on its cache, so `ask` offers it only to an EM that declares a cache that survives the
-#   swap (tier 3, engines.json) — a cacheless EM answers `--mode forward` (a fresh SM at
-#   the end) or the none leg, and `ask` refuses `return` naming the missing capability
-#  . The role gate is separate: only the reviewer may go forward.
-#   --standalone: the FOURTH CALL SHAPE (ruling 24), not a mode of the swap: ONE leg,
+#   There is ONE resume after the leg: the parent, BARE (`pi --session <id>`), the message
+#   riding state/return/msg.<sid> for pibar-return.js. The forward arm (a fresh session
+#   from the handoff) and the --mode dial are RETIRED — tier 3's persistent cache holds
+#   the return warm on this box. The cache NAMES, it does not gate: an EM that declares no
+#   cache that survives the swap (not tier 3, engines.json) gets its COLD return named at
+#   the ask and the warm-return gate verdicts it after the fact.
+#   --standalone: the FOURTH CALL SHAPE (ruling 24): ONE leg,
 #   no SM, no swap. The box must be IDLE — a resident engine on the leg's socket or on
 #   the box's is a refusal, not a swap partner (the global RAM rule) — so pibar loads
 #   the engine the call names, runs the leg as ONE `pi -p` child (ruling 25), and stops
 #   the engine on every exit path; the log at result/<id>.sd.log is the headless stand-in
-#   for the watched pane (ruling 24). There is no return/forward and no SM to resume: the
-#   caller reads the RESULT file. --mode, --session, --sd-session and --em-provider
+#   for the watched pane (ruling 24). There is no SM to resume: the
+#   caller reads the RESULT file. --session, --sd-session and --em-provider
 #   are refused with it — each names machinery the shape does not have. A run that
 #   ends without a valid RESULT is `failed` on the record and re-asking is the remedy:
 #   the engine is stopped either way and the box is back to idle (dykzei's recovery
@@ -1649,12 +1650,10 @@ sm_close() { # the window this request owns — the SM window
 # a shell), so the Enter starts SM, never forks one. The skill owns the decision
 # of what happens NEXT; pibar delivers the return.
 #
-# THE FORK. A valid RESULT and a request that asked to go forward opens a NEW session
-# on the main leg, reading the RESULT; anything else resumes the PARENT, because the
-# parent wrote the task and the parent is the thing that triages a failed leg. The
-# forward line is `pibar main`, not a frozen `pi --model …`: the new session's
-# provider and model are whatever the port is standing on when pi starts, which is the
-# ask-the-port rule applied to the one command a person actually types.
+# THE COMEBACK. Every leg ends with the PARENT resumed — the parent wrote the task and
+# the parent is the thing that triages a failed leg. The line is `pi --session <id>`
+# (or the sid-less `--continue` form), typed AND Entered on the main leg; there is no
+# fresh-session arm — the forward path is retired (ruling 3).
 # THE HEAD, NOT THE LINE. A resumed pi renders its tool declarations in an order that
 # is a race across launches, and the `<tools>`/`<rules>` head sections follow it; the fix is a
 # payload-level canonicalizer in `~/.pi/agent/extensions/stable-prompt-head.ts`, not a launcher
@@ -1682,20 +1681,16 @@ return_msg() {
 }
 
 reopen_cmd() {
-  local sid mode
-  # The mode and the parent's session id are one question: which line to hand back.
-  st_multi result.mode parent.session_id || return 1
-  mode="${ST_V[0]}"; sid="${ST_V[1]}"
-  if [ "$mode" = forward ]; then
-    printf 'pibar main %s' "$(q "$(return_msg)")"
-    return 0
-  fi
+  local sid
+  # The parent's session id is the one question: which line to hand back.
+  st_multi parent.session_id || return 1
+  sid="${ST_V[0]}"
   # The session form is BARE. A message riding the resume line (`pi --session <id>
   # 'msg'`) renders its history unlike the birth process's live streaming, and the cold
   # class was exactly that — the bare resume is warm. The message rides in
   # state/return/msg.<sid> for pibar-return.js to inject ~3 s after the resumed session
   # starts (write_return_msg below). `--continue` has no session id to key the file on,
-  # so it keeps the message form; forward opens a fresh session, message and all.
+  # so it keeps the message form.
   # The message is asked only when the line will CARRY it: the bare resume keys the
   # message on the sid and needs nothing here.
   if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"
@@ -1708,14 +1703,13 @@ reopen_cmd() {
 # sentinel-keyed-by-sid pattern as the stop agent, and the same discipline around
 # it: a stale message from a previous leg of this parent is deleted before a fresh one
 # goes out (the agent claims what it finds, and a message is not a queue), and the write
-# is a tmp+mv, so a resumed session never reads half a message. Forward mode and the
-# sid-less --continue form carry the message on the line itself — nothing to key, nothing
+# is a tmp+mv, so a resumed session never reads half a message. The
+# sid-less --continue form carries the message on the line itself — nothing to key, nothing
 # to write.
 write_return_msg() {
-  local mode sid dir file msg
-  st_multi result.mode parent.session_id || return 1
-  mode="${ST_V[0]}"; sid="${ST_V[1]}"
-  [ "$mode" = forward ] && return 0
+  local sid dir file msg
+  st_multi parent.session_id || return 1
+  sid="${ST_V[0]}"
   [ -n "$sid" ] || return 0
   dir="$HOME_DIR/state/return"
   file="$dir/msg.$sid"
@@ -1740,16 +1734,16 @@ write_return_msg() {
 # the fact — would otherwise add one. The pane is not a log.
 sm_reopen() { # reopen SM after EM is restored
   local target line pane typed
-  # One read for everything this function asks the record: the mode and session id
-  # (for the line), the cwd and the back-EM name (for the log line), the typed stamp,
+  # One read for everything this function asks the record: the cwd
+  # and the back-EM name (for the log line), the typed stamp,
   # and the two window facts the no-target refusal names. None of them is written
   # between here and its use — the writes this function makes are to tmux and to disk.
-  st_multi result.mode parent.session_id parent.cwd engine.em.model \
+  st_multi parent.cwd engine.em.model \
            parent.resume_typed parent.tmux_id parent.tmux || return 1
-  local r_mode="${ST_V[0]}" r_sid="${ST_V[1]}" r_cwd="${ST_V[2]}" r_em="${ST_V[3]}"
-  local r_typed="${ST_V[4]}" r_tid="${ST_V[5]}" r_tname="${ST_V[6]}"
+  local r_cwd="${ST_V[0]}" r_em="${ST_V[1]}"
+  local r_typed="${ST_V[2]}" r_tid="${ST_V[3]}" r_tname="${ST_V[4]}"
   line=$(reopen_cmd)
-  log "RESUME  $line   # mode=$r_mode cwd=$r_cwd  EM=$EM_PROVIDER/$(printf '%s' "$r_em" | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
+  log "RESUME  $line   # cwd=$r_cwd  EM=$EM_PROVIDER/$(printf '%s' "$r_em" | awk '{print ($0==""?"NONE":$0)}')@$HOST:$PORT"
   # The bare resume's message rides in state/return/msg.<sid> — written here, before
   # the line is delivered in any form (typed, shown, or pressed by hand later). A line
   # already typed has already carried it, and a rewrite would resurrect a message the
@@ -2226,8 +2220,8 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
   done
 }
 
-sd_fork() { # what the leg left behind, into the record, and the mode the exit rule prints
-  local out="" verdict="" n=0 state=none reason="" err="$HOME_DIR/result-shape.err" mode=return shape
+sd_fork() { # what the leg left behind, into the record
+  local out="" verdict="" n=0 state=none reason="" err="$HOME_DIR/result-shape.err" shape
   # The SAME program the tool asked in turn, read back from THIS record: the launch
   # resolved the role's shape once (request.shape) and stamped it, so the two hands
   # cannot drift onto two rules. A record from before the seam carries no shape —
@@ -2235,8 +2229,8 @@ sd_fork() { # what the leg left behind, into the record, and the mode the exit r
   shape=$(st request.shape)
   [ -n "$shape" ] || shape="$LIB/result.py"
   if [ -s "$RESULT_FILE" ]; then
-    # A file a hand typed never passed through `finish`, and forwarding a fresh SM
-    # onto it unchecked is the failure the fork exists to catch.
+    # A file a hand typed never passed through `finish` — the boundary check is what
+    # keeps it off the record as an answer.
     if out=$("$PY" "$shape" check "$RESULT_FILE" 2>"$err"); then
       IFS=$'\x1f' read -r verdict n <<<"$out"
       state=valid
@@ -2246,13 +2240,10 @@ sd_fork() { # what the leg left behind, into the record, and the mode the exit r
     fi
   fi
   SD_STATE="$state"
-  if [ "$state" = valid ] && [ "$(st request.mode)" = forward ]; then mode=forward; fi
-  # A standalone record has no mode (ruling 24): there is no resume to arm — the
-  # caller reads the RESULT file — and `none` says the field carries no claim.
-  if [ "$(st request.standalone)" = 1 ]; then mode=none; fi
-  st_set "result.state=$state" "result.mode=$mode" "result.verdict=$verdict" \
+  st_set "result.state=$state" \
+    "result.verdict=$verdict" \
     "result.findings=${n:-0}" "result.reason=$reason"
-  log "RESULT  state=$state mode=$mode findings=${n:-0} end=${SD_END:-?}  ${verdict:-$reason}"
+  log "RESULT  state=$state findings=${n:-0} end=${SD_END:-?}  ${verdict:-$reason}"
 }
 
 sd_record_session() { # the leg's session -> sd.session_id + sd.session_file
@@ -3983,7 +3974,7 @@ cmd_prune() { # the disk a finished leg left, off disk
     # THE EVIDENCE GATE, per file. Terminality and liveness say the leg is OVER; they do not
     # say the RESULT stands on its own, and the transcript is the leg's rough draft. So the
     # transcript goes only when `result.state=valid` — written by `sd_fork` from
-    # `result.py check`, the same check the fork uses to decide whether to forward. `invalid`
+    # `result.py check`, the same check the return message rides on. `invalid`
     # means a RESULT landed that did not parse, and `none` means nothing landed at all: the
     # deadline, the missing window, the pane that went back to the shell without writing. In
     # every one of those the transcript is the ONLY account of why the leg failed, and it is
@@ -4227,12 +4218,12 @@ cmd_ask() {
   # resolved it to — a global, not a local, because chain_guard (a function) sets it.
   local sd_session=""
   sd_session_file=""
-  local mode=return handoff="" no_measure="" arg spec
-  # The fourth call shape (ruling 24) and the two facts its refusals read back: whether
-  # --mode and --session were TYPED (the defaults ride in from the environment and a
-  # standalone call inherits them without anyone asking for them — refusing an untyped
+  local handoff="" no_measure="" arg spec
+  # The fourth call shape (ruling 24) and the fact its refusals read back: whether
+  # --session was TYPED (the default rides in from the environment and a
+  # standalone call inherits it without anyone asking for it — refusing an untyped
   # default would refuse every call).
-  local standalone=0 mode_asked=0 session_asked=0
+  local standalone=0 session_asked=0
   # The two legs and what each is ASKED of. The defaults are today's box: both legs
   # are `$PROVIDER` (Decided 13) and the delegate model is `$ED_MODEL`. A flag moves the LEG,
   # never the box: `$HOST`/`$PORT`/`$CTL` still say which engine this process can drive.
@@ -4269,7 +4260,7 @@ cmd_ask() {
       # The pattern is ONE line: bash 3.2 will not read a case pattern continued past a
       # newline after `|` (measured: `syntax error near unexpected token newline`), so the
       # width here is the shell's rule, not a style choice — wrapping it breaks the verb.
-      --role | --task | --handoff | --repo | --deadline | --temp | --mode | --session | --sd-session | --em-provider | --ed-provider | --ed-model)
+      --role | --task | --handoff | --repo | --deadline | --temp | --session | --sd-session | --em-provider | --ed-provider | --ed-model)
         [ $# -gt 0 ] || { echo "pibar ask: $arg wants a value" >&2; return 2; }
         case "$arg" in
           --role) role="$1" ;;
@@ -4278,7 +4269,6 @@ cmd_ask() {
           --repo) repo="$1" ;;
           --deadline) deadline="$1" ;;
           --temp) temp="$1" ;;
-          --mode) mode="$1"; mode_asked=1 ;;
           --session) session="$1"; session_asked=1 ;;
           # The chain id this leg resumes — the SD session a prior leg stamped.
           --sd-session) sd_session="$1" ;;
@@ -4389,10 +4379,6 @@ cmd_ask() {
     margs+=("--measure=$spec")
     mrecord+=("request.measure.$i=$spec")
   done
-  case "$mode" in
-    return | forward) ;;
-    *) echo "pibar ask: --mode is return or forward" >&2; return 2 ;;
-  esac
   if [ -n "$deadline" ]; then
     case "$deadline" in *[!0-9]*) echo "pibar ask: --deadline wants seconds" >&2; return 2 ;; esac
   fi
@@ -4406,25 +4392,12 @@ cmd_ask() {
     "$PY" -c 'import sys; sys.exit(0 if 0 <= float(sys.argv[1]) <= 2 else 1)' "$temp" || {
       echo "pibar ask: --temp wants a number in [0, 2]" >&2; return 2; }
   fi
-  # Decided 3: the mode is chosen per call, and only the reviewer may go forward. A
-  # worker's RESULT is a report the parent has to triage; a forward SM would open as a
-  # session that never heard what the parent asked for.
-  if [ "$mode" = forward ] && [ "$role" != reviewer ]; then
-    echo "pibar ask: only the reviewer may go forward — role $role returns to the parent" >&2
-    return 2
-  fi
   # --standalone is the fourth call shape (ruling 24), and every flag that names
   # machinery the shape does not have is refused HERE — at the keyboard, exit 2,
   # nothing written — the same shape as every other bad call above. The three name
-  # the SM's world: a mode resumes an SM that does not exist, a session is the parent
+  # the SM's world: a session is the parent
   # the return line would resume, and --em-provider names the SM session's engine.
   if [ "$standalone" = 1 ]; then
-    if [ "$mode_asked" = 1 ]; then
-      echo "pibar ask: --standalone takes no --mode — return and forward resume an SM," >&2
-      echo "  and a standalone call has none: the caller reads the RESULT file." >&2
-      echo "  Nothing was written." >&2
-      return 2
-    fi
     if [ "$session_asked" = 1 ]; then
       echo "pibar ask: --standalone takes no --session — the session names a parent," >&2
       echo "  and a standalone call has none to return to: the caller reads the RESULT file." >&2
@@ -4442,11 +4415,6 @@ cmd_ask() {
       echo "  --ed-provider/--ed-model. Nothing was written." >&2
       return 2
     fi
-    # The record carries NO mode: return and forward are the resume's two arms, and a
-    # standalone call resumes nothing — the caller reads the RESULT file. The default
-    # (`return`) rode in from the environment, not from a decision, so the shape
-    # empties it here rather than record a resume that never happens.
-    mode=""
   fi
   # The deadline is the REQUEST's, and the profile declares it: a reviewer profile that
   # says 2.5 h means the leg gets 2.5 h unless the call says otherwise.
@@ -4656,19 +4624,15 @@ cmd_ask() {
       esac ;;
   esac
 
-  # The cache decides the arms: `return` resumes the SM session on its cache, so
-  # it is offered only when the EM declares a cache that survives the swap (tier 3 —
-  # docs/engines.md). An EM that declares none offers forward-only: a fresh SM at the
-  # end, no cache needed. Refused here, at the keyboard, before the record exists and
-  # before any probe — the mode is the caller's, and this refusal is the reason it is not.
-  # A standalone call carries no mode (ruling 24): the gate answers a question the
-  # shape never asks.
-  if [ "$standalone" != 1 ] && [ "$mode" = return ] && [ "${EM_TIER:-}" != 3 ]; then
-    echo "pibar ask: EM declares tier ${EM_TIER:-?} — no cache that survives the swap (engines.json," >&2
-    echo "  provider $em_provider) — and 'return' needs that cache: a forward leg is a fresh SM at the" >&2
-    echo "  end and needs none. This EM offers --mode forward (or the none leg on another box)." >&2
-    echo "  Nothing was written, no handoff was composed, and no engine was asked." >&2
-    return 2
+  # The cache NAMES, it does not gate: the return resumes the SM session on its cache,
+  # so an EM that declares no cache that survives the swap (not tier 3 —
+  # docs/engines.md) makes the return COLD. A name, not a gate (ruling 20): the ask
+  # proceeds, the cold return is named here, and the warm-return gate (`lib/session.py`)
+  # verdicts it after the fact. A standalone call resumes nothing (ruling 24): the
+  # name answers a question the shape never asks.
+  if [ "$standalone" != 1 ] && [ "${EM_TIER:-}" != 3 ]; then
+    log "CACHE  EM declares tier ${EM_TIER:-none} — no cache that survives the swap (engines.json,"
+    log "  provider $em_provider): the return is COLD, and the warm-return gate verdicts it after the fact."
   fi
 
   # The cache-headroom precheck, answered at the keyboard like the rest of the ask-time
@@ -4921,9 +4885,7 @@ cmd_ask() {
     log "ANSWER  $result_file   # the caller reads the RESULT; no SM to resume, no line to type"
   else
     local resume_preview
-    if [ "$mode" = forward ]; then
-      resume_preview="pibar main 'Read the delegate RESULT …'   # a NEW session on the main leg"
-    elif [ -n "$session" ]; then
+    if [ -n "$session" ]; then
       # The resume line is bare — the message rides state/return/msg.<sid> for
       # pibar-return.js, injected ~3s after the resumed session starts.
       resume_preview="pi --session $session   # the parent resumed on the main leg — the message rides state/return/msg.$session"
@@ -5085,7 +5047,7 @@ cmd_ask() {
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
     "request.handoff_file=$handoff" \
     "request.sd_session=$sd_session" "request.sd_session_file=$sd_session_file" \
-    "request.deadline_s=$deadline" "request.temp=$temp" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
+    "request.deadline_s=$deadline" "request.temp=$temp" "request.attempts_max=$ATTEMPTS_MAX" \
     "request.standalone=$standalone" \
     "request.shape=$shape" \
     ${no_measure:+request.no_measure=1} \
@@ -5398,7 +5360,7 @@ cmd_status() {
     echo "  role     $(st request.role)  repo $(st request.repo)"
     echo "  handoff  $(st request.handoff_file)  task $(st request.task_file)"
     echo "  parent   $(st parent.session_id)  tmux $(st parent.tmux)"
-    echo "  leg      $(st request.mode) role $(st request.role) deadline $(st request.deadline_s)s  end $(st sd.end)"
+    echo "  leg      role $(st request.role) deadline $(st request.deadline_s)s  end $(st sd.end)"
     echo "  window   $(st sd.window)  log $(st sd.log)"
     echo "  RESULT   $(st result.state) findings=$(st result.findings)  $(st result.verdict)$(st result.reason)"
     echo "  file     $(st result.path)"

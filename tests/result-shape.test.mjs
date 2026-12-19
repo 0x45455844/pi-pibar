@@ -144,7 +144,7 @@ test("finish refuses a verdict-less RESULT and writes nothing — while ED is wa
   let shutdowns = 0;
   await withEnv({ ...env, PIBAR_RESULT: target }, async () => {
     const result = await tool.execute("t1", {
-      result: "major | bin/pibar:640 | the fork forwards what nobody validated | check it\n",
+      result: "major | bin/pibar:640 | the fork stamps what nobody validated | check the shape before the record\n",
     }, undefined, undefined, { shutdown: () => { shutdowns += 1; } });
 
     assert.equal(result.isError, true, "a RESULT with no verdict is refused, not written");
@@ -201,7 +201,7 @@ test("finish fails CLOSED: no checker path means no RESULT", async () => {
     const result = await tool.execute("t1", { result: docs.example }, undefined, undefined, { shutdown() {} });
     assert.equal(result.isError, true);
     assert.equal(existsSync(target), false,
-      "a shape nobody checked is never forwarded to a fresh SM, whatever the text looks like");
+      "a shape nobody checked is never stamped valid on the record, whatever the text looks like");
   });
   assert.equal(checkShape("VERDICT: x", {}).ok, false, "checkShape names the missing checker");
 });

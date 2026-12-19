@@ -114,7 +114,7 @@ function env(over = {}) {
 // blocks the loop that answers it.
 function ask(over = {}) {
   return new Promise((done, fail) => {
-    const child = spawn(PIBAR, ["ask", "--dry-run", "--role", "reviewer", "--mode", "forward",
+    const child = spawn(PIBAR, ["ask", "--dry-run", "--role", "reviewer",
                                 "--ed-provider", "Strata", "--ed-model", SIBLING],
                         { stdio: ["ignore", "pipe", "pipe"], env: env(over) });
     let stdout = "";

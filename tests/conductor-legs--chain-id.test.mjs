@@ -1,5 +1,5 @@
 /**
- * the leg's failure modes, first half: dead ED, wrong weights, forwards and returns — and the RAM floor, now an observation.
+ * the leg's failure modes, first half: dead ED, wrong weights, the returns — and the RAM floor, now an observation.
  *
  * A shard of the conductor suite — see conductor-harness.mjs for the setup and the seams.
  */
@@ -84,20 +84,19 @@ test("a leg whose session cannot be named loses chaining, never the leg", async 
   assert.match(readLog(id), /no session named/);
   assert.equal(state.phase, "done", "the leg still finished and returned the parent");
 });
-test("a hand-typed RESULT with no verdict returns the parent, even in forward mode", async () => {
+test("a hand-typed RESULT with no verdict returns the parent", async () => {
   // The file a delegate wrote through `finish` was checked in turn, while ED was warm.
   // This is the other file: one a hand typed, or a run that wrote around the tool. The
-  // conductor asks the SAME checker at the boundary, and a fresh SM is not opened on an
-  // answer that has none — the parent wrote the task, and the parent triages.
-  const id = requestId((await pibar(["ask", "--mode", "forward"])).stdout);
+  // conductor asks the SAME checker at the boundary, and a verdict-less file is never
+  // stamped valid on the record — the parent wrote the task, and the parent triages.
+  const id = requestId((await pibar(["ask"])).stdout);
   paneSeq("pi", "zsh");
   assert.equal((await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "verdictless" }) })).status, 0);
   const log = readLog(id);
   const state = readState(id);
 
-  assert.match(log, /RESULT  state=invalid mode=return/);
+  assert.match(log, /RESULT  state=invalid/);
   assert.match(log, /no verdict line/);
-  assert.equal(state.result.mode, "return");
   assert.match(state.result.reason, /no verdict line/);
   assert.match(log, /RESUME  pi --session sess-parent-1/);
   assert.equal(served(), EM);
@@ -106,13 +105,12 @@ test("a pane that goes back to a shell with no RESULT returns the parent", async
   // Closing the window IS a way to end the phase (watchable-sd, option A): the human
   // stays the one who ends GPU time, so this is not a failure — but nothing was handed
   // back, so the parent is the session that comes back.
-  const id = requestId((await pibar(["ask", "--mode", "forward"])).stdout);
+  const id = requestId((await pibar(["ask"])).stdout);
   paneSeq("pi", "zsh", "pi", "zsh");
   assert.equal((await pibar(["run", id], { env: sdEnv({ FAKE_SD_RESULT: "none" }) })).status, 0);
   const state = readState(id);
 
-  assert.match(readLog(id), /RESULT  state=none mode=return findings=0 end=exited/);
-  assert.equal(state.result.mode, "return");
+  assert.match(readLog(id), /RESULT  state=none findings=0 end=exited/);
   assert.equal(state.phase, "done");
   assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
 });
@@ -126,7 +124,7 @@ test("a leg that never finishes: warn in-pane, the window STANDS, never the engi
   assert.match(log, /warned in-pane: \d+s left/);
   assert.match(callsText(), new RegExp(`display-message -t pi:@1 pibar: \\d+s left on this leg`));
   assert.ok(!callsText().includes("kill-pane"), "the deadline kills no pane — ruling 14");
-  assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
+  assert.match(log, /RESULT  state=none findings=0 end=deadline/);
 
   // stop EM, up ED, and then the exit rule's restart — nothing else touched the server.
   // The window stands for the operator; the engine is never in the pane.
@@ -144,7 +142,7 @@ test("a leg with no tmux window still ends with EM up and the parent resumed", a
   assert.equal((await pibar(["run", id])).status, 0);
   const log = readLog(id);
   assert.match(log, /NO WINDOW/);
-  assert.match(log, /RESULT  state=none mode=return findings=0 end=no_window/);
+  assert.match(log, /RESULT  state=none findings=0 end=no_window/);
   assert.equal(readState(id).phase, "done");
   assert.equal(served(), EM);
   assert.match(log, /RESUME  pi --session sess-parent-1/);
@@ -167,7 +165,7 @@ test("a closed SD window ends the leg — it does not run the leg out to its dea
   assert.equal(ran.status, 0, "a window the human closed is the human ending the phase, not a failed swap");
   assert.ok(elapsed < 30_000, `the leg ran ${elapsed} ms instead of deciding — the budget was 300 s`);
   assert.match(log, /the SD window is GONE/);
-  assert.match(log, /RESULT  state=none mode=return findings=0 end=no_window/);
+  assert.match(log, /RESULT  state=none findings=0 end=no_window/);
   assert.equal(readState(id).sd.end, "no_window");
   assert.equal(readState(id).phase, "done");
   assert.equal(served(), EM, "EM is back on the main leg");

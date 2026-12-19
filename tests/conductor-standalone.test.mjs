@@ -43,12 +43,11 @@ const stateFiles = () =>
   readdirSync(join(home, "state")).filter((f) => f.endsWith(".json"));
 
 test("a standalone ask is the fourth call shape: the machinery it does not have is refused at the keyboard", async () => {
-  // Each refusal names the machinery the shape lacks — a mode resumes an SM that does
-  // not exist, a session is the parent the return line would resume, a chain resumes
+  // Each refusal names the machinery the shape lacks — a session is the parent
+  // the return line would resume, a chain resumes
   // a session the leg never mints, --em-provider names the SM session's engine — and
   // every one answers exit 2 with NOTHING written: no state file, no handoff, no job.
   const cases = [
-    [["--mode", "return"], /takes no --mode/],
     [["--session", "sess-x"], /takes no --session/],
     [["--sd-session", "sess-x"], /does not chain/],
     [["--em-provider", "Splash"], /takes no --em-provider/],
@@ -107,11 +106,10 @@ test("the standalone leg: load, answer, stop — one engine, no EM verb, the log
   assert.equal(asked.status, 0, asked.stderr);
   const id = requestId(asked.stdout);
   const base = readState(id);
-  // The record IS the fourth shape: standalone, no mode, no transition, and the
+  // The record IS the fourth shape: standalone, no transition, and the
   // cold-start contract — the field that marks the engine pibar-started, which the
   // exit rule's standalone branch stops on every path.
   assert.equal(base.request.standalone, 1);
-  assert.ok(!base.request.mode, "a standalone record carries no mode");
   assert.equal(base.engine.em.transition, "", "a standalone record has no pair, so no transition");
   assert.equal(base.engine.ed.contract, "cold-start");
   assert.equal(base.phase, "requested");
@@ -135,7 +133,6 @@ test("the standalone leg: load, answer, stop — one engine, no EM verb, the log
   assert.equal(served(), "", "the box is back to idle — pibar's engine is stopped");
   assert.equal(state.phase, "done");
   assert.equal(state.result.state, "valid");
-  assert.equal(state.result.mode, "none", "the mode field carries no claim: the caller reads the RESULT");
   assert.deepEqual(state.history.map((h) => h.phase),
     ["ed_loading", "ed_ready", "running", "ed_stopped", "done"],
     "the standalone phase walk — load, answer, stop: no em_stopped, no em_starting");
@@ -186,7 +183,7 @@ test("a run that never wrote finish is `failed` on the record, the engine is sto
   assert.equal(state.result.state, "none");
   assert.equal(served(), "", "the engine is stopped even on the failed run — the box is back to idle");
   assert.match(log, /re-ask is the remedy/);
-  assert.match(log, new RegExp(`RESULT  state=none mode=none`));
+  assert.match(log, new RegExp(`RESULT  state=none`));
 
   // The remedy: the box is idle, the request is terminal, and a fresh ask runs.
   const asked2 = await pibar(["ask", "--standalone"], { env: { PIBAR_MODELS_JSON: models } });

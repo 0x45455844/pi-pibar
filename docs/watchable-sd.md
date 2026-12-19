@@ -46,9 +46,9 @@ afterwards; a tool can argue with it while there is still something to argue
 with. Deadline stays the conductor's job either way: warn in-pane
 (`tmux display-message`) before it kills anything.
 
-**SM's return is driven by RESULT, not by how SD ended**: valid RESULT → new
-forward SM; none/invalid → relaunch the *parent* (`pi --session <id>`, id from
-the handoff front matter) — it wrote the task, it triages.
+**SM's comeback is always the *parent*** (`pi --session <id>`, id from
+the handoff front matter) — it wrote the task, it triages. The RESULT drives the
+MESSAGE, not the line: valid → read it; none/invalid → read the leg log.
 
 ## RESULT landing is not departure
 

@@ -1,5 +1,5 @@
 /**
- * the leg's failure modes, first half: dead ED, wrong weights, forwards and returns — and the RAM floor, now an observation.
+ * the leg's failure modes, first half: dead ED, wrong weights, the returns — and the RAM floor, now an observation.
  *
  * A shard of the conductor suite — see conductor-harness.mjs for the setup and the seams.
  */
@@ -129,37 +129,23 @@ test("the leg's argv is the profile's surface on the leg's model — never the p
   assert.notEqual(handoff, taskFile, "the pane still reads the body, not the checked handoff");
   assert.match(callsText(), new RegExp(`arg=Read ${handoff.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} and do the job it describes`));
 });
-test("a finished leg with a valid RESULT forwards a NEW session on the main leg", async () => {
-  const id = requestId((await pibar(["ask", "--mode", "forward"])).stdout);
+test("a finished leg with a valid RESULT returns the parent on the main leg", async () => {
+  const id = requestId((await pibar(["ask"])).stdout);
   paneSeq("pi", "zsh");
   assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
   const log = readLog(id);
   const state = readState(id);
 
-  assert.match(log, /RESULT  state=valid mode=forward findings=2 end=finished/);
+  assert.match(log, /RESULT  state=valid findings=2 end=finished/);
   assert.equal(state.result.state, "valid");
-  assert.equal(state.result.mode, "forward");
   assert.equal(state.result.findings, 2, "the two finding lines the fake delegate wrote");
   assert.match(state.result.verdict, /^VERDICT: safe to reintegrate/);
-  assert.equal(state.phase, "done", "a leg that produced nothing still ends with EM standing");
+  assert.equal(state.phase, "done", "the leg ended and the box is back on the main leg");
 
-  // The forward line is `pibar main`, not a frozen `pi --model`: the new session's
-  // provider and model are whatever the port is standing on when Enter is pressed.
-  assert.match(log, /RESUME  pibar main .*Read the delegate RESULT at/);
-  assert.match(callsText(), new RegExp(`send-keys -t pi:@1 -l pibar main .*Read the delegate RESULT at ${state.result.path}`));
-  // Forward opens a FRESH session — the message is the session's first prompt,
-  // not a resume's injected one; there is no parent sid to key a msg file on.
-  assert.equal(existsSync(join(home, "state", "return")), false,
-    "a forward leg writes no return-message file");
-  assert.equal(served(), EM, "the box is back on the main leg before a new session opens on it");
-});
-test("a finished leg returns the parent when the request did not ask to go forward", async () => {
-  const id = requestId((await pibar(["ask"])).stdout);
-  paneSeq("pi", "zsh");
-  assert.equal((await pibar(["run", id], { env: sdEnv() })).status, 0);
-  const state = readState(id);
-
-  assert.equal(state.result.state, "valid", "the RESULT is still good — the mode is the request's, not the file's");
-  assert.equal(state.result.mode, "return");
-  assert.match(readLog(id), /RESUME  pi --session sess-parent-1/);
+  // The comeback is the PARENT — the session that wrote the task — and the message
+  // rides the file: the bare resume keys it on the sid for pibar-return.js.
+  assert.match(log, /RESUME  pi --session sess-parent-1/);
+  assert.ok(existsSync(join(home, "state", "return", "msg.sess-parent-1")),
+    "the return message rides state/return/msg.<sid> for pibar-return.js");
+  assert.equal(served(), EM, "the box is back on the main leg before the parent resumes on it");
 });

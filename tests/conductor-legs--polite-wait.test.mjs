@@ -1,5 +1,5 @@
 /**
- * the leg's failure modes, first half: dead ED, wrong weights, forwards and returns — and the RAM floor, now an observation.
+ * the leg's failure modes, first half: dead ED, wrong weights, the returns — and the RAM floor, now an observation.
  *
  * A shard of the conductor suite — see conductor-harness.mjs for the setup and the seams.
  */
@@ -72,7 +72,7 @@ test("the engine waits for the departure: the restore comes after the pane walk,
   const log = readLog(id);
 
   assert.match(log, /the delegate's pi exited .* after its RESULT — the pane is a shell/);
-  assert.match(log, /RESULT  state=valid mode=return findings=2 end=finished/);
+  assert.match(log, /RESULT  state=valid findings=2 end=finished/);
   // The count IS the ordering: before the exit rule's engine stop — the first `stop`
   // after the leg's ED came up — the pane was queried exactly 5 times: sm_close's two
   // (pi, zsh) and the exit wait's three (pi, pi, zsh). A conductor that stopped the
@@ -104,7 +104,7 @@ test("a delegate that will not depart: the wait spends its bound and the swap pr
   assert.ok(elapsed >= 1000, `the wait spent its bound (${elapsed} ms) — a 1 s bound that returns instantly is no wait`);
   const log = readLog(id);
   assert.match(log, /the delegate is still standing 1s after its RESULT/);
-  assert.match(log, /RESULT  state=valid mode=return findings=2 end=finished/);
+  assert.match(log, /RESULT  state=valid findings=2 end=finished/);
   assert.equal(readState(id).sd.end, "finished");
   assert.equal(readState(id).phase, "done", "EM stands and the record is terminal — the box is not stranded");
   assert.equal(served(), EM, "EM is back on the main leg even under a standing delegate");

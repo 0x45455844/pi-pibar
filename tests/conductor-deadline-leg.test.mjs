@@ -32,7 +32,7 @@ test("a fractional deadline_s is the LEG timer's budget too, not only the guard'
 
   assert.equal(ran.status, 1, "the leg ate its budget — the fraction is budget");
   assert.match(log, /the leg's deadline \(1\.5s\) passed/);
-  assert.match(log, /RESULT  state=none mode=return findings=0 end=deadline/);
+  assert.match(log, /RESULT  state=none findings=0 end=deadline/);
   assert.equal(readState(id).phase, "failed");
   assert.equal(String(readState(id).sd.deadline_s), "1.5", "the record keeps the fraction");
   assert.equal(served(), EM, "and the box still comes back with EM");

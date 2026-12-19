@@ -60,11 +60,10 @@ Review the conductor in the repo named in the front matter.${extra ? ` ${extra}`
 const swapVerbs = () => verbs().filter((v) => ["up", "stop", "restart"].includes(v));
 
 
-test("a cacheless EM is refused `--mode return`, naming the forward arm", async () => {
-  // The cache decides the arms. A tier-1 EM (Strata) declares no cache that
-  // survives the swap, so `return` — which resumes the SM session on that cache —
-  // is refused here, before the record exists and before any probe. Forward is the
-  // arm this EM offers.
+test("a cacheless EM is not refused — the cold return is NAMED, a name not a gate", async () => {
+  // The cache names, it does not gate (ruling 20). A tier-1 EM (Strata) declares no
+  // cache that survives the swap, so its return is COLD — the ask says so at the
+  // keyboard and proceeds; the warm-return gate verdicts it after the fact.
   const modelsFile = join(root, "strata-models.json");
   const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
   writeFileSync(modelsFile, JSON.stringify({
@@ -78,24 +77,26 @@ test("a cacheless EM is refused `--mode return`, naming the forward arm", async 
     },
   }));
   serve(sessionEM);
-  const r = await pibar(["ask", "--mode", "return"], { env: {
+  const r = await pibar(["ask", "--dry-run"], { env: {
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,
     PIBAR_ED_PROVIDER: "Strata",
     PIBAR_ED_MODEL: "qwen3.8-27b-unsloth-ud-q6_k_xl",
   }});
-  assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert.match(r.stderr, /tier 1/);
-  assert.match(r.stderr, /no cache that survives the swap/);
-  assert.match(r.stderr, /--mode forward/);
-  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
-  assert.deepEqual(callsText().trim(), "", "a refused ask asked no engine verb");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /tier 1/);
+  assert.match(r.stdout, /no cache that survives the swap/);
+  assert.match(r.stdout, /the return is COLD/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a dry-run ask wrote a state file");
 });
-test("a cacheless EM's none leg is refused `--mode return` too — forward or none, not the cache arm", async () => {
-  // The none transition drives no verb and leaves EM standing, but the mode is the
-  // same question everywhere: return needs a cache that survives the swap, and a
-  // cacheless EM offers forward-only. The none leg is not an exception.
+test("a cacheless EM's none leg is named too — the name is not scoped to the transition", async () => {
+  // The none transition drives no verb and leaves EM standing, but the cache is the
+  // same question everywhere: a cacheless EM's return is cold, and the name fires on
+  // every non-standalone shape. The remote arm is testable on one machine through the
+  // documented seam (lib/leg.py: PIBAR_LOCAL_HOSTS says which host string names this
+  // box) — `localhost` verbatim is not `nowhere`, so the pair derives `none`, and the
+  // leg gate still reaches a local ED that answers.
   const modelsFile = join(root, "strata-models.json");
   const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
   writeFileSync(modelsFile, JSON.stringify({
@@ -107,23 +108,26 @@ test("a cacheless EM's none leg is refused `--mode return` too — forward or no
         models: [{ id: sessionEM, reasoning: true, input: ["text", "image"] }],
       },
       Splash2: {
-        baseUrl: "http://10.0.0.2:8100/v1",
+        baseUrl: `http://localhost:${port}/v1`,
         api: "openai-completions",
-        apiKey: "!$PIBAR_CTL/splash-ctl key --show 8100",
-        models: [{ id: "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL", reasoning: true, input: ["text", "image"] }],
+        apiKey: `!$PIBAR_CTL/splash-ctl key --show ${port}`,
+        models: [{ id: sessionEM, reasoning: true, input: ["text", "image"] }],
       },
     },
   }));
   serve(sessionEM);
-  const r = await pibar(["ask", "--mode", "return", "--ed-provider", "Splash2"], { env: {
+  const r = await pibar(["ask", "--dry-run"], { env: {
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,
-    PIBAR_ED_MODEL: "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL",
+    PIBAR_ED_PROVIDER: "Splash2",
+    PIBAR_ED_MODEL: sessionEM,
+    PIBAR_LOCAL_HOSTS: "nowhere",
   }});
-  assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert.match(r.stderr, /no cache that survives the swap/);
-  assert.deepEqual(readdirSync(join(home, "state")), [], "a refused ask wrote a state file");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /transition  none/);
+  assert.match(r.stdout, /no cache that survives the swap/);
+  assert.deepEqual(readdirSync(join(home, "state")), [], "a dry-run ask wrote a state file");
 });
 test("a tier-0 EM is refused at ask for a verb-needing transition, naming the verbs it cannot shell", async () => {
   // The owner moved: OMLX stepped up to the tier its shim earns, and the arm that
@@ -149,8 +153,8 @@ test("the step-up — OMLX resolves at the censused tier and the round shells om
   // from the dynamic rung (in-process 16.3 s loses) — so the fixture declares the tier
   // the shim earns, and this round pins the loop DRIVING it: the stop leg's verbs and
   // the exit rule's restart, asserted on the fake ctl's recorded argv, not on the prose
-  // of a log line. Tier 1 declares no cache that survives the swap, so the arm is
-  // `--mode forward` (the cache decides the arms).
+  // of a log line. Tier 1 declares no cache that survives the swap — the ask NAMES
+  // the cold return and proceeds (a name, not a gate).
   const omlxEM = "Qwen3.8-27B-oQ6e-fp16-mtp";
   const modelsFile = join(root, "omlx-models.json");
   writeFileSync(modelsFile, JSON.stringify({
@@ -164,7 +168,7 @@ test("the step-up — OMLX resolves at the censused tier and the round shells om
     },
   }));
   serve(omlxEM);
-  const asked = await pibar(["ask", "--mode", "forward"], { env: {
+  const asked = await pibar(["ask"], { env: {
     PI_PROVIDER: "OMLX",
     PI_MODEL: omlxEM,
     PIBAR_MODELS_JSON: modelsFile,
@@ -239,7 +243,7 @@ test("SPLASH_CMD is NOT exported for a non-splash family", async () => {
     },
   }));
   serve(sessionEM);
-  const asked = await pibar(["ask", "--mode", "forward"], { env: {
+  const asked = await pibar(["ask"], { env: {
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,

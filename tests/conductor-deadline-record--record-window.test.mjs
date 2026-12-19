@@ -42,11 +42,7 @@ test("the leg's deadline is the REQUEST's: the profile declares it, the call may
   });
   assert.match(guard.stdout, /guard up \(lease ttl \d+s, backstop 9900s from the leg start; from here until it has one\)/);
 });
-test("only the reviewer may go forward, and an unconfigured role is refused before anything stops", async () => {
-  const worker = await pibar(["ask", "--role", "worker", "--mode", "forward"]);
-  assert.equal(worker.status, 2, worker.stdout + worker.stderr);
-  assert.match(worker.stderr, /only the reviewer may go forward/);
-
+test("an unconfigured role is refused before anything stops", async () => {
   const ghost = await pibar(["ask", "--role", "ghost"]);
   assert.equal(ghost.status, 8, ghost.stdout + ghost.stderr);
   assert.match(ghost.stdout, /PRECHECK FAIL  profile\.py: no profile for role 'ghost'/);

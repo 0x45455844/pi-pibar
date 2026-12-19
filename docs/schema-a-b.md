@@ -1,12 +1,11 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 73 / 4.2 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 72 / 4.2 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Schema A and Schema B — which engine serves which leg
 
-**Forward-only is the shape.** SM1 implements, writes the handoff, ends. ED
-starts; SD reads the task, reviews, writes RESULT, ends. ED stops; SM2 starts
-fresh from the handoff. No session returns, so there is no parent re-prefill and
-no return/forward dial — see `return-vs-forward.md`.
+**The parent resumes — the shape.** SM1 implements, writes the handoff, ends. ED
+starts; SD reads the task, reviews, writes RESULT, ends. ED stops; SM1 resumes
+from its handoff — the bare `pi --session <id>`, see `return.md`.
 
 | leg | **A: strata ↔ splash** | **B: splash ↔ splash** |
 |---|---|---|

@@ -155,7 +155,7 @@ test("a restart round driven off the session-driven EM shells the session family
     },
   }));
   serve(sessionEM);
-  const asked = await pibar(["ask", "--mode", "forward"], { env: {
+  const asked = await pibar(["ask"], { env: {
     PI_PROVIDER: "Strata",
     PI_MODEL: sessionEM,
     PIBAR_MODELS_JSON: modelsFile,

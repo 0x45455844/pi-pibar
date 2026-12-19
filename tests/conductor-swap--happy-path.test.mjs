@@ -44,7 +44,7 @@ test("the swap walks every phase, prints both acceptance lines, and hands EM bac
   // Nothing launched in this case (no FAKE_TMUX_EXEC), so the honest answer is a leg that
   // never started — and the swap still ends with EM on the main leg and the parent resumed.
   assert.match(callsText(), new RegExp(`tmux send-keys -t pi:@1 -l sh .*launch/${id}\\.sh`));
-  assert.match(log, /RESULT  state=none mode=return findings=0 end=never_started/);
+  assert.match(log, /RESULT  state=none findings=0 end=never_started/);
   for (const key of ["em_stop_s", "ram_settle_s", "ed_ready_s", "delegate_wall_s", "em_ready_s"]) {
     assert.notEqual(state.timing[key], undefined, `timing.${key} was never recorded`);
   }
