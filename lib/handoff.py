@@ -729,7 +729,7 @@ commits named in the front matter, and the gate ran before the send.
 - A rule with two implementations drifts, and the drift stays invisible until a run is
   decided differently on the two sides of the swap. The precedent is `lib/result.py:1`,
   whose own docstring says so, and `bin/pibar:1` is the second hand that asks it.
-- Shape, never a count: `tests/result-shape.test.mjs:60` pins that a RESULT with zero
+- Shape, never a count: `tests/result-shape.test.mjs:70` pins that a RESULT with zero
   findings is a clean review, and a minimum count is a cap wearing the other sign.
 
 ## 3. JOB
