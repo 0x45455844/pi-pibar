@@ -233,8 +233,8 @@ test("the reviewer's shape is declared in the profile, and the home does not mov
 test("every declared role names a shape program that answers describe, example and check", () => {
   // The seam pin, role by role: a role is declared by naming a program, and that
   // program owns its own documentation — its example must pass its own checker, and
-  // both documented texts must exist. Today that is the reviewer alone; the day the
-  // worker/scout/tester/oracle profiles land, they join this same loop.
+  // both documented texts must exist. All five roles join this same loop — a new
+  // profile inherits the pin the day it is declared.
   const sd = join(REPO, "profiles", "sd.json");
   const profilePy = join(REPO, "lib", "profile.py");
   const roles = spawnSync(PY, [profilePy, "roles", "--file", sd], { encoding: "utf8" });
@@ -251,4 +251,19 @@ test("every declared role names a shape program that answers describe, example a
     const r = spawnSync(PY, [program, "check", "-"], { input: docs.example, encoding: "utf8" });
     assert.equal(r.status, 0, `${role}: its own example fails its own checker — ${r.stderr}`);
   }
+});
+
+test("handoff-protocol.md's table names every sd.json role — and no other", () => {
+  // The table is the doc's map of the shapes; sd.json is the machine's. A role the
+  // doc never wrote is a shape nobody reads about; a doc row for no declared role
+  // guards nobody — the same stale-key rule the repeat map's own test applies.
+  const doc = readFileSync(join(REPO, "docs", "handoff-protocol.md"), "utf8");
+  const section = (doc.split("## Per-role RESULT shape")[1] ?? "").split("\n## ")[0];
+  assert.ok(section, "handoff-protocol.md has no per-role RESULT shape section");
+  const table = [...section.matchAll(/^\|\s*([a-z]+)\s*\|/gm)]
+    .map((m) => m[1]).filter((r) => r !== "role");
+  const sd = JSON.parse(readFileSync(join(REPO, "profiles", "sd.json"), "utf8"));
+  const declared = Object.keys(sd.profiles).filter((n) => sd.profiles[n]);
+  assert.deepEqual([...table].sort(), [...declared].sort(),
+    "the table and sd.json name different role sets");
 });

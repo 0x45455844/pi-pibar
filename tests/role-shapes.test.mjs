@@ -94,3 +94,57 @@ test("the scout's shape: every claim a location, the gap its own line", () => {
     "## Group\nAuth:\nlib/auth.py:42 the middleware\nnot found: nothing else\nVERDICT: settled");
   assert.equal(headers.status, 0, headers.stderr);
 });
+
+// ------------------------------------------------------------------- tester
+
+test("the tester's shape: scenarios observed, and the verdict is a word the parent branches on", () => {
+  const clean = run("shape_tester.py",
+    "scenario: the seam resolves the shape -> the launch line names lib/result.py\n"
+    + "scenario: an old record -> the leg defaults, byte-identical\nVERDICT: pass — all three paths hold");
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.stdout.trim().split("\x1f")[1], "2", "two scenarios exercised");
+
+  // The verdict word IS the interface: a reviewer's verdict on a tester leg is a
+  // refusal, not a pass wearing another role's words.
+  const wrongWord = run("shape_tester.py",
+    "scenario: x -> y\nVERDICT: safe to reintegrate");
+  assert.equal(wrongWord.status, 1);
+  assert.match(wrongWord.stderr, /pass, fail, or blocked/);
+
+  const blocked = run("shape_tester.py", "scenario: x -> y\nVERDICT: blocked — the environment cannot run it");
+  assert.equal(blocked.status, 0, blocked.stderr);
+
+  const noScenario = run("shape_tester.py", "the feature works, I checked\nVERDICT: pass");
+  assert.equal(noScenario.status, 1);
+  assert.match(noScenario.stderr, /no `scenario:` line/);
+
+  const emptyTag = run("shape_tester.py", "scenario:\nVERDICT: pass");
+  assert.equal(emptyTag.status, 1);
+  assert.match(emptyTag.stderr, /exercised AND/);
+});
+
+// ------------------------------------------------------------------- oracle
+
+test("the oracle's shape: a reason for the recommendation and a measurement that would flip it", () => {
+  const clean = run("shape_oracle.py",
+    "reason: the record is the artifact both hands read\n"
+    + "flip: a shapeless role would fail at the boundary instead of at ask\n"
+    + "VERDICT: ship the seam with the conductor's default");
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.stdout.trim().split("\x1f")[1], "1", "one reason");
+
+  // An opinion no measurement could change is not advice — the flip is the grammar's
+  // point, not a garnish.
+  const noFlip = run("shape_oracle.py", "reason: x\nVERDICT: y");
+  assert.equal(noFlip.status, 1);
+  assert.match(noFlip.stderr, /no `flip:` line/);
+
+  const noReason = run("shape_oracle.py", "flip: x\nVERDICT: y");
+  assert.equal(noReason.status, 1);
+  assert.match(noReason.stderr, /no `reason:` line/);
+
+  const emptyTags = run("shape_oracle.py", "reason:\nflip:\nVERDICT: y");
+  assert.equal(emptyTags.status, 1);
+  assert.match(emptyTags.stderr, /carries the reason/);
+  assert.match(emptyTags.stderr, /carries the measurement/);
+});

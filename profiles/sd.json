@@ -33,6 +33,26 @@
       "extensions": [],
       "skills": [],
       "prompt": "scout.md"
+    },
+    "tester": {
+      "description": "Exercise a feature's real behavior and report evidence",
+      "thinking": "medium",
+      "deadlineMs": 9000000,
+      "shape": "../lib/shape_tester.py",
+      "tools": ["read", "grep", "find", "ls", "bash"],
+      "extensions": [],
+      "skills": [],
+      "prompt": "tester.md"
+    },
+    "oracle": {
+      "description": "Challenge assumptions and advise on material decisions",
+      "thinking": "medium",
+      "deadlineMs": 3600000,
+      "shape": "../lib/shape_oracle.py",
+      "tools": ["read", "grep", "find", "ls"],
+      "extensions": [],
+      "skills": [],
+      "prompt": "oracle.md"
     }
   }
 }

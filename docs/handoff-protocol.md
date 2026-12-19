@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 95 / 5.2 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 97 / 5.4 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The handoff as a protocol
 
@@ -73,12 +73,14 @@ never inferred afterwards.
 | reviewer | **every** finding, one line each: tier + `file:line` + what breaks + the fix; one verdict line |
 | worker | files touched, gate command + result, every finding at every tier |
 | scout | claims with a source each, and what was not found |
+| tester | scenarios exercised, each with its observed result; verdict one of pass / fail / blocked |
+| oracle | a recommendation as the verdict, a reason for it, and the measurement that would flip it |
 
 The four tiers (`blocker`, `major`, `minor`, `trivial`) and what each means are
 `profiles/reviewer.md`'s — this table names the **shape**, not the definition. The
-conductor's `finish` validator checks the shape (a tier tag and a `file:line` per finding,
-one verdict line) and never a count: a count is a cap, and a cap is what drops the finding
-that round 2 would have fixed.
+conductor's `finish` validator checks the ROLE's shape — each row's grammar lives in
+that role's shape program, named by `profiles/sd.json` — and never a count: a count is
+a cap, and a cap is what drops the finding that round 2 would have fixed.
 
 The conductor **validates the shape** before it tears ED down. A run that
 returns prose with no verdict is a failed run, and catching that at the protocol
