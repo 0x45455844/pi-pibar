@@ -1,0 +1,4 @@
+{
+  "_readme": "Schema example — copy to the agent dir (PI_CODING_AGENT_DIR, else ~/.pi/agent) as delegate-repeat.json and edit. One line per delegate role: {\"warn\": N, \"stop\": M} — N IDENTICAL calls in a row (same tool, same arguments) warns and the call still runs, the warning riding in its result; M refuses, with a reason that tells the child to write its report instead of calling again. Both numbers sit ABOVE the measured ceiling on legitimate repetition. Keys starting with _ are never role names. Mechanism, the measurement, and the escalate-past-a-refused-call rule: delegate-repeat-guard.ts beside this file.",
+  "reviewer": { "warn": 3, "stop": 5 }
+}

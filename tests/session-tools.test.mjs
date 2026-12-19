@@ -63,11 +63,11 @@ const user = (text) => JSON.stringify({ type: "message", message: { role: "user"
 const assistant = (usage, stopReason = "toolUse") => JSON.stringify({
   type: "message", message: { role: "assistant", content: [], usage, stopReason },
 });
-const RETURN = "Read the delegate RESULT at /Users/dykzei/Library/Application Support/pibar/result/r-1.md and continue from it — it answers the task that was sent.";
+const RETURN = "Read the delegate RESULT at /repo/pibar/result/r-1.md and continue from it — it answers the task that was sent.";
 const NO_RESULT = "The delegate leg left no RESULT (end=never_started state=none) — read the leg log and decide what to do next.";
 // The conductor's one brief sentence on both rungs (sd_line's brief_msg); the handoff path
 // between "Read" and the mark moves per request, the closing sentence does not.
-const BRIEF = (n) => `Read /Users/dykzei/Library/Application Support/pibar/handoff/r-${n}.md and do the job it describes. Call finish with the RESULT when it is done.`;
+const BRIEF = (n) => `Read /repo/pibar/handoff/r-${n}.md and do the job it describes. Call finish with the RESULT when it is done.`;
 
 const fixture = (name, lines) => {
   const path = join(dir(), name);

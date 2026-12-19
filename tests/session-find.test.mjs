@@ -58,7 +58,7 @@ const session = (root, subdir, fname, { id, name, mtime } = {}) => {
   if (id !== undefined) {
     lines.push(JSON.stringify({
       type: "session", version: 3, id,
-      timestamp: "2026-12-14T00:00:00.000Z", cwd: "/Users/dykzei/repo",
+      timestamp: "2026-12-14T00:00:00.000Z", cwd: "/repo",
     }));
   }
   if (name !== undefined) {
@@ -79,7 +79,7 @@ const UUID_B = "01a26abc-d1e9-7478-b295-ba81eb9890b6";
 
 test("the name the launch line gave is the key; the header's id is the answer", () => {
   const root = dir();
-  const path = session(root, "--Users-dykzei-repo--", `2026-12-14T00-00-00Z_${UUID_A}.jsonl`,
+  const path = session(root, "--repo--", `2026-12-14T00-00-00Z_${UUID_A}.jsonl`,
     { id: UUID_A, name: "pibar-r-2026-12-14-000000" });
   const r = run(["find-session", "--root", root, "--name", "pibar-r-2026-12-14-000000"]);
   assert.equal(r.status, 0, r.stderr);
