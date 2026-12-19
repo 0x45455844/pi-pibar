@@ -1805,15 +1805,15 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # return value travels through stdout would swallow its own error message.
   local id="$1" provider prof role brief
   SD_LINE=""
-  # One read for the six things the launch line is made of. All six are read before
+  # One read for the seven things the launch line is made of. All seven are read before
   # the function's first write to anything, and none is written by this function —
   # the line, the message file and the script are built from one moment's record.
   st_multi engine.ed.provider request.role request.temp request.handoff_file \
-           request.sd_session request.repo || return 1
+           request.sd_session request.repo request.shape || return 1
   provider="${ST_V[0]}"
   [ -n "$provider" ] || provider="$PROVIDER"
   role="${ST_V[1]}"
-  local l_temp="${ST_V[2]}" l_brief="${ST_V[3]}" l_chain="${ST_V[4]}" l_repo="${ST_V[5]}"
+  local l_temp="${ST_V[2]}" l_brief="${ST_V[3]}" l_chain="${ST_V[4]}" l_repo="${ST_V[5]}" l_shape="${ST_V[6]}"
   # `finish` is added to the profile's tool list because --tools is an ALLOWLIST: a
   # profile that does not name it would launch a leg with no way to end itself.
   prof=$("$PY" "$LIB/profile.py" argv --file "$DELEGATOR" --role "$role" \
@@ -1852,9 +1852,12 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # for pibar-return.js. The format's slots are the five vars AND the
   # command: `env A B C D E pi …` — the last %s is pi, not a var.
   local env_fmt='env %s %s %s %s %s %s'
+  # A record from before the shape seam carries no request.shape: the reviewer's
+  # program is the default, so an old record's leg is byte-identical to the hardcode.
+  [ -n "$l_shape" ] || l_shape="$LIB/result.py"
   local env_args=(
     "$(q "PIBAR_RESULT=$RESULT_FILE")"
-    "$(q "PIBAR_RESULT_CHECK=$LIB/result.py")"
+    "$(q "PIBAR_RESULT_CHECK=$l_shape")"
     "$(q "PIBAR_PY=$PY")"
     "$(q "TMPDIR=$sd_tmp")"
     "$(q "PIBAR_HOME=$HOME_DIR")"
@@ -2129,12 +2132,17 @@ sd_watch() { # the pane target, the µs epoch the leg must end by
 }
 
 sd_fork() { # what the leg left behind, into the record, and the mode the exit rule prints
-  local out="" verdict="" n=0 state=none reason="" err="$HOME_DIR/result-shape.err" mode=return
+  local out="" verdict="" n=0 state=none reason="" err="$HOME_DIR/result-shape.err" mode=return shape
+  # The SAME program the tool asked in turn, read back from THIS record: the launch
+  # resolved the role's shape once (request.shape) and stamped it, so the two hands
+  # cannot drift onto two rules. A record from before the seam carries no shape —
+  # the reviewer's program is the default, byte-identical to the hardcode.
+  shape=$(st request.shape)
+  [ -n "$shape" ] || shape="$LIB/result.py"
   if [ -s "$RESULT_FILE" ]; then
-    # The SAME program the tool asked in turn. A file a hand typed never passed through
-    # `finish`, and forwarding a fresh SM onto it unchecked is the failure the fork
-    # exists to catch.
-    if out=$("$PY" "$LIB/result.py" check "$RESULT_FILE" 2>"$err"); then
+    # A file a hand typed never passed through `finish`, and forwarding a fresh SM
+    # onto it unchecked is the failure the fork exists to catch.
+    if out=$("$PY" "$shape" check "$RESULT_FILE" 2>"$err"); then
       IFS=$'\x1f' read -r verdict n <<<"$out"
       state=valid
     else
@@ -4410,11 +4418,26 @@ cmd_ask() {
     return 0
   fi
 
+  # THE SHAPE RULE IS THE ROLE'S, RESOLVED ONCE HERE: `request.shape` is stamped into
+  # the record, the launch line carries it into the leg's env, and the boundary
+  # re-check reads it back — the one-read doctrine of request.handoff_file applied to
+  # the rule instead of the brief, so the in-turn check and the boundary check cannot
+  # drift onto two programs. Declared-but-gone dies in profile.py HERE, before
+  # anything stops; undeclared defaults to the reviewer's program, byte-identical to
+  # the hardcode this replaces.
+  local shape
+  shape=$("$PY" "$LIB/profile.py" shape --file "$DELEGATOR" --role "$role" 2>&1) || {
+    log "$shape"
+    return 2
+  }
+  [ -n "$shape" ] || shape="$LIB/result.py"
+
   "$PY" "$LIB/state.py" new "$STATE_FILE" \
     "request.id=$ID" "request.role=$role" "request.repo=$repo" "request.task_file=$task" \
     "request.handoff_file=$handoff" \
     "request.sd_session=$sd_session" "request.sd_session_file=$sd_session_file" \
     "request.deadline_s=$deadline" "request.temp=$temp" "request.attempts_max=$ATTEMPTS_MAX" "request.mode=$mode" \
+    "request.shape=$shape" \
     ${no_measure:+request.no_measure=1} \
     ${mrecord[@]+"${mrecord[@]}"} \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \

@@ -4,6 +4,7 @@
       "description": "Fresh-context correctness and maintainability review",
       "thinking": "medium",
       "deadlineMs": 9000000,
+      "shape": "../lib/result.py",
       "tools": ["read", "grep", "find", "ls", "bash"],
       "extensions": [
         "../extensions/session-runaway-guard.ts",

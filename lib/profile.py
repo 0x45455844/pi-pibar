@@ -31,6 +31,7 @@ argv is the bug, not the feature.
 Usage:
   profile.py argv     --role R [--file P] [--extra-tool T] [--extra-extension P]  pi args, shell-quoted
   profile.py deadline --role R [--file P]                                        seconds, or empty
+  profile.py shape    --role R [--file P]                                        the role's shape program, resolved; empty when undeclared
   profile.py roles    [--file P]                                                 one per line
 
 `argv` prints ONE line of shell-quoted tokens, because its caller is a shell script
@@ -137,6 +138,24 @@ def main(argv):
             die(f"unknown argument {rest[0]!r}")
         ms = prof.get("deadlineMs")
         print(int(ms / 1000) if isinstance(ms, (int, float)) and ms > 0 else "")
+        return 0
+
+    if cmd == "shape":
+        # The RESULT rule is the ROLE's: the profile names the program that owns its
+        # shape, resolved like every other profile path. Empty when the profile
+        # declares none — the conductor's default (the reviewer's program) is the
+        # conductor's to apply, not this reporter's to invent. Declared-but-gone
+        # dies HERE, so `ask` refuses before anything stops — the prompt file's rule.
+        if rest:
+            die(f"unknown argument {rest[0]!r}")
+        shape = prof.get("shape")
+        if not shape:
+            print("")
+            return 0
+        path = resolve_path(shape, base)
+        if not os.path.isfile(path):
+            die(f"role {role!r} names a shape program that does not exist: {path}")
+        print(path)
         return 0
 
     if cmd == "tools":

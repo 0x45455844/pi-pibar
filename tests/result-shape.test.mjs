@@ -9,12 +9,12 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 
-import pibarFinish, { EXAMPLE, checkShape } from "../extensions/pibar-finish.js";
+import pibarFinish, { checkShape, shapeDocs } from "../extensions/pibar-finish.js";
 
 const REPO = resolve(import.meta.dirname, "..");
 const CHECKER = join(REPO, "lib", "result.py");
@@ -26,6 +26,10 @@ let env;
 before(() => {
   root = mkdtempSync(join(tmpdir(), "pibar-result-"));
   env = { ...process.env, PIBAR_RESULT_CHECK: CHECKER, PIBAR_PY: PY };
+  // The registration-time read: finish asks the shape program for its describe and
+  // example AT LOAD, so every load() in this suite runs against the declared checker.
+  process.env.PIBAR_RESULT_CHECK = CHECKER;
+  process.env.PIBAR_PY = PY;
 });
 
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -114,12 +118,14 @@ test("the shape is read on the tier tag, not on the decoration around it", () =>
 // ------------------------------------------------- one rule, two hands asking it
 
 test("the example the tool shows the delegate is a RESULT the conductor accepts", () => {
-  // The tool's own documented sample, run through the CONDUCTOR'S checker. A sample the
-  // checker would reject is a tool that refuses the shape it tells the model to write,
-  // and the delegate spends its warm turns discovering that.
-  const r = check(EXAMPLE);
+  // The sample the shape program documents, run back through that same program: a
+  // sample the checker would reject is a tool that refuses the shape it tells the
+  // model to write, and the delegate spends its warm turns discovering that.
+  const docs = shapeDocs();
+  assert.ok(docs.ok, docs.reasons.join("; "));
+  const r = check(docs.example);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim().split("\x1f")[1], "3", "three finding lines in the sample");
+  assert.equal(r.stdout.trim().split("\x1f")[1], "4", "four finding lines in the sample");
 });
 
 // -------------------------------------------------------------- the finish tool
@@ -150,15 +156,17 @@ test("finish refuses a verdict-less RESULT and writes nothing — while ED is wa
 
 test("finish writes the RESULT the shape holds, then closes the session", async () => {
   const target = join(root, "result-good", "r-1.md");
+  const docs = shapeDocs();
+  assert.ok(docs.ok, docs.reasons.join("; "));
   const tool = load();
   let shutdowns = 0;
   await withEnv({ ...env, PIBAR_RESULT: target }, async () => {
-    const result = await tool.execute("t1", { result: EXAMPLE }, undefined, undefined,
+    const result = await tool.execute("t1", { result: docs.example }, undefined, undefined,
       { shutdown: () => { shutdowns += 1; } });
     assert.ok(!result.isError, result.content[0].text);
-    assert.equal(result.details.findings, 3);
+    assert.equal(result.details.findings, 4);
     assert.match(result.details.verdict, /^VERDICT:/);
-    assert.equal(readFileSync(target, "utf8").trim(), EXAMPLE);
+    assert.equal(readFileSync(target, "utf8").trim(), docs.example);
     assert.equal(shutdowns, 1, "the leg ends when the RESULT lands — the pane goes back to a shell");
     assert.equal(existsSync(`${target}.writing-${process.pid}`), false, "the temp file was renamed, not left");
   });
@@ -166,17 +174,19 @@ test("finish writes the RESULT the shape holds, then closes the session", async 
 
 test("finish refuses a second RESULT, and refuses to guess where to write", async () => {
   const target = join(root, "result-once.md");
+  const docs = shapeDocs();
+  assert.ok(docs.ok, docs.reasons.join("; "));
   const tool = load();
   await withEnv({ ...env, PIBAR_RESULT: target }, async () => {
-    const first = await tool.execute("t1", { result: EXAMPLE }, undefined, undefined, { shutdown() {} });
+    const first = await tool.execute("t1", { result: docs.example }, undefined, undefined, { shutdown() {} });
     assert.ok(!first.isError);
-    const second = await tool.execute("t2", { result: EXAMPLE }, undefined, undefined, { shutdown() {} });
+    const second = await tool.execute("t2", { result: docs.example }, undefined, undefined, { shutdown() {} });
     assert.equal(second.isError, true, "one RESULT per leg — a re-run is a new request, not an overwrite");
     assert.match(second.content[0].text, /already exists/);
   });
 
   await withEnv({ ...env, PIBAR_RESULT: undefined }, async () => {
-    const stray = await tool.execute("t3", { result: EXAMPLE }, undefined, undefined, { shutdown() {} });
+    const stray = await tool.execute("t3", { result: docs.example }, undefined, undefined, { shutdown() {} });
     assert.equal(stray.isError, true, "a session not launched as a leg has nowhere to finish into");
     assert.match(stray.content[0].text, /PIBAR_RESULT is unset/);
   });
@@ -184,12 +194,61 @@ test("finish refuses a second RESULT, and refuses to guess where to write", asyn
 
 test("finish fails CLOSED: no checker path means no RESULT", async () => {
   const target = join(root, "result-nochecker.md");
+  const docs = shapeDocs();
+  assert.ok(docs.ok, docs.reasons.join("; "));
   const tool = load();
   await withEnv({ PIBAR_RESULT: target, PIBAR_RESULT_CHECK: undefined, PIBAR_PY: env.PIBAR_PY }, async () => {
-    const result = await tool.execute("t1", { result: EXAMPLE }, undefined, undefined, { shutdown() {} });
+    const result = await tool.execute("t1", { result: docs.example }, undefined, undefined, { shutdown() {} });
     assert.equal(result.isError, true);
     assert.equal(existsSync(target), false,
       "a shape nobody checked is never forwarded to a fresh SM, whatever the text looks like");
   });
   assert.equal(checkShape("VERDICT: x", {}).ok, false, "checkShape names the missing checker");
+});
+
+// ------------------------------------------------------------------- the seam
+
+test("the extension carries no shape of its own — no hardcoded sample, no hardcoded description", () => {
+  // The two-implementation drift this seam kills: a VERDICT sample or a shape
+  // description baked into the extension is a second copy of the rule, and the day
+  // the two disagree the delegate is shown one shape and accepted on another.
+  const src = readFileSync(join(REPO, "extensions", "pibar-finish.js"), "utf8");
+  assert.ok(!/VERDICT:\s+safe to reintegrate/.test(src),
+    "a VERDICT sample is hardcoded in the extension — the shape program owns the example");
+  assert.ok(!/export const EXAMPLE/.test(src),
+    "the EXAMPLE const is back — the documented texts come from the shape program");
+  assert.ok(!/blocker \| lib\/state\.py/.test(src),
+    "a finding sample is hardcoded in the extension — the shape program owns the example");
+});
+
+test("the reviewer's shape is declared in the profile, and the home does not move", () => {
+  const r = spawnSync(PY, [join(REPO, "lib", "profile.py"), "shape",
+                           "--file", join(REPO, "profiles", "sd.json"), "--role", "reviewer"],
+                      { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(realpathSync(r.stdout.trim()), realpathSync(CHECKER),
+    "the reviewer's declared shape is not lib/result.py — the program that has always owned the review contract");
+});
+
+test("every declared role names a shape program that answers describe, example and check", () => {
+  // The seam pin, role by role: a role is declared by naming a program, and that
+  // program owns its own documentation — its example must pass its own checker, and
+  // both documented texts must exist. Today that is the reviewer alone; the day the
+  // worker/scout/tester/oracle profiles land, they join this same loop.
+  const sd = join(REPO, "profiles", "sd.json");
+  const profilePy = join(REPO, "lib", "profile.py");
+  const roles = spawnSync(PY, [profilePy, "roles", "--file", sd], { encoding: "utf8" });
+  assert.equal(roles.status, 0, roles.stderr);
+  const names = roles.stdout.trim().split("\n").filter(Boolean);
+  assert.ok(names.length > 0, "sd.json declares no roles");
+  for (const role of names) {
+    const shape = spawnSync(PY, [profilePy, "shape", "--file", sd, "--role", role], { encoding: "utf8" });
+    assert.equal(shape.status, 0, `${role}: ${shape.stderr}`);
+    const program = shape.stdout.trim();
+    assert.ok(program, `${role} declares no shape program`);
+    const docs = shapeDocs({ PIBAR_RESULT_CHECK: program, PIBAR_PY: PY });
+    assert.ok(docs.ok, `${role}: ${docs.reasons.join("; ")}`);
+    const r = spawnSync(PY, [program, "check", "-"], { input: docs.example, encoding: "utf8" });
+    assert.equal(r.status, 0, `${role}: its own example fails its own checker — ${r.stderr}`);
+  }
 });

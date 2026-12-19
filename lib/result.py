@@ -21,6 +21,11 @@ Usage:
   result.py check FILE            check a file
   result.py check -               check stdin
   result.py example               print the example the extension documents
+  result.py describe              print the shape description the extension documents
+
+The extension asks `describe` and `example` at registration, so the shape the
+delegate is SHOWN and the shape this file CHECKS are one text — the
+two-implementation defect class one level up from `check`'s two callers.
 
 Exit 0 and `verdict<US>findings` on stdout when the shape holds; exit 1 and one
 reason per line on stderr when it does not.
@@ -98,6 +103,8 @@ def main(argv):
     cmd = argv[1]
     if cmd == "example":
         return example(argv[2:])
+    if cmd == "describe":
+        return describe(argv[2:])
     if cmd != "check" or len(argv) < 3:
         print(f"result.py: unknown command {cmd!r}", file=sys.stderr)
         return 2
@@ -108,6 +115,19 @@ def main(argv):
     if not ok:
         return 1
     print(f"{verdict}{US}{findings}")
+    return 0
+
+
+def describe(_argv):
+    # The description lives HERE for the same reason the example does: the text the
+    # delegate is shown and the rule this file checks are pinned against each other
+    # by a test, not by two people agreeing.
+    print("""The RESULT is the whole answer the main session will read, in this shape:
+- one line per finding, at every tier you can support: `tier | file:line | what breaks | the fix`,
+  tier one of blocker, major, minor, trivial. Nothing dropped for being small; nothing invented
+  to fill a number — a review with nothing wrong in it is a RESULT with no finding lines.
+- optional `noted:` lines for observations that are not defects.
+- exactly one line starting `VERDICT:` — safe to reintegrate, or the one thing that must happen first.""")
     return 0
 
 

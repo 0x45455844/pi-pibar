@@ -101,7 +101,7 @@ test("no shipped profile names an absolute path", () => {
   // box that pulls this repo would have to edit the file to restore its own.
   for (const [role, prof] of Object.entries(sd?.profiles ?? {})) {
     if (!prof) continue;
-    const named = ["prompt", ...(prof.extensions ?? []).map(() => "extensions")];
+    const named = ["prompt", "shape", ...(prof.extensions ?? []).map(() => "extensions")];
     for (const key of named) {
       for (const v of key === "extensions" ? prof.extensions : [prof[key]]) {
         if (v === undefined) continue;
