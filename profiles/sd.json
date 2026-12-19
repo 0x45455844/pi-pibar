@@ -13,6 +13,26 @@
       ],
       "skills": [],
       "prompt": "reviewer.md"
+    },
+    "worker": {
+      "description": "Implement one clearly bounded task",
+      "thinking": "medium",
+      "deadlineMs": 9000000,
+      "shape": "../lib/shape_worker.py",
+      "tools": ["read", "grep", "find", "ls", "bash", "edit", "write"],
+      "extensions": [],
+      "skills": [],
+      "prompt": "worker.md"
+    },
+    "scout": {
+      "description": "Fast codebase reconnaissance, read-only",
+      "thinking": "low",
+      "deadlineMs": 1800000,
+      "shape": "../lib/shape_scout.py",
+      "tools": ["read", "grep", "find", "ls"],
+      "extensions": [],
+      "skills": [],
+      "prompt": "scout.md"
     }
   }
 }
