@@ -23,15 +23,17 @@ test("an exported CONV_CACHE_MIB is scrubbed from the leg's ctl verbs — the co
   assert.equal(served(emPort), EM, "the scrub broke the leg instead of the export");
 
   const calls = callsText();
-  const ups = calls.split("\n").filter((line) => line.startsWith("cmd=up "));
-  assert.ok(ups.length >= 2, `the leg issued ${ups.length} up verbs — expected the ED boot and the EM restore`);
-  for (const line of ups) {
+  const boots = calls.split("\n").filter((line) => /^cmd=(up|restart) /.test(line));
+  assert.ok(boots.length >= 2, `the leg issued ${boots.length} boot verbs — expected the ED boot and the EM restore`);
+  for (const line of boots) {
     assert.match(line, /CONV_CACHE_MIB=$/,
       `a stray CONV_CACHE_MIB export reached the boot verb — the run config's stamped value is now overridden by whoever's shell leaked:\n${line}`);
   }
   // The read-only probes (status/key) and the stop verb run unscrubbed by design:
   // a knob is only dangerous where it is APPLIED, and only boot verbs apply it.
-  // The pin above is therefore exactly the verbs that matter, no wider.
+  // The pin above covers the boot verbs THIS flow issues — up and restart share
+  // the $SCRUB loop in bin/pibar, but a plain pair leg boots no restart, so a
+  // restart-only regression needs a flow that issues one to be caught here.
   assert.match(calls, /CONV_CACHE_MIB=999/,
     "the export did not even reach the conductor's shell — the test would pass without the scrub");
 });
