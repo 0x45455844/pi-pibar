@@ -905,7 +905,9 @@ use_recorded_models() { # reads the open request; no-op when it names no model
 }
 
 # The session engine's family and tier, resolved from engines.json — the one answer
-# every EM-side verb derives from. The record's own pin beats the file; the file
+# every EM-side verb derives from. The tier is the PAIR's when the EM's model is
+# named — engines.py answers a model nobody moved with the provider's own tier, the
+# same reading the ED side and the chain gate take. The record's own pin beats the file; the file
 # is the fallback for a record written before the pin, and the only source in `ask`,
 # which writes the pin. Results are cached per process; a per-record reset
 # (use_recorded_models) re-seeds the family from the record, never from the previous
@@ -920,7 +922,7 @@ em_declaration() { # -> "family tier" on stdout; non-zero with the verdict logge
   err="$HOME_DIR/engines.err"
   mkdir -p "$HOME_DIR" 2>/dev/null || true
   : >"$err" 2>/dev/null || err=/dev/null
-  out=$("$PY" "$LIB/engines.py" resolve --provider "$EM_PROVIDER" --file "$ENGINES_JSON" 2>"$err") || rc=$?
+  out=$("$PY" "$LIB/engines.py" resolve --provider "$EM_PROVIDER" --model "$EM_MODEL" --file "$ENGINES_JSON" 2>"$err") || rc=$?
   if [ "$rc" != 0 ]; then
     log_err "  ! $(head -1 "$err" 2>/dev/null | cut -c1-160)"
     return "$rc"

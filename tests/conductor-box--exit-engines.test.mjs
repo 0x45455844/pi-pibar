@@ -61,11 +61,14 @@ const swapVerbs = () => verbs().filter((v) => ["up", "stop", "restart"].includes
 
 
 test("a cacheless EM is not refused — the cold return is NAMED, a name not a gate", async () => {
-  // The cache names, it does not gate (ruling 20). A tier-1 EM (Strata) declares no
-  // cache that survives the swap, so its return is COLD — the ask says so at the
-  // keyboard and proceeds; the warm-return gate verdicts it after the fact.
+  // The cache names, it does not gate (ruling 20). A Strata model nobody moved — no
+  // model_tiers entry — answers the provider's tier 1: no cache that survives the
+  // swap, so the return is COLD — the ask says so at the keyboard and proceeds; the
+  // warm-return gate verdicts it after the fact. The tier is read as the PAIR's now
+  // (ask-em-tier.test.mjs pins the reading), so the cacheless fixture is the model the
+  // declaration moves for nobody.
   const modelsFile = join(root, "strata-models.json");
-  const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
+  const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl-nomove";
   writeFileSync(modelsFile, JSON.stringify({
     providers: {
       Strata: {
@@ -98,7 +101,7 @@ test("a cacheless EM's none leg is named too — the name is not scoped to the t
   // box) — `localhost` verbatim is not `nowhere`, so the pair derives `none`, and the
   // leg gate still reaches a local ED that answers.
   const modelsFile = join(root, "strata-models.json");
-  const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl";
+  const sessionEM = "qwen3.8-flash-next-unsloth-ud-q4_k_xl-nomove";
   writeFileSync(modelsFile, JSON.stringify({
     providers: {
       Strata: {
