@@ -36,7 +36,7 @@ own policy, never the box's config.
 
 The engine verbs stay the launchers' verbs; the session start is pibar's own act. `pibar
 main` builds `pi --provider <p> --model <id>` out of its record and the port and execs it,
-calling no launcher (dykzei), and `bin/pibar` `cmd_main` carries the reason.
+calling no launcher, and `bin/pibar` `cmd_main` carries the reason.
 
 ## Three traps in reusing them
 

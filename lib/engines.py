@@ -19,7 +19,7 @@ shells for the EM-side verbs;
 release door stays retired: tier 2 declares a survival class, not a route — the
 engine answers the unload itself.
 
-TIER IS A FACT ABOUT THE PAIR (dykzei): a provider's engine can serve
+TIER IS A FACT ABOUT THE PAIR: a provider's engine can serve
 different weights with different cache semantics — Kapitsa warm-resumes the
 unsloth-27B import (measured: SSD prefix cache survives a restart, 8773/8778
 tokens) and runs nemotron COLD — so a row may declare `model_tiers`, an object

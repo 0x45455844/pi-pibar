@@ -108,7 +108,7 @@ for (const [label, map] of [
 
 // --------------------------------------- provider-first is the default ----
 
-// The flip dykzei ruled: `models.json` samplingParams is the authoritative
+// The flip: `models.json` samplingParams is the authoritative
 // per-model number and a role line is an OPTIONAL delta. One map, two shims:
 // the named role's delta reaches the payload, the omitted role's payload passes
 // through with the provider's number intact — and silence, because absence is

@@ -1,6 +1,5 @@
 <!-- budget: ≤ 170 lines / 11 KB — the transition design record: read whole before editing
-     run_phase, the exit rule, or preflight. Caps are dykzei's, given for this file with its
-     first commit. At 144 / 10.5 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     run_phase, the exit rule, or preflight. Caps are dykzei's. At 144 / 10.5 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The transition: how EM gets out of ED's way, derived per pair
 
@@ -9,7 +8,7 @@ the code so the implementing session starts from the findings and the rulings in
 re-deriving them. It lives here, not in a plan row, because rows die with their work and this
 mechanism does not.
 
-**Three answers from dykzei settle the shape.** (1) No per-provider caps table — the menu is
+**Three answers settle the shape.** (1) No per-provider caps table — the menu is
 what ED is against EM, and the transition is *derived from the pair*. (2) Row 3, ED on another box, is
 `none`: EM does not move, SM stays available, the delegate is fire-and-collect — which is how the
 remote arm already works, so nothing there changes; it just sits at the bottom of the menu.

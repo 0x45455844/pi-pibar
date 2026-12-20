@@ -167,7 +167,7 @@ test("the standalone leg: load, answer, stop — one engine, no EM verb, the log
 });
 
 test("a run that never wrote finish is `failed` on the record, the engine is stopped, and re-asking is the remedy", async () => {
-  // dykzei's recovery clause: the shape's job WAS the answer, so a clean engine stop
+  // The recovery clause: the shape's job WAS the answer, so a clean engine stop
   // over no RESULT is a failure the caller retries — and the retry is a fresh ask,
   // which the failed request never blocks (terminal, swept, idle).
   const models = saModels();

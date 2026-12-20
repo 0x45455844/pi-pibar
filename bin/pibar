@@ -30,7 +30,7 @@
 #   clear the taken receipt or ask again; there is nothing wrong with the brief
 #   CHAINING: `--sd-session ID` makes the leg RESUME the SD session a prior leg
 #   stamped instead of launching a fresh one, so the ED warm-prefills across the round
-#   boundary. It is an above-tier-1 privilege (dykzei), loop-scoped: the resolved ED
+#   boundary. It is an above-tier-1 privilege, loop-scoped: the resolved ED
 #   PAIR must sit above tier 1 — one session per loop, round 1 mints it cold and
 #   rounds n>1 resume it onto the accumulated context; a finished loop releases the
 #   chain and the next loop mints a fresh one. A cold pair pays the prefill every
@@ -112,7 +112,7 @@
 #   caller reads the RESULT file. --session, --sd-session and --em-provider
 #   are refused with it — each names machinery the shape does not have. A run that
 #   ends without a valid RESULT is `failed` on the record and re-asking is the remedy:
-#   the engine is stopped either way and the box is back to idle (dykzei's recovery
+#   the engine is stopped either way and the box is back to idle (the recovery
 #   clause — a caller like webuicat retries a failed prompt-expansion leg).
 #
 # Schema B (docs/decisions.md rulings 13/17): the DEFAULT leg is BOTH legs on the session's
@@ -240,7 +240,7 @@ EM_MODEL="${PI_MODEL:-}"
 EM_FAMILY=""
 EM_TIER=""
 # The delegate leg's default model: nemotron-3.5-super-vl, Kapitsa's declared id, paired
-# with ED_PROVIDER's Kapitsa default — dykzei's reviewer designation. The pair must
+# with ED_PROVIDER's Kapitsa default. The pair must
 # agree; a provider whose file does not declare this model refuses the ask by name.
 ED_MODEL="${PIBAR_ED_MODEL:-nemotron-3.5-super-vl}"
 # The declaration file a leg is resolved from. The same two names
@@ -259,7 +259,7 @@ ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engi
 # The provider each LEG resolves its declaration through, and the ONLY place either one
 # is set apart from `ask`'s --em-provider / --ed-provider. Schema B's default leg runs BOTH
 # legs under one provider name (Decided 13), so EM defaults to `$PROVIDER`; ED defaults to
-# Kapitsa — dykzei's reviewer designation (nemotron 120B) — a named pair whose
+# Kapitsa — the go-to reviewer (nemotron 120B) — a named pair whose
 # transition the PAIR decides, every call site landing on the resolved name's own
 # declaration.
 # `ask` puts the ASKED names here for the length of its own process AND records them on the
@@ -490,7 +490,7 @@ log() {
 # wins, a value is data and never a script); the verdict differs on purpose: splash-ctl's
 # `up` refuses a half-read tuning file, this seam never refuses — it INVITES values and
 # falls back politely, because "missing port" is a bootstrap fiction, not an everyday-use
-# failure (dykzei). Precedence is env > file > code default: an exported PIBAR_<name> is
+# failure. Precedence is env > file > code default: an exported PIBAR_<name> is
 # one call's decision and keeps it; the file is the box's standing answer; the code
 # default is what every box shares. The wiring seams are not knobs at all — they say what
 # a process is, not what a box runs.
@@ -1857,7 +1857,7 @@ SD_DEADLINE_S=""
 RESULT_FILE=""
 
 sd_target() { # the window this request owns — the SM window, which the leg
-  # closes, fills with SD, and reopens. Single window (ruled by dykzei): pi runs in
+  # closes, fills with SD, and reopens. Single window: pi runs in
   # one pane — SM closes, SD runs, SM restarts from the same shell.
   sm_target
 }
@@ -2495,7 +2495,7 @@ sa_exit_rule() { # reason, terminal phase, the attempt bound
   # fatal: the failure is named, not swallowed, and not dressed as the box's.
   stop_cold_ed
   # `done` is earned by a box that ends idle AND a RESULT that answered the contract
-  # (dykzei's recovery clause): the leg's job WAS the answer, so a clean engine stop
+  # (the recovery clause): the leg's job WAS the answer, so a clean engine stop
   # over no RESULT — or one `finish` refused — is a failure the caller retries. The
   # record keeps the detail (result.state, result.reason); the phase is the one field
   # a caller like webuicat branches on.
@@ -5183,7 +5183,7 @@ sd_target_preview() {
 #
 #   tier      the resolved ED PAIR (provider + model) must be above tier 1 — the
 #             rungs that keep warm prefill across the round boundary (1.3, 2, 3).
-#             dykzei's ruling: a tier-1 pair cannot warm-prefill across the boundary,
+#             a tier-1 pair cannot warm-prefill across the boundary,
 #             and a chained ask on one pays the cold prefill every round for a chain
 #             that buys nothing. Refused, never silently run fresh. The chain is
 #             loop-scoped: one session per loop, a finished loop releases the chain.

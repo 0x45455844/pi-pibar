@@ -1,5 +1,5 @@
 <!-- budget: ≤ 225 lines / 17 KB — the vocabulary home: read whole by anyone naming, renaming,
-     or defining a pibar term. Cap = content + ~12% (dykzei's formula). At 222 / 16.9 KB
+     or defining a pibar term. Cap = content + ~12%. At 222 / 16.9 KB
      → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Glossary — pibar's words, named once

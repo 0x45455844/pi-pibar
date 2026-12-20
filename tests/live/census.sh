@@ -340,7 +340,7 @@ PY
 # The family's ctl twin: the shim in $CTL first, so the census measures the verb the
 # loop will shell; the engine's own launcher only where no twin exists yet and the engine
 # actually runs here — that is the fact this census exists to remove. A family with neither is
-# refused naming its verbs: MTPLX is parked (dykzei, 2026-12), so it has no entry here and
+# refused naming its verbs: MTPLX is parked, so it has no entry here and
 # no invented argv, and the refusal is the line the table carries for it.
 shim_of() { # family -> "path kind", kind in {ctl, native}; empty for no shim
   local f="$1"

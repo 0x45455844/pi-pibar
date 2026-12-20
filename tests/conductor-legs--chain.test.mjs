@@ -43,7 +43,7 @@ function seedSessionFile(tools = "read,grep,find,ls,bash,finish", sid = "seed-se
 }
 
 test("a chained ask at tier 1 is refused by name — the cold prefill is not paid for nothing", async () => {
-  // dykzei's ruling: the chain is an above-tier-1 privilege. OMLX declares tier 1 and no
+  // The chain is an above-tier-1 privilege. OMLX declares tier 1 and no
   // model_tiers override, so the pair the ask resolves is tier 1 and the ask refuses at
   // the keyboard — before the held check, the gates, the record: nothing written.
   const before = readdirSync(join(home, "state")).filter((f) => f.endsWith(".json")).length;
@@ -83,7 +83,7 @@ test("a chain id no record stamped is refused — the chain is a record-to-recor
   assert.match(r.stderr, /names no session any leg stamped/);
   assert.match(r.stderr, /sd\.session_id/, "the refusal says where the id comes from");
   // The guard runs on the dry run too: a fact about the call and the records, answered
-  // while the box is still yours (dykzei).
+  // while the box is still yours.
   const dry = await pibar(["ask", "--dry-run", "--sd-session", "sess-never"]);
   assert.equal(dry.status, 2, dry.stdout + dry.stderr);
   assert.match(dry.stderr, /names no session any leg stamped/);

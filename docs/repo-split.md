@@ -21,7 +21,7 @@ install for the SD route; no second package rides along.
 
 ## Still open: one home repo for two boxes
 
-`git -C ~/.pi remote -v` says `pi-home`, one repo. **M2's answers (dykzei): it
+`git -C ~/.pi remote -v` says `pi-home`, one repo. **M2's answers: it
 does not use delegates and declares no delegation extensions** — so the guard
 never runs there and no reviewer model resolves there. **Flow is one way:**
 the M2 pulls `main` only to merge into its own `m2` branch; `m2` → `main`
@@ -30,7 +30,7 @@ M2 and nothing M2-local can leak back — but every trial edit on `main`
 lands in the M2's tree, safe only while it sits inert behind a declaration
 the M2 does not make.
 
-**Accepted, not split** — dykzei's call. The trial's code lives in the conductor's
+**Accepted, not split.** The trial's code lives in the conductor's
 own repo, which the M2 never clones, so `main` carries none of it — the merge
 is clean by absence, not by vigilance. SD's role is a new file there, not an
 edit to per-box config here (`agent/pi-delegator.json`, `agent/settings.json`);

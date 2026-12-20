@@ -37,7 +37,7 @@
  * made the wall LONGER (the polls are waits, not burns), and the floor under every
  * `run` case is the ~150 processes it spawns, most of them `state.py` reads — that is
  * batched-state work, not layout work. This doctrine is
- * pibar's (dykzei): another repo adopts it when its own suite feels the pain, never
+ * pibar's: another repo adopts it when its own suite feels the pain, never
  * before — pibar is the citadel, not the missionary.
  */
 import assert from "node:assert/strict";

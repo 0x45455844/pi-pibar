@@ -1,6 +1,6 @@
 <!-- budget: ≤ 120 lines / 12 KB — the engine ladder: this box's per-provider capability
      table, the tier verdicts, the dynamic rung, the declaration seam — read whole before
-     touching the EM side of the loop. Caps are dykzei's, given with the first commit.
+     touching the EM side of the loop. Caps are dykzei's.
      At 118 / 8.5 KB → 2 lines under the cap; a new fact evicts one. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine ladder: what each engine offers
@@ -41,8 +41,8 @@ tier), and `resolve --model` answers that pair's tier; a model nobody moved answ
 | `Splash` :8100 — this box's EM | 3 | `splash-ctl` `up`/`stop`/`restart`, `served_model`, `key` | nothing pibar needs | resume + cache, both (cached=4736–5024 on re-hit) | switch 20.9 s (stop 1.5 + settle 4.5 + up 14.9) |
 | `Strata` :8080 | 1 | `strata-ctl` `up`/`stop`/`restart`, `key` | nothing pibar needs | nothing — the settle destroys both caches (cached=0) | switch 28.3 s (stop 11.3 + settle 8.4 + up 8.6) |
 | `OMLX` :8000 | 1 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | cold — no prefix cache survives stop→up (census 2026-12-17); the live-process unload/reload pair is unmeasured | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
-| `MlxVlm` :8300 — the 120B VL, **parked as an ED** (dykzei; nemotron reviews run on Kapitsa) | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |
-| `Kapitsa` :8013 — the go-to reviewer (nemotron 120B, dykzei's designation) | 1 · 27B pair: 3 | `kapi-ctl` `up`/`stop`/`restart` | nothing pibar needs | resume + cache across a full stop→start — Qwen3.5-family measured (unsloth-27b: 8773/8778 tokens read back, 803 MB in 68 ms, resumed answer correct); the 27B pair is declared `model_tiers` 3 (pi-resume warm-prefilled 46832/48053 after a cold reload); nemotron not covered — runs COLD | resume from SSD 0.15 s TTFT @ 8.8K vs 10.7 s cold; decode ~57 tok/s (DFlash2); gate leg `r-2026-12-07-162725`: ED_rss 73.8 GB under the 107.5 GB Metal ceiling; the pibar-leg switch cycle still owed |
+| `MlxVlm` :8300 — the 120B VL, **parked as an ED** (nemotron reviews run on Kapitsa) | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |
+| `Kapitsa` :8013 — the go-to reviewer (nemotron 120B) | 1 · 27B pair: 3 | `kapi-ctl` `up`/`stop`/`restart` | nothing pibar needs | resume + cache across a full stop→start — Qwen3.5-family measured (unsloth-27b: 8773/8778 tokens read back, 803 MB in 68 ms, resumed answer correct); the 27B pair is declared `model_tiers` 3 (pi-resume warm-prefilled 46832/48053 after a cold reload); nemotron not covered — runs COLD | resume from SSD 0.15 s TTFT @ 8.8K vs 10.7 s cold; decode ~57 tok/s (DFlash2); gate leg `r-2026-12-07-162725`: ED_rss 73.8 GB under the 107.5 GB Metal ceiling; the pibar-leg switch cycle still owed |
 
 ## The dynamic rung
 
@@ -57,8 +57,7 @@ differ from it: a family sits on the rung only on a measured line.
 - **`Splash` refused**: the `IDLE_RELEASE` knob differs from the restart and earns nothing by
   it — it sits when a measured line says the release beats the restart.
 - **`Strata` refused**: a raise to 3 would buy the only tier-3 payer there is, a warm return
-  on a cache that is not there — the measurement that could have reopened it is dropped by
-  dykzei's ruling.
+  on a cache that is not there — the measurement that could have reopened it is dropped.
 - **Forbidden where the switch is in-process: `stop`** — it evicts the residency the switch
   rides on, and every other model resident with it.
 

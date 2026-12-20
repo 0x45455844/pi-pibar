@@ -100,27 +100,27 @@ resident, so there is no warm path and no overlap (ruling 18).
     is known by accumulation, never by a single gated number. *No second engine resident* and
     the exit rule stand untouched; what falls is the protection. The principle generalizes past
     the floor: a gate that guards a number the box can answer for itself is insecurity — let the
-    engine speak, observe repeatedly, pin what the observation teaches. (dykzei.)
+    engine speak, observe repeatedly, pin what the observation teaches.
 21. **Box facts are the box's, not the code's.** Code defaults are what every box shares; a
     box's own values — RAM floor, label prefix, socket, timeouts — live in
     `$PIBAR_HOME/tune.local`, optional, read at run time by every verb. Precedence is
     env > file > code default; the seam invites values and never refuses — a malformed line is
     reported and skipped, a missing file is silent. This box's floor is tuned to 64 (healthy
     settles ~105 GB reclaimable, `docs/results.tsv`), and a username is a box fact:
-    `LABEL_PREFIX`'s default is generic, the box tunes its own. (dykzei.)
+    `LABEL_PREFIX`'s default is generic, the box tunes its own.
 22. **The exit rule is rude by contract: `start` reads the liveness column and never waits on
     it.** The read happens — the log names who was mid-turn — but the decision stands down or
     waits nowhere: pibar does not cater for the concurrency ED gets into while SD runs, and the
     exit rule restores EM on EVERY exit path (ruling 9). A session mid-turn on the delegate
     weights at restore time is out of contract or an aim pibar was not asked to protect — the
     turn is dropped, and the line that says why names this ruling. A stranger still stands
-    down, busy or not: the ruling is about the weights pibar loaded. (dykzei.)
+    down, busy or not: the ruling is about the weights pibar loaded.
 
 23. **The ladder is warm-prefill survival; the chain is loop-scoped.** Tiers 3 / 2 / 1.3 / 1:
     warm prefill survives a process restart / weights unload-reload / unload-by-idle with
     smart timing / nothing — cold prefill. Above tier 1 the loop reuses ONE SD session (round 1
     cold, rounds n>1 resumed onto the accumulated context); a finished loop releases the chain
-    and the next loop mints a fresh session. Ladder and gate: `engines.md`; words: `glossary.md`. (dykzei.)
+    and the next loop mints a fresh session. Ladder and gate: `engines.md`; words: `glossary.md`.
 
 24. **`--standalone`: a headless leg with no SM.** ONE leg answers the RESULT contract (the
     profile declares its shape): the box must be IDLE — a resident engine on the leg's
@@ -131,10 +131,10 @@ resident, so there is no warm path and no overlap (ruling 18).
     one-shot, to ruling 7 ("SD is interactive, in tmux, watched — not `pi -p`"); its log
     (`result/<id>.sd.log`) is ruling 14's watchable pane, headless. `finish` stays (delivery
     + shape-check, `--extension` + the `--tools` allowlist); role shims are role-declared in
-    `sd.json`; `--no-extensions --no-skills --no-mcp` stays. (dykzei.)
+    `sd.json`; `--no-extensions --no-skills --no-mcp` stays.
 25. **The standalone leg is a `pi -p` one-shot; a failed run is remediable.** The conductor
     spawns `pi -p` as a child, bounded by the request's deadline — the deadline kills the
     child (TERM then KILL): headless, no window stands for an operator. `done` is earned by
     a box that ends idle AND a RESULT that answered the contract; a leg without one is
     `failed`, the engine stopped either way, and RE-ASKING is the remedy — the failed request
-    is terminal and never blocks the next ask (dykzei: a caller like webuicat retries).
+    is terminal and never blocks the next ask (a caller like webuicat retries).

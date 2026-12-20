@@ -20,7 +20,7 @@
  *    terminal results; a deadline inside that range kills work instead of disasters,
  *    and the deaths sit at 5.8–79 m, INSIDE the honest range, so no wall-clock number
  *    separates them. The ceiling (3x) is where a bound stops being a bound (the 4 h 20 m
- *    run that started this was 3.5x the maximum). Rule (dykzei): 2 x the clean maximum,
+ *    run that started this was 3.5x the maximum). Rule: 2 x the clean maximum,
  *    rounded up — "hope we never hit it". A new maximum raises the floor HERE and in
  *    the profile; a deadline at or under a maximum is a guillotine on work that succeeds.
  *  - the prompt file: exists (profile.py refuses the ask without it) and carries the
