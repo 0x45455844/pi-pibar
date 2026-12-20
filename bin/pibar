@@ -420,11 +420,14 @@ STATE_DIR="$HOME_DIR/state"
 LOG_DIR="$HOME_DIR/log"
 TIMINGS="$HOME_DIR/timings.tsv"
 # Every engine knob a stray shell could leave behind. `splash-ctl up` / `strata-ctl
-# up` apply these to the server's SHARED settings, so a conductor that inherited
+# up` apply these to the server's SHARED settings (or, for the CONV_CACHE_* family,
+# to the run config), so a conductor that inherited
 # someone's TEMPERATURE or CTX would silently re-aim the next main session. The
 # env tier is the strongest ask family-wide (an export beats every flag and file),
-# so the scrub covers every family ctl's knobs, not just splash's.
-SCRUB="TEMPERATURE TOP_P TOP_K MIN_P SEED CTX MAX_CONTEXT PRESENCE_PENALTY FREQUENCY_PENALTY KAPI_MODEL KAPI_CONTEXT KAPI_PORT KAPI_SOCKET PORT MTP DRAFT_BLOCK_SIZE KV_BITS KV_KEY_BITS KV_VALUE_BITS KV_KEY_SCHEME KV_VALUE_SCHEME KV_QUANT_SCHEME KV_GROUP_SIZE QUANTIZED_KV_START"
+# so the scrub covers every family ctl's knobs, not just splash's. The run config
+# is the per-model home a stamped CONV_CACHE_* value lives in; the scrub is what
+# keeps a stray export from overriding it on the conductor's routes.
+SCRUB="TEMPERATURE TOP_P TOP_K MIN_P SEED CTX MAX_CONTEXT PRESENCE_PENALTY FREQUENCY_PENALTY KAPI_MODEL KAPI_CONTEXT KAPI_PORT KAPI_SOCKET PORT MTP DRAFT_BLOCK_SIZE KV_BITS KV_KEY_BITS KV_VALUE_BITS KV_KEY_SCHEME KV_VALUE_SCHEME KV_QUANT_SCHEME KV_GROUP_SIZE QUANTIZED_KV_START CONV_CACHE_MIB CONV_CACHE_SLOTS CONV_CACHE_MIN_FREE_MIB CONV_CACHE_MIN_TOKENS CONV_CACHE_PARK_GAIN"
 
 PATH="$CTL:$PATH"
 

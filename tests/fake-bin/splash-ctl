@@ -36,8 +36,8 @@ if [ "$cmd" = hygiene ]; then
   fi
   echo "fake splash-ctl: hygiene not implemented" >&2; exit 2
 fi
-printf 'cmd=%s port=%s MODEL=%s TEMPERATURE=%s TOP_P=%s TOP_K=%s SEED=%s CTX=%s SPLASH_CMD=%s\n' \
-  "$cmd" "$port" "${MODEL-}" "${TEMPERATURE-}" "${TOP_P-}" "${TOP_K-}" "${SEED-}" "${CTX-}" "${SPLASH_CMD-}" \
+printf 'cmd=%s port=%s MODEL=%s TEMPERATURE=%s TOP_P=%s TOP_K=%s SEED=%s CTX=%s SPLASH_CMD=%s CONV_CACHE_MIB=%s\n' \
+  "$cmd" "$port" "${MODEL-}" "${TEMPERATURE-}" "${TOP_P-}" "${TOP_K-}" "${SEED-}" "${CTX-}" "${SPLASH_CMD-}" "${CONV_CACHE_MIB-}" \
   >> "${FAKE_CALLS:-/dev/null}"
 state="${FAKE_STATE:?}/$port"
 # The marker is the "process exists but weights are not resident" state: the real
