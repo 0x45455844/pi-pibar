@@ -1,0 +1,4 @@
+{
+  "default": { "provider": "Example", "model": "example-model-id" },
+  "parked": ["ParkedEngine"]
+}

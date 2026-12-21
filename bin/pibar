@@ -239,10 +239,14 @@ EM_MODEL="${PI_MODEL:-}"
 # (which writes the pin).
 EM_FAMILY=""
 EM_TIER=""
-# The delegate leg's default model: nemotron-3.5-super-vl, Kapitsa's declared id, paired
-# with ED_PROVIDER's Kapitsa default. The pair must
-# agree; a provider whose file does not declare this model refuses the ask by name.
-ED_MODEL="${PIBAR_ED_MODEL:-nemotron-3.5-super-vl}"
+# The delegate leg's default PAIR resolves from the ED menu (ed-menu.json) — the one
+# declaration of the ED default and its parked exclusions. Eligibility is OPEN: every
+# declared engine that is not parked may serve as ED (dykzei's ruling), so the menu names
+# the default and the refusals, never a closed option list. The default IS the go-to
+# reviewer; the menu is the name's home. Filled after $PY is set (below the tune knobs);
+# env PIBAR_ED_MODEL / PIBAR_ED_PROVIDER overrides per call; a menu that does not resolve
+# leaves the pair empty and the ask refuses an undeclared ED by name — never a silent guess.
+ED_MODEL=""
 # The declaration file a leg is resolved from. The same two names
 # `<family>-ctl` resolve, restated here so `pibar help` prints the
 # default the resolver uses and the two cannot drift: `PIBAR_MODELS_JSON` is a FILE,
@@ -259,7 +263,7 @@ ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engi
 # The provider each LEG resolves its declaration through, and the ONLY place either one
 # is set apart from `ask`'s --em-provider / --ed-provider. Schema B's default leg runs BOTH
 # legs under one provider name (Decided 13), so EM defaults to `$PROVIDER`; ED defaults to
-# Kapitsa — the go-to reviewer (nemotron 120B) — a named pair whose
+# the menu's default pair (ed-menu.json — the go-to reviewer's home) — a named pair whose
 # transition the PAIR decides, every call site landing on the resolved name's own
 # declaration.
 # `ask` puts the ASKED names here for the length of its own process AND records them on the
@@ -270,7 +274,7 @@ ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engi
 # split-brain the transition derivation names, so every ED-side probe asks ED's RECORDED triple and every EM-side
 # verb asks `$HOST:$PORT` — the box's own socket, which is what the family's ctl drives.
 EM_PROVIDER="$PROVIDER"
-ED_PROVIDER="${PIBAR_ED_PROVIDER:-Kapitsa}"
+ED_PROVIDER=""
 DEADLINE_DEFAULT=3600
 DEADLINE_S="${PIBAR_DEADLINE_S:-$DEADLINE_DEFAULT}"
 # The cap on every BUDGET field: a leg's deadline or a grace wider than 48 h is not
@@ -575,6 +579,20 @@ unattended_declared=0
 case "$TUNE_CONTRIBUTED" in *UNATTENDED_S*) unattended_declared=1 ;; esac
 if [ "$unattended_declared" -eq 0 ]; then
   UNATTENDED_S="$WEDGE_S"
+fi
+
+# The ED default pair resolves from the menu — the one declaration (ed-menu.json); the
+# default IS the go-to reviewer, and this is where pibar reads it. Env overrides win per
+# call. A menu that does not resolve leaves the pair empty: the ask's leg_resolve refuses
+# an undeclared ED by name, so nothing silently guesses a default the box never declared.
+ED_MENU_JSON="${PIBAR_ED_MENU_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/ed-menu.json}"
+if ed_menu_default=$("$PY" "$LIB/ed_menu.py" default --file "$ED_MENU_JSON"); then
+  ED_MODEL="${PIBAR_ED_MODEL:-$(printf '%s\n' "$ed_menu_default" | sed -n 's/^model=//p' | head -1)}"
+  ED_PROVIDER="${PIBAR_ED_PROVIDER:-$(printf '%s\n' "$ed_menu_default" | sed -n 's/^provider=//p' | head -1)}"
+else
+  tune_note "$ed_menu_default"
+  ED_MODEL="${PIBAR_ED_MODEL:-}"
+  ED_PROVIDER="${PIBAR_ED_PROVIDER:-}"
 fi
 
 # The env defaults, captured AFTER the tune file and before any loop can mutate the
