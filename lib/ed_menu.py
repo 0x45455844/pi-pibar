@@ -52,12 +52,14 @@ def _default_file():
 
 def _load(path):
     p = os.path.expanduser(path)
-    if not os.path.exists(p):
-        raise ValueError("no ED menu at %s" % p)
     try:
-        with open(p) as f:
+        with open(p, encoding="utf-8") as f:
             return json.load(f)
-    except json.JSONDecodeError as e:
+    except FileNotFoundError:
+        raise ValueError("no ED menu at %s" % p)
+    except OSError as e:
+        raise ValueError("%s is not readable: %s" % (p, e.strerror or e))
+    except ValueError as e:
         raise ValueError("%s is not valid JSON: %s" % (p, e))
 
 
@@ -75,7 +77,7 @@ def _validate(menu):
     if not isinstance(menu, dict):
         raise ValueError("the menu is not a JSON object")
     for k in menu:
-        if not k.startswith("_") and k not in TOP_KEYS:
+        if k not in TOP_KEYS:
             raise ValueError("unknown top-level key %r — the menu holds default/parked" % k)
 
     parked = menu.get("parked", [])
