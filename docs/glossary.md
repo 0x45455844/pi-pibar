@@ -36,10 +36,6 @@ wins and the doc is stale — fix the doc, do not fork the word.
 
 - **ping-pong** — the whole cycle in one window: SM closed, leg run on ED, EM restored, SM
   reopened. **swap** — the engine half of it: EM out → settle → ED in → leg → ED out → EM back.
-- **schema A** — strata ↔ splash: two engines on two ports, the swap moves between them.
-  **schema B** — splash ↔ splash: one server, weights swapped on one socket. B is the default
-  shape of the trial (`schema-a-b.md`). **Build D** — the trial's chosen build: full switch, one
-  role (reviewer), one repo, one direction (ruling 1).
 - **leg** — one delegate run: a provider/port pair plus the work SD does (ruling 16 — a leg is
   never "the word Splash"). **quiet leg** — ED already up at booking: zero verbs against ED.
   **cold-start leg** — ED dead at booking: the contract below. A **live leg** ran for real: it
@@ -50,6 +46,10 @@ wins and the doc is stale — fix the doc, do not fork the word.
 - **phase machine** — `lib/state.py` PHASES: idle → requested → em_stopped → ed_loading →
   ed_ready → running → ed_stopped → em_starting → done/failed/abandoned. The terminal three are
   earned only by the exit rule (`PHASE_WRITER`).
+- **recovery clause** — a leg without a RESULT that answered the contract is `failed` on the
+  record, the engine stopped either way, and the remedy is re-asking: a fresh ask the failed
+  request never blocks (ruling 25, `decisions.md`). The leg's job WAS the answer — a clean
+  engine stop over no RESULT, or one `finish` refused, is a failure the caller retries.
 - **box** — this box (the one pibar conducts on) vs another box; `PIBAR_LOCAL_HOSTS` is the seam
   that says which host names are this box. **M2** — the other box (pi-home's `m2` branch);
   this box declares no provider for it.
