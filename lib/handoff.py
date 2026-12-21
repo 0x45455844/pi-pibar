@@ -573,11 +573,32 @@ def check(text, repo="."):
             reasons.append("front matter deadline_s wants whole seconds — the leg's "
                            "deadline is arithmetic, not prose")
 
+    # The fence map is read BEFORE the sections: the parse stays fence-blind — that is
+    # the pinned design, a heading in a fence IS a heading — but a duplicate refusal
+    # whose line sits in a fence can name its cause, because the writer who fenced a
+    # `#` shell comment deserves better than a line number and a shrug.
+    skip, opened = fence_state(lines, start)
     sections, extras = parse_sections(lines, start)
     for extra in extras:
         if "duplicate" in extra:
-            reasons.append(f"line {extra['at']}: §{extra['duplicate']} appears twice — a "
-                           "reader takes the first and the writer meant the second")
+            if extra["at"] in skip:
+                reasons.append(
+                    f"line {extra['at']}: §{extra['duplicate']} appears twice — and this "
+                    "line sits inside a code fence: a quoted heading is still a heading, "
+                    "because the parser reads a heading in a fence too (a `#` shell "
+                    "comment is the usual culprit — its words can name a section). "
+                    "Delete the quote, or make it not a heading")
+            elif sections[extra["duplicate"]]["at"] in skip:
+                reasons.append(
+                    f"line {extra['at']}: §{extra['duplicate']} appears twice — and the "
+                    "FIRST heading is inside a code fence: a quoted heading is still a "
+                    "heading, because the parser reads a heading in a fence too (a `#` "
+                    "shell comment is the usual culprit — its words can name a section). "
+                    "Delete the quoted heading or make it not a heading; the section "
+                    "named here is the real one")
+            else:
+                reasons.append(f"line {extra['at']}: §{extra['duplicate']} appears twice — a "
+                               "reader takes the first and the writer meant the second")
 
     # ---- the sections, and the RESULT that must not be there yet.
     for number in SENT:
@@ -597,7 +618,6 @@ def check(text, repo="."):
 
     # ---- fences: verbatim output is not linted, and a fence that never closes is a
     # refusal, because the alternative is a way to hide a claim from this checker.
-    skip, opened = fence_state(lines, start)
     if opened:
         reasons.append(f"line {opened}: a code fence opens here and never closes — "
                        "everything after it would be read as verbatim output and never "

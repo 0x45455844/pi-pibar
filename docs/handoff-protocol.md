@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 97 / 5.4 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 104 / 5.8 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The handoff as a protocol
 
@@ -95,3 +95,10 @@ resolve, no long-cell essays. The same reflex applies here: a handoff is valid
 when every section is present, every number carries a command, no diary markers
 appear, and every pointer resolves. A protocol nobody validates is a convention
 that rots.
+
+A fenced heading is still a heading — the parse is fence-blind on purpose,
+because compose must read exactly what the linter reads. The trap it costs: a
+`#` shell comment inside a fence is a heading to the parser, and its words can
+name a section (`# flash-NEXT …` reads as §6). So the duplicate refusal names
+the fence when either of the two headings sits inside one — the parse stays
+fence-blind; the unexplained refusal does not.
