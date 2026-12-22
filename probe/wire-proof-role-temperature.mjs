@@ -108,8 +108,7 @@ writeFileSync(omitPath, JSON.stringify({ scout: 0.31 }));
  * - **stdin must be closed.** In print mode pi reads piped stdin to EOF
  *   (`main.js:52-70, 782-786`), so a child whose stdin is an open pipe never
  *   starts: the first version of this file hung until its timeout and reported
- *   `spawnSync pi ETIMEDOUT` with no output at all. pi-delegator does the same
- *   thing for the same reason (`runner.ts:800`, `stdin.end("go\n")`).
+ *   `spawnSync pi ETIMEDOUT` with no output at all.
  * - **async, not synchronous.** The fake endpoint lives in THIS process, so a
  *   blocking spawn would freeze the event loop and the endpoint could never
  *   answer.

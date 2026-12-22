@@ -4,8 +4,8 @@
 The conductor interprets the profile JSON ITSELF (docs/decisions.md, docs/trial-machinery.md):
 the leg's tools, extensions, thinking level and prompt are declared once, in a profile,
 and the launch line is derived from that declaration rather than typed into `bin/pibar`.
-The profile's HOME is this repo's `profiles/sd.json`, not the box's
-`pi-delegator.json`: conductor policy that rides per-box config is shipped to every box
+The profile's HOME is this repo's `profiles/sd.json`, not a per-box
+config file: conductor policy that rides per-box config is shipped to every box
 that pulls the home repo, including the box that runs no conductor, and it makes a
 conductor change a per-box commit. `PIBAR_DELEGATOR` overrides the path, `--file` the
 path for one call. The paths INSIDE the file are RELATIVE to the file's own directory

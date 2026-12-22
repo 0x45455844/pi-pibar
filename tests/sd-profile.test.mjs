@@ -4,7 +4,7 @@
  * Every case in the conductor shards runs against a FIXTURE profile: `PIBAR_DELEGATOR`
  * is set in the suite env on purpose, so no case can read the operator's own config.
  * That is right for behaviour and blind for the DEFAULT — a default pointing at a file
- * that is not there, or back at the box's `pi-delegator.json`, passes the whole suite.
+ * that is not there, or back at per-box config, passes the whole suite.
  * `pibar ask --dry-run` with the seam unset is the only other cover, and that is a
  * command a human has to remember to type, so the default gets cases of its own here.
  *
@@ -56,8 +56,8 @@ const seamDefault = (name) => {
 
 test("the default profile file is the conductor's own, with the seam unset", () => {
   assert.ok(existsSync(SD), `no shipped profile at ${SD}`);
-  // Equality with the explicit path is the pin: a default still aimed at the box's
-  // `pi-delegator.json` lists that file's roles and reads different here.
+  // Equality with the explicit path is the pin: a default still aimed at per-box
+  // config lists that file's roles and reads different here.
   assert.deepEqual(roles(), roles(["--file", SD]),
     "profile.py's DEFAULT is not profiles/sd.json — the leg's surface would come from per-box config");
   assert.ok(roles().includes("reviewer"), `reviewer is not a runnable role in ${SD}`);

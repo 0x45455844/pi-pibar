@@ -33,5 +33,5 @@ the M2 does not make.
 **Accepted, not split.** The trial's code lives in the conductor's
 own repo, which the M2 never clones, so `main` carries none of it — the merge
 is clean by absence, not by vigilance. SD's role is a new file there, not an
-edit to per-box config here (`agent/pi-delegator.json`, `agent/settings.json`);
+edit to per-box config here (`agent/settings.json`);
 how the M2 resolves its own merges is `agent/BOX.md` on `m2`.

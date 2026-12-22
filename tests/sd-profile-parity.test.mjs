@@ -2,9 +2,9 @@
  * The SD leg's policy source, pinned at its own home.
  *
  * profiles/sd.json is the conductor's own policy and the ONE role source: this suite
- * used to pin a duplication between this file and the box's pi-delegator.json, and the
- * duplication is retired — the box's delegate install is gone, and with it the second
- * surface. What stays load-bearing is pinned here, against this repo's file and the
+ * used to pin a duplication between this file and a second per-box profile surface,
+ * and the duplication is retired — the second surface is gone. What stays load-bearing
+ * is pinned here, against this repo's file and the
  * box's guard maps (PI_CODING_AGENT_DIR when set, else ~/.pi/agent — the box's own
  * rule for where its config lives).
  *
