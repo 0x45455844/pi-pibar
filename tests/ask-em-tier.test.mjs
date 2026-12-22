@@ -7,23 +7,52 @@
  * named warm, a tier-2 pair is named at the pair's rung, and a model nobody moved answers
  * the provider's own tier — the shape that must not change.
  */
-import { test } from "node:test";
+import { test, before, after } from "node:test";
+
+import { startFakeEngine } from "./fake-engine.mjs";
 import {
   assert, serve, pibar, requestId, readLog, ED,
+  REPO, root, stateDir, readFileSync, writeFileSync, join,
 } from "./conductor-harness.mjs";
 
 const STRATA_T3 = "qwen3.8-flash-next-unsloth-ud-q4_k_xl"; // the fixture's model_tiers: 3
 const STRATA_T2 = "qwen3.8-flash-next-ud-q4_k_xl-t2";      // the fixture's revived tier 2
 const OMLX_MODEL = "Qwen3.8-27B-oQ6e-fp16-mtp";            // tier 1, no model_tiers
 
+// ED's own engine, and the declaration file that points the fixture's `Splash` row at it.
+// The transition gate asks ED's DECLARED triple before it records a leg, so the declared
+// port has to be a port this suite answers — the fixture's row names the box's own :8100,
+// and a suite may not probe a port it does not own (the rule leg-record.test.mjs states):
+// :8100 is never free while an engine is resident, which is this box's normal state, and
+// a resident engine answers the suite's credential with a 401 — a `refused` verdict no
+// cold-start contract books. One row's baseUrl changes; the rest of the fixture is copied
+// verbatim, ids and key commands included. The second engine serves the ED the call
+// names: the leg gate asks for that id, and a port serving other weights is a stand-down.
+let edServer;
+let edPort;
+let modelsFile;
+
+before(async () => {
+  edServer = startFakeEngine(stateDir);
+  await new Promise((done) => edServer.once("listening", done));
+  edPort = edServer.address().port;
+  writeFileSync(join(stateDir, String(edPort)), ED);
+  const fixture = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "models.json"), "utf8"));
+  fixture.providers.Splash.baseUrl = `http://localhost:${edPort}/v1`;
+  modelsFile = join(root, "em-tier-models.json");
+  writeFileSync(modelsFile, JSON.stringify(fixture));
+});
+
+after(() => { edServer.close(); });
+
 // The EM override drags ED along (the harness rule), so the cases name their own. The
-// ED's leg-gate finds the port serving the EM's id — `id = other` is a stand-down, and
-// the cold-start contract books it: the ask proceeds, which is the shape the naming
-// assertions read.
+// leg gate finds the ED on the suite's second engine above, proceeds, and the ask runs
+// to the shape the naming assertions read.
 const emAsk = (provider, model) =>
   pibar(["ask", "--ed-provider", "Splash", "--ed-model", ED],
         { env: { PI_PROVIDER: provider, PI_MODEL: model,
-                 PIBAR_ED_PROVIDER: "Splash", PIBAR_ED_MODEL: ED } });
+                 PIBAR_ED_PROVIDER: "Splash", PIBAR_ED_MODEL: ED,
+                 PIBAR_MODELS_JSON: modelsFile } });
 
 test("a tier-3 model_tiers pair on a tier-1 provider is named warm — the pair's tier, not the provider's", async () => {
   serve(STRATA_T3); // the fake answers the EM's id: the pre-flight's match=exact
