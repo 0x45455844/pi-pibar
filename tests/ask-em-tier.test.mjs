@@ -3,9 +3,15 @@
  * tier engines.json answers for the EM — and the tier is a fact about the pair, not the
  * provider (docs/engines.md; the fixture's Strata row carries the overrides). The ED side
  * and the chain gate have always taken the pair reading (conductor-legs--chain.test.mjs);
- * this pins the EM side to the same reading: a tier-1 provider's model_tiers:3 model is
- * named warm, a tier-2 pair is named at the pair's rung, and a model nobody moved answers
- * the provider's own tier — the shape that must not change.
+ * this pins the EM side to the same reading. The PINS are the first two cases: a tier-1
+ * provider's model_tiers:3 model is named warm, and a tier-2 pair is named at the pair's
+ * rung — each goes red when the reading degrades to the provider's own tier. The third
+ * case is the FALLBACK CONTROL, not a pin: a model nobody moved answers the provider's
+ * own tier, and on that input the pair reading and the provider reading agree by
+ * construction — the control keeps the default path honest end to end (the override
+ * leaks into no model, the naming fires at the provider's rung) and cannot discriminate
+ * the two readings; the resolver-level fallback it mirrors is pinned in
+ * engines-lookup.test.mjs.
  */
 import { test, before, after } from "node:test";
 
@@ -71,6 +77,10 @@ test("the revived rung: a tier-2 pair is named at the PAIR's tier, not the provi
   assert.match(log, /CACHE  EM declares tier 2[\s\S]*the return is COLD/, log);
 });
 
+// The fallback control, not a pin: OMLX carries no model_tiers override, so the pair's
+// tier IS the provider's tier — the readings agree by construction on this input and the
+// case cannot discriminate them. What it keeps is the default path end to end: the
+// override leaks into no model, and the naming fires at the provider's rung.
 test("a model nobody moved answers the provider's own tier — the OMLX control is unchanged", async () => {
   serve(OMLX_MODEL);
   const r = await emAsk("OMLX", OMLX_MODEL);
