@@ -275,6 +275,6 @@
 2026-12-17 10:35	omlx	omlx-census	cache_survives	cold	verdict	resume 2.50 ≈ cold 3.11, 180x warm 0.014 — no prefix cache survives the restart; tier 1 stands
 2026-12-17 10:35	omlx	omlx-census	served_ids	bare_dir_ids	verdict	/v1/models answers the catalog (dir names, no org prefix); served_model reads rows[0] = catalog head (Bolt-E4B), not residency — the webui load state is the residency read
 # 2026-12-30 18:25  omlx-hy4 restart verdict  box=Apple M5 Max 128 GB  oMLX 0.8.9  model=Hy4-flash-oQ4h-mtp  menu=~/.tools/omlx-tel/models.list (only id)
-2026-12-30 18:25	omlx	hy4-restart	cached_blocks	71	files	scan indexed 71, incompatible_files=0, 3.70 GiB
+2026-12-30 18:25	omlx	hy4-restart	indexed_files	71	files	scan indexed 71, incompatible_files=0, 3.70 GiB
 2026-12-30 18:25	omlx	hy4-restart	reused_tokens	102400	tok	first resumed request 104530 prompt tokens, 98.0% efficiency, 50 matched blocks, boundary override hit
-2026-12-30 18:25	omlx	hy4-restart	tier	3	verdict	restart-proof cache; OMLX provider declared 3, gate tracks omlx-up menu
+2026-12-30 18:25	omlx	hy4-restart	tier	3	verdict	restart-proof cache; OMLX provider floor 1, Hy4 model_tiers 3, gate tracks omlx-up menu

@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 12 KB — the engine ladder: this box's per-provider capability
      table, the tier verdicts, the dynamic rung, the declaration seam — read whole before
      touching the EM side of the loop. Caps are dykzei's.
-     At 117 / 8.5 KB → 3 lines under the cap; a new fact evicts one. Check: ~/.pi/scripts/doc-budget -->
+     At 118 / 8.6 KB → 2 lines under the cap; a new fact evicts one. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine ladder: what each engine offers
 
@@ -40,7 +40,7 @@ tier), and `resolve --model` answers that pair's tier; a model nobody moved answ
 |---|---|---|---|---|---|
 | `Splash` :8100 — this box's EM | 3 | `splash-ctl` `up`/`stop`/`restart`, `served_model`, `key` | nothing pibar needs | resume + cache, both (cached=4736–5024 on re-hit) | switch 20.9 s (stop 1.5 + settle 4.5 + up 14.9) |
 | `Strata` :8080 | 1 | `strata-ctl` `up`/`stop`/`restart`, `key` | nothing pibar needs | nothing — the settle destroys both caches (cached=0) | switch 28.3 s (stop 11.3 + settle 8.4 + up 8.6) |
-| `OMLX` :8000 | 3 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | resume + cache across a full stop→start — Hy4 pair measured: 71 files / 3.70 GiB indexed, `incompatible_files=0`, first resumed request 102400/104530 reused (98.0%); the 27B census was a different box menu | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
+| `OMLX` :8000 | 1 · Hy4 pair: 3 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | Hy4 pair resumes + cache across a full stop→start: 71 files / 3.70 GiB indexed, `incompatible_files=0`, first resumed request 102400/104530 reused (98.0%); the 27B census was a different box menu; switch timings are historical SU6a Bolt/Super-VL evidence | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
 | `MlxVlm` :8300 — the 120B VL, **parked as an ED** (nemotron reviews run on Kapitsa) | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |
 | `Kapitsa` :8013 — the ED menu's default pair (`ed-menu.json`) | 1 · 27B pair: 3 | `kapi-ctl` `up`/`stop`/`restart` | nothing pibar needs | resume + cache across a full stop→start — Qwen3.5-family measured (unsloth-27b: 8773/8778 tokens read back, 803 MB in 68 ms, resumed answer correct); the 27B pair is declared `model_tiers` 3 (pi-resume warm-prefilled 46832/48053 after a cold reload); nemotron not covered — runs COLD | resume from SSD 0.15 s TTFT @ 8.8K vs 10.7 s cold; decode ~57 tok/s (DFlash2); gate leg `r-2026-12-07-162725`: ED_rss 73.8 GB under the 107.5 GB Metal ceiling; the pibar-leg switch cycle still owed |
 
@@ -102,7 +102,8 @@ Capabilities live in a sibling file, `engines.json`, beside it in `$PI_CODING_AG
   "engines": {
     "Splash":  {"family": "splash", "tier": 3},
     "Strata":  {"family": "strata", "tier": 1},
-    "OMLX":    {"family": "omlx",   "tier": 3},
+    "OMLX":    {"family": "omlx",   "tier": 1,
+                "model_tiers": {"Hy4-flash-oQ4h-mtp": 3}},
     "Kapitsa": {"family": "kapi",   "tier": 1},
     "MlxVlm":  {"family": "mlx-vlm", "tier": 1}
   }

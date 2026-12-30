@@ -5247,8 +5247,9 @@ chain_guard() { # the declared --sd-session value
   # --- record: the id must be one a prior leg stamped.
   if ! rid=$("$PY" "$LIB/state.py" find-session-record "$STATE_DIR" --session "$sid"); then
     echo "pibar ask: --sd-session $sid names no session any leg stamped — the chain id" >&2
-    echo "  comes from a prior record's sd.session_id (pibar status on that request" >&2
-    echo "  names it). Nothing was written." >&2
+    echo "  comes from a prior record's sd.session_id in its state file" >&2
+    echo "  ($STATE_DIR/<request-id>.json); pibar status names the request id, not the" >&2
+    echo "  chain id. Nothing was written." >&2
     return 1
   fi
   rec="$STATE_DIR/$rid.json"
