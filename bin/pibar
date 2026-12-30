@@ -131,6 +131,22 @@
 # pid appeared). So `run` advances the machine
 # and `guard` runs the exit rule when `run`'s pid is gone or its lease expired.
 #
+# Refusal classes — every refusal answers one of two questions:
+#   MUST-REFUSE: proceeding could strand the box (EM stopped, no way back) or the
+#     call claims a write/submit it cannot honour — refuse before any engine verb,
+#     nothing written. Covers: bad calls (exit 2), held (7), stalled swap (7),
+#     missing binary/profile/prompt/finish (8), box/leg preflights, unresolvable
+#     EM/ED, an EM pibar cannot stop, --standalone on a busy box, chain-guard
+#     mismatches. A live `ask` is must-refuse throughout.
+#   DEGRADE: nothing is stopped and nothing is claimed as written — report the
+#     missing piece by name and exit named-and-clean (or continue with the gap
+#     named). Covers read-only/preview verbs: `help`, `status`, `handoff` lint,
+#     `prune --dry-run`, `doctor` read, bare `ask --dry-run`. A preview that
+#     writes (`ask --dry-run --task`) is must-refuse for keyboard checks and
+#     degrade for leg resolution.
+# When in doubt, must-refuse: a refusal that costs nothing beats a box left with
+# no engine. A new refusal names its class here first.
+#
 # Neither one-shot removes its OWN launchd label, because booting a label out kills a
 # RUNNING job and its process group (measured twice: the second live swap's engine died
 # exactly there). So `run` removes nothing at all — by the time it finishes,

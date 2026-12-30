@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 116 / 6.9 KB → ok, four lines of headroom: a new fact here is still an eviction,
+     At 119 / 7.0 KB → ok, one line of headroom: a new fact here is still an eviction,
      not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
      costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
@@ -15,6 +15,13 @@ Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/r
 **A leg is a provider/port pair, not the word `Splash`** (ruling 16; the family comes from
 `engines.json`). A model id cannot say which box served a round, so every round logs
 `provider / model id / port / pid`, and the profile's `model` field is read for NOTHING.
+
+## Install
+
+Clone to `~/.pi-pkgs/pibar`, `pi install` it (or a `settings.json` package entry —
+`pi.extensions` loads stop/return), and symlink `bin/pibar` → `~/.local/bin/pibar`
+(the only PATH step; no `setup.sh`). Keep `private`/`UNLICENSED`/`0.1.0` (private home
+packages, not published). “Shippable” means the fresh-box drill passes from docs alone.
 
 ## The exit rule is the product
 
@@ -32,9 +39,9 @@ Two processes make that true, because no trap catches `SIGKILL`:
 The lease arbitrates in both directions and the guard decides from **one snapshot per
 poll**: a dead pid is taken over at once, a live one only after the grace in
 `lease.unattended_max_s` (`PIBAR_WEDGE_S`), and only if the launcher says the port is not
-`loading` — **a load is not a wedge**. The invariant is
-**no lease => terminal**: the exit rule commits its phase before releasing, and a lost
-lease stops a conductor mid-swap rather than letting it fight the guard.
+`loading` — **a load is not a wedge**. **No lease => terminal**: the exit rule commits its
+phase before releasing, and a lost lease stops a conductor mid-swap rather than letting it
+fight the guard.
 
 **One writer per byte** and **a terminal phase is not an idle one** are the two
 invariants of the record: `state.py`'s docstring and `job_prune` say what each forbids,
@@ -79,38 +86,34 @@ verdict reopens the one-writer-per-byte invariant.
 
 ## Commands
 
-**`pibar help` is the command list** — the verbs, the escape hatches, and the seam
-defaults, printed from the header of `bin/pibar` so the two cannot disagree. **A new verb
-costs a header line there, not a line here.** What it cannot say: `run` and `guard` both
-refuse a request that already reads `done`/`failed`/`abandoned`, and `main [--print]`
-names provider and resolved model itself rather than going through an engine launcher.
+**`pibar help` is the command list** — verbs, escape hatches, seam defaults — printed from
+`bin/pibar`'s header so the two cannot disagree. **A new verb costs a header line there,
+not a line here.** What it cannot say: `run`/`guard` refuse a `done`/`failed`/`abandoned`
+request, and `main [--print]` names provider/model itself, not via an engine launcher.
 
-Pre-flight refuses **before** stopping anything: a stalled swap (exit 7, `doctor`
-reconciles), a missing binary / profile / prompt / `finish` extension (exit 8), a busy or
-foreign port. The full list is `bin/pibar`'s header, which is where a new refusal gets written.
+Pre-flight refuses **before** stopping anything: stalled swap (exit 7), missing
+binary/profile/prompt/`finish` (exit 8), busy/foreign port. The full list is
+`bin/pibar`'s header, where a new refusal gets written.
 
 ## Seams
 
 The full list is the header of `bin/pibar`, and `pibar help` prints the defaults. The two
-that change what a test can prove: `PIBAR_CTL` is **prepended to PATH**, which is how the
-suite shadows `ps`, `tmux`, `lsof`, `vm_stat` and the engine launcher at once, and
+that change what a test can prove: `PIBAR_CTL` is **prepended to PATH** (how the suite
+shadows `ps`, `tmux`, `lsof`, `vm_stat` and the launcher at once), and
 `PIBAR_SUBMIT=none|plist` submits nothing (`none` is what the suites run with).
 
-State and log live in `$PIBAR_HOME`, default `~/Library/Application Support/pibar`,
+State and log live in `$PIBAR_HOME` (default `~/Library/Application Support/pibar`),
 **outside the working tree**: `git clean -fdx` deletes ignored files, and a clean during a
-swap would erase the only record that the box is standing with no engine. The box's own
-tuning values live beside them — `$PIBAR_HOME/tune.local` (env > file > code default;
-`pibar help` names the file and the knobs it may set).
+swap would erase the only record that the box is standing with no engine. Beside them,
+`$PIBAR_HOME/tune.local` (env > file > code default; `pibar help` names the knobs).
 
 ## Gates
 
 `npm test` — fake engines only, and **the case names are the list** of what it pins. Three
 carry a ruling: the happy path walks every phase with both acceptance lines; **`kill -9`
-mid-swap** — the moment the box has no engine — ends with EM on the main leg and SM
-reopened; and the comeback is pinned from both sides — a finished SD and a killed one
-both landing the parent.
+mid-swap** ends with EM on the main leg and SM reopened; and the comeback is pinned from
+both sides — a finished SD and a killed one both landing the parent.
 
 The live gate stops the engine a session is sitting on, so **dykzei runs it between SM
-runs**, log path in the commit message, `--help` the flag list: `tests/live/census.sh --go`,
-the switch census — it refuses while any engine port answers, and prints the
-`docs/engines.md` lines it measured.
+runs** (log path in the commit message, `--help` for flags): `tests/live/census.sh --go`,
+the switch census — refuses while any engine port answers, prints the measured `docs/engines.md` lines.

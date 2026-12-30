@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 12 KB — the engine ladder: this box's per-provider capability
      table, the tier verdicts, the dynamic rung, the declaration seam — read whole before
      touching the EM side of the loop. Caps are dykzei's.
-     At 118 / 8.6 KB → 2 lines under the cap; a new fact evicts one. Check: ~/.pi/scripts/doc-budget -->
+     At 119 / 8.8 KB → 1 line under the cap; a new fact evicts one. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine ladder: what each engine offers
 
@@ -9,8 +9,7 @@ Design record for the EM side of the loop. The review loop's principles — SM r
 leg runs on ED, the ping-pong — are engine-agnostic: they must not be splash-shaped. The
 ladder is a capability table, not a tier chart: one line per provider whose engine runs on
 this box, naming the verbs it ships, the verbs it has no shim for, what survives its switch,
-and that switch's measured cost (pibar `docs/results.tsv`). Scope is
-this box only; a second box re-takes the census.
+and that switch's measured cost (pibar `docs/results.tsv`); this box only — a second box re-takes the census.
 
 ## The shape of the rule
 
@@ -114,5 +113,7 @@ Capabilities live in a sibling file, `engines.json`, beside it in `$PI_CODING_AG
   `$PI_CODING_AGENT_DIR/engines.json`, else `~/.pi/agent/engines.json`).
 - `family` decides which ctl the conductor shells for the EM-side verbs; `tier` decides what the
   loop may do with the provider's engine.
+- **Flat ctl layout:** `$PIBAR_CTL/<family>-ctl` (default `~/.local/bin`); every `*-tel`
+  symlinks its ctl in, and no per-family path is declared in `engines.json`.
 - `model_tiers` refines `tier` to the pair — exact model id, never a guess.
 - A provider absent from the file is refused by name at the ask — never silently tiered.
