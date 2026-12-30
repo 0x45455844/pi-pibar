@@ -38,7 +38,7 @@ tier), and `resolve --model` answers that pair's tier; a model nobody moved answ
 
 | provider | tier | verbs shipped | no shim for | survives the switch | measured cost |
 |---|---|---|---|---|---|
-| `Splash` :8100 — this box's EM; the ED menu's default pair (NemoChonk, `ed-menu.json`) | 3 | `splash-ctl` `up`/`stop`/`restart`, `served_model`, `key` | nothing pibar needs | resume + cache, both (cached=4736–5024 on re-hit) | switch 20.9 s (stop 1.5 + settle 4.5 + up 14.9) |
+| `Splash` :8100 — this box's EM; the ED menu's default pair (`ed-menu.json`) | 3 | `splash-ctl` `up`/`stop`/`restart`, `served_model`, `key` | nothing pibar needs | resume + cache, both (cached=4736–5024 on re-hit) | switch 20.9 s (stop 1.5 + settle 4.5 + up 14.9) |
 | `Strata` :8080 | 1 | `strata-ctl` `up`/`stop`/`restart`, `key` | nothing pibar needs | nothing — the settle destroys both caches (cached=0) | switch 28.3 s (stop 11.3 + settle 8.4 + up 8.6) |
 | `OMLX` :8000 | 1 · Hy4 pair: 3 | `omlx-ctl` `up`/`stop`/`restart`, `status`, `key` | nothing pibar needs | Hy4 pair resumes + cache across a full stop→start: 71 files / 3.70 GiB indexed, `incompatible_files=0`, first resumed request 102400/104530 reused (98.0%); the 27B census was a different box menu; switch timings are historical SU6a Bolt/Super-VL evidence | switch 9.6 s (stop 1.6 + settle 4.6 + up 3.4) |
 | `MlxVlm` :8300 — the 120B VL, **parked as an ED** (reviews run on Splash) | 1 | `mlx-vlm-ctl` `up`/`stop`/`restart` | nothing pibar needs | APC disk cache carries the cold load (13 s of the 17.1) | cold load 17.1 s; the leg locks the box for its whole duration |

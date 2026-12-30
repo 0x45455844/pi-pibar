@@ -245,10 +245,10 @@ export function env(over = {}) {
     FAKE_PANE_LINE: join(stateDir, "pane-line"),
     ...over,
   };
-  // The box default decoupled ED from the session's provider (Kapitsa is the
-  // reviewer — bin/pibar's ED_PROVIDER default), so the suite pins the pair
-  // explicitly: a case overriding PI_PROVIDER drags ED along, unless it names
-  // its own.
+  // The box default decoupled ED from the session's provider (the ED menu's
+  // default pair — bin/pibar's ED_PROVIDER default, resolved from ed-menu.json),
+  // so the suite pins the pair explicitly: a case overriding PI_PROVIDER drags
+  // ED along, unless it names its own.
   if (!("PIBAR_ED_PROVIDER" in over) && merged.PI_PROVIDER) {
     merged.PIBAR_ED_PROVIDER = merged.PI_PROVIDER;
   }

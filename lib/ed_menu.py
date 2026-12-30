@@ -14,8 +14,8 @@ declaration carries no docs):
 
 Eligibility is OPEN (dykzei's ruling): every engine declared on the box may serve as
 ED unless this menu parks it. The menu does NOT enumerate the eligible engines — an
-enumeration excludes by omission, and ED is open across tiers and permutations: the
-default ED is itself tier 1, and EM and ED may be any declared engine (EM on
+enumeration excludes by omission, and ED is open across tiers and permutations:
+EM and ED may be any declared engine (EM on
 Kapitsa+27B with ED on Splash, EM on Strata, the same engine on both — all legal).
 A non-parked engine is available. Whether a specific model is wired is the ask's
 leg_resolve (models.json) and engines.py (family/tier) to refuse, by name: the menu
