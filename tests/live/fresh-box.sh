@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# fresh-box.sh — the G1 drill: pibar + one tel on a clean HOME, from docs alone.
+#
+# Copies this repo's working tree and clones splash-tel into a scratch layout
+# (never ~/.tools) — the working tree, because a drill run before the commit
+# must test what is about to land, not the last commit;
+# seeds a scratch agent dir from lib/*.json.example retargeted at splash,
+# symlinks bin/pibar and splash-ctl into a scratch $PIBAR_CTL, and runs the
+# four verbs README § Install promises: help, status, bare `ask --dry-run`,
+# and a `--dry-run --task` preview. No engine is started and no live swap
+# happens: a 20-line fake answers /v1/models + /status on a scratch port so
+# ask's pre-flight has an EM to plan against, and the key file it reads is
+# the one `splash-ctl key --show` reads — seeded with the fake's key, as
+# `splash-up` would leave it. `pi install` (README step 1) is not drilled:
+# there is no pi in a clean HOME, and the conductor verbs are what this
+# proves.
+#
+#   tests/live/fresh-box.sh
+#   SPLASH_TEL_SRC=$HOME/.tools/splash-tel tests/live/fresh-box.sh   # local clone
+#
+# Exits non-zero at the first verb that disagrees; the scratch tree is kept
+# and its path printed, so a failure can be inspected.
+
+set -eu
+
+REPO=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+TEL_SRC="${SPLASH_TEL_SRC:-git@github.com:0x45455844/splash-tel.git}"
+EM_ID="drill/model"
+D=$(mktemp -d "${TMPDIR:-/tmp}/pibar-fresh-box.XXXXXX")
+echo "fresh-box: scratch $D"
+
+fail() { echo "fresh-box: FAIL: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "need $1 on PATH"; }
+need git; need python3; need node
+
+# A scratch port nobody answers on — the drill's own, never a live engine's.
+PORT=""
+for candidate in 18923 18924 18925 18926 18927; do
+  if python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1', $candidate)) else 1)"; then
+    PORT=$candidate; break
+  fi
+done
+[ -n "$PORT" ] || fail "no free port in 18923-18927"
+
+mkdir -p "$D/home" "$D/tools" "$D/agent" "$D/ctl" "$D/repo"
+mkdir -p "$D/tools/pibar"
+tar -C "$REPO" --exclude=.git --exclude=node_modules -cf - . | tar -C "$D/tools/pibar" -xf - \
+  || fail "copy pibar working tree"
+git clone -q --no-hardlinks "$TEL_SRC" "$D/tools/splash-tel" || fail "clone splash-tel ($TEL_SRC)"
+ln -sfn "$D/tools/pibar/bin/pibar" "$D/ctl/pibar" || fail "link pibar"
+ln -sfn "$D/tools/splash-tel/splash-ctl" "$D/ctl/splash-ctl" || fail "link splash-ctl"
+[ -x "$D/ctl/pibar" ] || fail "pibar link is not executable"
+
+# Seed the agent dir from the examples, retargeted at splash (the tel
+# cloned above), plus the models.json row that declares the provider.
+cp "$REPO/lib/engines.json.example" "$D/agent/engines.json"
+cp "$REPO/lib/ed-menu.json.example" "$D/agent/ed-menu.json"
+D="$D" PORT="$PORT" EM_ID="$EM_ID" python3 - <<'PYEOF' || fail "seed agent dir"
+import json, os
+d, port, em = os.environ["D"], os.environ["PORT"], os.environ["EM_ID"]
+agent = os.path.join(d, "agent")
+engines = json.load(open(os.path.join(agent, "engines.json")))
+engines["engines"] = {"Splash": {"family": "splash", "tier": 1}}
+json.dump(engines, open(os.path.join(agent, "engines.json"), "w"), indent=2)
+menu = json.load(open(os.path.join(agent, "ed-menu.json")))
+menu["default"] = {"provider": "Splash", "model": em}
+menu["parked"] = []
+json.dump(menu, open(os.path.join(agent, "ed-menu.json"), "w"), indent=2)
+models = {"providers": {"Splash": {
+    "baseUrl": f"http://127.0.0.1:{port}/v1",
+    "api": "openai-completions",
+    "apiKey": "!" + chr(36) + f"PIBAR_CTL/splash-ctl key --show {port}",
+    "models": [{"id": em, "reasoning": True, "input": ["text"],
+                "contextWindow": 262144, "maxTokens": 16384}],
+}}}
+json.dump(models, open(os.path.join(agent, "models.json"), "w"), indent=2)
+PYEOF
+
+# The key file `splash-ctl key --show` reads — seeded with the fake's key.
+KEY_DIR="$D/home/Library/Application Support/Splash/api-keys"
+mkdir -p "$KEY_DIR"
+printf 'fakekey\n' > "$KEY_DIR/$PORT"
+
+# The askable repo: HEAD + .gate + a §1/§2/§3/§5/§6 body (tests/brief.mjs shape).
+cat > "$D/repo/BRIEF.md" <<'EOF'
+## 1. TASK
+
+Review the change in the repo named in the front matter and say what is wrong with it.
+
+## 2. REASONING
+
+- The leg's brief is a handoff, and a handoff has two authors: the body is the SM's half and
+  §0 and §4 are the tool's, so a body that typed either is a collision the writer refuses.
+
+## 3. JOB
+
+- Read the diff and its tests, then name what is wrong and where.
+
+## 5. RULINGS
+
+- Nothing is ruled here; the leg's findings are the answer.
+
+## 6. NEXT
+
+1. Fix every finding and re-run the gate the front matter names.
+EOF
+printf 'printf ok\n' > "$D/repo/.gate"
+printf '# Fixture\n' > "$D/repo/README.md"
+git -C "$D/repo" init -q
+git -C "$D/repo" config user.email drill@example.com
+git -C "$D/repo" config user.name "fresh-box drill"
+git -C "$D/repo" add -A
+git -C "$D/repo" commit -q -m "the fixture repo"
+
+# The fake engine: /status says what /v1/models says, idle, behind the key.
+cat > "$D/fake-engine.mjs" <<'EOF'
+import http from "node:http";
+const [port, id] = [Number(process.argv[2]), process.argv[3]];
+http.createServer((req, res) => {
+  if (req.headers.authorization !== "Bearer fakekey") {
+    res.writeHead(401, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "bad key" }));
+    return;
+  }
+  if (req.url === "/status") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ instance: { model: id }, active_requests: [] }));
+  } else if (req.url === "/v1/models") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ data: [{ id }] }));
+  } else {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "no door" }));
+  }
+}).listen(port, "127.0.0.1");
+EOF
+node "$D/fake-engine.mjs" "$PORT" "$EM_ID" &
+FAKE_PID=$!
+trap 'kill "$FAKE_PID" 2>/dev/null || true' EXIT
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  python3 -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:$PORT/v1/models', headers={'Authorization': 'Bearer fakekey'}), timeout=2).status == 200 else 1)" 2>/dev/null && break
+  sleep 0.2
+done
+
+pibar() {
+  env -i HOME="$D/home" PATH="$PATH" PI_CODING_AGENT_DIR="$D/agent" \
+    PIBAR_HOME="$D/state" PIBAR_CTL="$D/ctl" PIBAR_SUBMIT=none \
+    PIBAR_PORT="$PORT" PI_PROVIDER="${1:-Splash}" PI_MODEL="$EM_ID" \
+    PI_SESSION_ID=drill-parent \
+    "$D/ctl/pibar" "${@:2}"
+}
+
+OUT=$("$D/ctl/pibar" help 2>&1) || fail "help exited non-zero"
+printf '%s' "$OUT" | grep -q 'pibar ask' || fail "help did not print the command list"
+echo "fresh-box: help ok"
+
+OUT=$(pibar Splash status 2>&1) || fail "status exited non-zero"
+printf '%s' "$OUT" | grep -q 'no request yet' || fail "status did not report no request yet"
+printf '%s' "$OUT" | grep -q 'command not found' && fail "status printed a shell error"
+echo "fresh-box: status ok"
+
+OUT=$(pibar Undeclared status 2>&1) || fail "status (undeclared provider) exited non-zero"
+printf '%s' "$OUT" | grep -q 'command not found' && fail "status (undeclared) printed a shell error"
+printf '%s' "$OUT" | grep -q 'no-provider' || fail "status (undeclared) did not name the missing declaration"
+echo "fresh-box: status (undeclared provider) ok"
+
+pibar Splash ask --dry-run >/dev/null 2>&1 || fail "bare ask --dry-run exited non-zero"
+[ -z "$(ls -1 "$D/state/state"/*.json 2>/dev/null)" ] || fail "bare ask --dry-run wrote a state file"
+echo "fresh-box: bare ask --dry-run ok"
+
+pibar Splash ask --dry-run --task "$D/repo/BRIEF.md" --repo "$D/repo" --role reviewer >/dev/null 2>&1 \
+  || fail "ask --dry-run --task exited non-zero"
+ls -1 "$D/state/handoff"/dry-*.md >/dev/null 2>&1 || fail "task preview wrote no dry handoff"
+echo "fresh-box: ask --dry-run --task ok"
+
+echo "fresh-box: PASS ($D)"

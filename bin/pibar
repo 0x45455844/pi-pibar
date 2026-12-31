@@ -5501,7 +5501,15 @@ cmd_status() {
     echo "  log      $LOG_DIR/$ID.log"
   fi
   echo "engine now:"
-  "$(em_ctl)" status "$PORT" 2>&1 | sed 's/^/  /'
+  # em_ctl fails when no EM family resolves (no record, provider undeclared);
+  # the failure already named itself via log_err — asking an empty command
+  # here would only add a shell error to a DEGRADE verb that exits 0.
+  local ctl
+  if ctl=$(em_ctl); then
+    "$ctl" status "$PORT" 2>&1 | sed 's/^/  /'
+  else
+    echo "  engine now: no EM family to ask (the line above names why)"
+  fi
   return 0
 }
 

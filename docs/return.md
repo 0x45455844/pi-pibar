@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 35 / 2.7 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 55 / 3.9 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The return — the one comeback, and what keeps it warm
 
@@ -33,3 +33,23 @@ keyboard (a name, not a gate), and the warm-return gate verdicts it after the fa
 **The parent session file is an artifact, not a context.** `pi --session <id>`
 stays available for archaeology and the handoff's front matter names the parent
 id, so digging is one command.
+
+## What each ending means
+
+`finish` ends the leg and is where the RESULT's **shape** is argued: it runs
+`lib/result.py`, refuses a verdict-less RESULT in front of the delegate while ED is warm,
+renames the file into place, and shuts the session down. `run` asks the **same** program at
+the boundary — a file a hand typed never passed through the tool — and then:
+
+| the leg ended | RESULT | SM comes back as |
+|---|---|---|
+| finished | valid | the parent: `pi --session <id>` — the message names the RESULT |
+| exited / never started / no window | none or invalid | the parent, with the reason in the record |
+| deadline | whatever | warned in-pane, the **window left standing** for the operator (ruling 14), then the exit rule |
+
+The parent is the comeback for every role — the session that knows what it asked for.
+The leg's budget is `request.deadline_s` — the profile's
+`deadlineMs` unless the call overrides it — and the guard's backstop is that number plus
+its grace, so a guard cannot overtake a leg still inside its own deadline. SD writes the
+FILE, `run` writes the RECORD: `result.*` is `run`'s, and a fourth writer stamping its own
+verdict reopens the one-writer-per-byte invariant (`lib/state.py`).

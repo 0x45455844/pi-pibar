@@ -18,10 +18,24 @@ Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/r
 
 ## Install
 
-Clone to `~/.pi-pkgs/pibar`, `pi install` it (or a `settings.json` package entry —
-`pi.extensions` loads stop/return), and symlink `bin/pibar` → `~/.local/bin/pibar`
-(the only PATH step; no `setup.sh`). Keep `private`/`UNLICENSED`/`0.1.0` (private home
-packages, not published). “Shippable” means the fresh-box drill passes from docs alone.
+No `setup.sh` — three steps, each a symlink or a copy:
+
+1. Clone to `~/.pi-pkgs/pibar` and `pi install` it, or add it as a `settings.json`
+   package entry. `pi.extensions` loads only `pibar-stop`/`pibar-return` globally;
+   `pibar-finish` and the SD guards load **only by explicit `-e`** — `profiles/sd.json`
+   names them by paths relative to the profile file, and the leg launches
+   `--no-extensions` with those paths, never `settings.json`.
+2. Symlink `bin/pibar` → `~/.local/bin/pibar` (the one PATH step).
+3. Clone one `*-tel` and run its `setup.sh`: it symlinks its `*-ctl` into
+   `$PIBAR_CTL` (default `~/.local/bin`) and installs the engine. Then seed the
+   agent dir (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) from
+   `lib/engines.json.example` and `lib/ed-menu.json.example`, retargeting the
+   provider, family and ED default at the tel you cloned, and declare the
+   provider in `models.json` with an `apiKey` command of the form
+   `!…/<family>-ctl key …`.
+
+Keep `private`/`UNLICENSED`/`0.1.0` (private home packages, not published).
+“Shippable” means `tests/live/fresh-box.sh` passes from these steps alone.
 
 ## The exit rule is the product
 
@@ -69,20 +83,8 @@ because it is an allowlist. `extensions/pibar-finish.js` loads by `--extension`,
 `finish` ends the leg and is where the RESULT's **shape** is argued: it runs
 `lib/result.py`, refuses a verdict-less RESULT in front of the delegate while ED is warm,
 renames the file into place, and shuts the session down. `run` asks the **same** program at
-the boundary — a file a hand typed never passed through the tool — and then:
-
-| the leg ended | RESULT | SM comes back as |
-|---|---|---|
-| finished | valid | the parent: `pi --session <id>` — the message names the RESULT |
-| exited / never started / no window | none or invalid | the parent, with the reason in the record |
-| deadline | whatever | warned in-pane, the **window left standing** for the operator (ruling 14), then the exit rule |
-
-The parent is the comeback for every role — the session that knows what it asked for.
-The leg's budget is `request.deadline_s` — the profile's
-`deadlineMs` unless the call overrides it — and the guard's backstop is that number plus
-its grace, so a guard cannot overtake a leg still inside its own deadline. SD writes the
-FILE, `run` writes the RECORD: `result.*` is `run`'s, and a fourth writer stamping its own
-verdict reopens the one-writer-per-byte invariant.
+the boundary — a file a hand typed never passed through the tool. What each ending means
+for the comeback: `docs/return.md`.
 
 ## Commands
 
@@ -97,15 +99,13 @@ port. The full list is `bin/pibar`'s header, where a new refusal gets written.
 
 ## Seams
 
-The full list is the header of `bin/pibar`, and `pibar help` prints the defaults. The two
-that change what a test can prove: `PIBAR_CTL` is **prepended to PATH** (how the suite
-shadows `ps`, `tmux`, `lsof`, `vm_stat` and the launcher at once), and
-`PIBAR_SUBMIT=none|plist` submits nothing (`none` is what the suites run with).
-
-State and log live in `$PIBAR_HOME` (default `~/Library/Application Support/pibar`),
-**outside the working tree**: `git clean -fdx` deletes ignored files, and a clean during a
-swap would erase the only record that the box is standing with no engine. Beside them,
-`$PIBAR_HOME/tune.local` (env > file > code default; `pibar help` names the knobs).
+The full list is the header of `bin/pibar`; `pibar help` prints the defaults. Two change
+what a test can prove: `PIBAR_CTL` is **prepended to PATH** (the suite shadows `ps`,
+`tmux`, `lsof`, `vm_stat` and the launcher at once), and `PIBAR_SUBMIT=none` submits
+nothing. State and log live in `$PIBAR_HOME` (default `~/Library/Application Support/pibar`),
+**outside the working tree** — a `git clean -fdx` during a swap would erase the only
+record that the box is standing with no engine — beside `$PIBAR_HOME/tune.local`
+(env > file > code default; `pibar help` names the knobs).
 
 ## Gates
 
