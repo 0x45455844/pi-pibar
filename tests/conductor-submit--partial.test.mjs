@@ -15,8 +15,6 @@ import {
 
 const bootstraps = (text) =>
   [...text.matchAll(/cmd=launchctl-bootstrap arg=gui\/\d+ arg=(\S+)/g)].map((m) => m[1]);
-const bootouts = (text) =>
-  [...text.matchAll(/cmd=launchctl-bootout arg=gui\/\d+\/(\S+)/g)].map((m) => m[1]);
 
 test("a guard submit failure submits no run job and ask exits nonzero", async () => {
   const mark = callsText().length;
@@ -54,7 +52,6 @@ test("a run submit failure boots the guard out again and ask exits nonzero", asy
 });
 
 test("a failed guard cleanup is reported as a guard that may still stand", async () => {
-  const mark = callsText().length;
   const r = await pibar(["ask"], {
     env: {
       PIBAR_SUBMIT: "launchctl",
@@ -67,4 +64,19 @@ test("a failed guard cleanup is reported as a guard that may still stand", async
     "a failed bootout must not be reported as a removed guard");
   assert.doesNotMatch(r.stdout + r.stderr, /no job stands/,
     "no clean claim while the guard may stand");
+});
+
+test("a failed guard-spec removal is reported as a guard that may still stand", async () => {
+  const r = await pibar(["ask"], {
+    env: {
+      PIBAR_SUBMIT: "launchctl",
+      FAKE_LAUNCHCTL_FAIL_BOOTSTRAP: "run",
+      FAKE_RM_FAIL_GUARD: "1",
+    },
+  });
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /guard cleanup FAILED/,
+    "an rm failure on the guard spec must not be reported as removed");
+  assert.doesNotMatch(r.stdout + r.stderr, /no job stands/,
+    "no clean claim while the guard spec may stand");
 });

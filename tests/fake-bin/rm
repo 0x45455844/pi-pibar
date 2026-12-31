@@ -1,0 +1,13 @@
+#!/bin/sh
+# Fake rm for the pibar suite: delegates to /bin/rm, except that with
+# FAKE_RM_FAIL_GUARD set it fails (exit 1, removing nothing) on any
+# `*.guard.plist` argument — the job_remove cleanup path under test.
+set -u
+if [ "${FAKE_RM_FAIL_GUARD:-}" = "1" ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      *.guard.plist) exit 1 ;;
+    esac
+  done
+fi
+exec /bin/rm "$@"

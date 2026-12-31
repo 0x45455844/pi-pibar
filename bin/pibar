@@ -23,9 +23,10 @@
 #   or the adopted file — printed at the last moment the box is still yours (the live path) or
 #   at the end of the dry log. IT CHANGES NOTHING: no preview, no stop, no skip — a leg launched
 #   with --print runs and the box swaps exactly as without it.
-#   A refused compose writes NOTHING (no state file, no job) except exit 3, which
-#   leaves the handoff standing with no receipt. It is ask's exit code:
-#   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt,
+#   A refused compose writes NOTHING (no state file, no job) except exit 3:
+#   a receipt failure leaves the handoff standing, an internal write fault may
+#   leave a partial file. It is ask's exit code:
+#   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt (or a partial write),
 #   6 the NAME is taken, not the body: one handoff, one receipt, and a dry leg that
 #   finished inside its own second collides with the next ask landing in the same one —
 #   clear the taken receipt or ask again; there is nothing wrong with the brief
@@ -3898,12 +3899,12 @@ job_submit() { # label, program, args...
 job_remove() {
   local label="$1"
   case "$SUBMIT" in
-    launchctl) "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null || return 2
-               log "removed job $label" ;;
+    launchctl) "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null || return 2 ;;
     plist) ;; # no registration exists; the spec file below is the whole job
     *) return 0 ;;
   esac
-  rm -f "$LAUNCHD_DIR/$label.plist"
+  rm -f "$LAUNCHD_DIR/$label.plist" || return 2
+  log "removed job $label"
   return 0
 }
 
@@ -4590,8 +4591,9 @@ cmd_ask() {
   em_host="$HOST"; em_port="$PORT"
 
   # The chain guard. `--sd-session` declares the leg RESUMES a session a prior
-  # leg stamped; the guard answers at the keyboard — before the held check, before the
-  # gates, before anything is written or probed — and refuses the chain by name when any
+  # leg stamped; the guard answers at the keyboard — before the held check and the
+  # gates, writing no state file or handoff (declaration/profile probes may precede
+  # it) — and refuses the chain by name when any
   # fact of it disagrees with the call. It runs on the dry run too: a fact about the call
   # and the records, answered while the box is still yours.
   if [ -n "$sd_session" ]; then
@@ -4967,8 +4969,9 @@ cmd_ask() {
   # BEFORE `state.py new`, and that is load-bearing rather than stylistic: `request.*` has no
   # owner in `state.py`'s WRITERS, so `ask` cannot `set` this field once the base is written
   # — the RESOLVED path has to ride in on the base. A linter/bad-call refusal therefore
-  # leaves no state file, no job, no handoff, and no receipt; a receipt failure (exit 3)
-  # leaves the handoff standing and no receipt.
+  # leaves no state file, no job, no handoff, and no receipt; a receipt failure
+  # (exit 3, HANDOFF_FILE set) leaves the handoff standing; an internal publish
+  # fault (exit 3, no HANDOFF_FILE) may leave a partial file.
   #
   # The CALLER owns the id and the `--out` default, and here both are ask's: `r-<ts>` names
   # §0, `$PIBAR_HOME/handoff/r-<ts>.md`, and the `.json` receipt beside it; a dry run takes the
@@ -5014,7 +5017,7 @@ cmd_ask() {
       if [ -n "$HANDOFF_FILE" ]; then
         log "REFUSED  the handoff was WRITTEN but not receipted (exit $crc) — no state file, no job; $HANDOFF_FILE stands and its receipt does not"
       else
-        log "REFUSED  the handoff was refused (exit $crc) — nothing written: no state file, no job, no handoff, no receipt"
+        log "REFUSED  the handoff was refused (exit $crc) — nothing sendable written: no state file, no job, no receipt (a partial file may stand)"
       fi
       local cline
       while IFS= read -r cline; do
@@ -6050,7 +6053,7 @@ usage() {
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
   # Restated whenever the header block grows — the pin ("the id the engine actually
   # served") moves with the last line, and this number is the restatement.
-  sed -n '4,90p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,91p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:
