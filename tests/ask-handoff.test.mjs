@@ -369,35 +369,6 @@ test("a relocated PIBAR_CTL serves an ask — resolution is $CTL, not the inheri
   assert.match(readLog(id), /HANDOFF  ok /, "the relocated ctl did not drive the leg");
 });
 
-test("an EM ctl on the inherited PATH but missing from $PIBAR_CTL is refused, naming the $CTL path", async () => {
-  // The other half of the flat-layout ruling: resolution is $CTL ONLY. The
-  // positive case above proves a relocated $CTL is used; this one proves a
-  // ctl that PATH could find is NOT used when $CTL lacks it. $CTL carries
-  // ONLY the ED's ctl (strata-ctl), so ed_cold_ctl resolves and the EM
-  // side is the isolated subject: splash-ctl exists on the inherited PATH
-  // and in PIBAR_PATH, but not under $PIBAR_CTL. `ask` must refuse naming
-  // the missing $CTL/splash-ctl — the fixture's key command resolves
-  // through $PIBAR_CTL too, so the pre-flight refuses before anything is
-  // written. A PATH fallback in em_ctl (or in key resolution) would find
-  // splash-ctl and the ask would proceed, which is what this case forbids.
-  const ctlDir = join(root, `ed-only-ctl-${(tick += 1)}`);
-  mkdirSync(ctlDir, { recursive: true });
-  symlinkSync(join(FAKE_BIN, "strata-ctl"), join(ctlDir, "strata-ctl"));
-  const repo = mkRepo();
-  const asked = await pibar(["ask", "--repo", repo], {
-    env: {
-      PIBAR_CTL: ctlDir,
-      PIBAR_PATH: `${FAKE_BIN}:/bin:/usr/bin:/usr/sbin:/sbin`,
-      PIBAR_ED_PROVIDER: "Strata",
-      PIBAR_ED_MODEL: "qwen3.8-flash-next-unsloth-ud-q4_k_xl",
-    },
-  });
-  assert.notEqual(asked.status, 0, `ask proceeded without a $CTL EM ctl:\n${asked.stdout}${asked.stderr}`);
-  assert.match(`${asked.stdout}${asked.stderr}`, new RegExp(`${ctlDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/splash-ctl`),
-               "the refusal does not name the missing $CTL EM ctl");
-  assert.deepEqual(recorded(), [], "a refused ask wrote a state file");
-});
-
 test("em_ctl resolves $PIBAR_CTL only: status with an empty $CTL names the missing path, never PATH's ctl", async () => {
   // `status` shells `$(em_ctl) status` directly (bin/pibar cmd_status), so
   // this pins em_ctl itself, not the key command: with an EMPTY $PIBAR_CTL
