@@ -552,6 +552,39 @@ test("a taken dry name answers its own code — 6, and the line names the NAME, 
   assert.deepEqual(recorded(), [], "a dry run wrote a state file");
 });
 
+test("a stale or incomplete receipt answers 6 without claiming the handoff stands", async () => {
+  const repo = mkRepo();
+  const first = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile],
+                            { brief: false });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const id = requestId(first.stdout);
+  const md = join(home, "handoff", `dry-${id}.md`);
+  const receipt = join(home, "handoff", `dry-${id}.json`);
+  const receiptBefore = readFileSync(receipt, "utf8");
+
+  // Stale: the handoff is gone, the receipt stands. The refusal must name
+  // the receipt, not claim the handoff is there.
+  rmSync(md);
+  const stale = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile],
+                            { brief: false, env: { FAKE_CLOCK_ID: id.slice(2) } });
+  assert.equal(stale.status, 6, stale.stdout + stale.stderr);
+  assert.match(stale.stdout, /REFUSED  the NAME is taken \(exit 6\)/);
+  assert.match(stale.stdout + stale.stderr, /stale receipt/);
+  assert.doesNotMatch(stale.stdout, /the existing handoff and receipt stand/);
+  assert.equal(existsSync(md), false, "the stale handoff must not be recreated");
+  assert.equal(readFileSync(receipt, "utf8"), receiptBefore, "the stale receipt is untouched");
+
+  // Incomplete: the receipt records no handoff.path. Same answer, same
+  // honesty about what stands.
+  rmSync(receipt);
+  writeFileSync(receipt, "");
+  const incomplete = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile],
+                                 { brief: false, env: { FAKE_CLOCK_ID: id.slice(2) } });
+  assert.equal(incomplete.status, 6, incomplete.stdout + incomplete.stderr);
+  assert.match(incomplete.stdout + incomplete.stderr, /records no handoff\.path/);
+  assert.doesNotMatch(incomplete.stdout, /the existing handoff and receipt stand/);
+});
+
 test("a dry run refuses what the live call would refuse, at the same exit code", async () => {
   // The dry run's whole claim is "this is what the real call does", and a call that answers 0
   // where the live one answers 1 is not a preview of it. A repo with a HEAD and NO gate has no

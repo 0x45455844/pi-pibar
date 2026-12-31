@@ -26,8 +26,8 @@
 #   A refused compose writes NOTHING new (no state file, no job; the
 #   diagnostic ask-compose.err may be written) except exit 3: a receipt
 #   failure leaves the handoff standing, an internal write fault may leave
-#   a partial file, and exit 6 leaves the existing handoff and receipt
-#   standing. It is ask's exit code:
+#   a partial file, and exit 6 leaves the existing receipt standing (the
+#   handoff may be gone). It is ask's exit code:
 #   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt (or a partial write),
 #   6 the NAME is taken, not the body: one handoff, one receipt, and a dry leg that
 #   finished inside its own second collides with the next ask landing in the same one —
@@ -5017,9 +5017,11 @@ cmd_ask() {
       # write returned 0, so it is the fact that tells the two apart: branching on `crc`
       # alone would promise a file the internal path does not have.
       if [ "$crc" = 6 ]; then
-        log "REFUSED  the NAME is taken (exit 6) — the existing handoff and receipt stand; no new state file, job or handoff was written"
+        log "REFUSED  the NAME is taken (exit 6) — the existing receipt stands (the handoff may be gone); no new state file, job or handoff was written"
       elif [ -n "$HANDOFF_FILE" ]; then
         log "REFUSED  the handoff was WRITTEN but not receipted (exit $crc) — no state file, no job; $HANDOFF_FILE stands and its receipt does not"
+      elif [ "$crc" = 3 ]; then
+        log "REFUSED  internal write error (exit 3) — no sendable handoff; a partial file and the diagnostic ask-compose.err may stand"
       else
         log "REFUSED  the handoff was refused (exit $crc) — nothing sendable written: no state file, no job, no receipt (a partial file and the diagnostic ask-compose.err may stand)"
       fi
