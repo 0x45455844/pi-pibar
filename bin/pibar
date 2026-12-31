@@ -2104,7 +2104,9 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
     # answered), and no message on the line. The brief rides state/return/msg.<sid> for
     # pibar-return.js — loaded by its explicit -e path, which --no-extensions still
     # honours — to inject ~3s after session_start. The stop agent rides the same way
-    #; PIBAR_HOME, which both extensions' dirs ride on, is in the base env.
+    #; PIBAR_HOME, which the stop agent's dir rides on, is in the base env, and the
+    # delegate dials ride on DELEGATE_REPEAT_CONFIG /
+    # DELEGATE_ROLE_TEMPERATURE_CONFIG, also in the base env.
     SD_LINE=$(printf "$env_fmt --session %s --no-extensions --no-skills --no-mcp -e %s -e %s %s" \
       ${env_args[@]+"${env_args[@]}"} "$(q "$PI")" "$(q "$chained")" "$(q "$RETURN_EXT")" "$(q "$STOP_EXT")" "$prof")
     if ! write_chain_msg "$chained" "$brief_msg"; then

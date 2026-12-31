@@ -4,7 +4,8 @@
 # Copies this repo's working tree and clones splash-tel into a scratch layout
 # (never ~/.tools) — the working tree, because a drill run before the commit
 # must test what is about to land, not the last commit;
-# seeds a scratch agent dir from lib/*.json.example retargeted at splash,
+# seeds a scratch agent dir (models.json) and a scratch $PIBAR_HOME/config
+# (engines.json, ed-menu.json) from lib/*.json.example retargeted at splash,
 # symlinks bin/pibar and splash-ctl into a scratch $PIBAR_CTL, and runs the
 # four verbs README § Install promises: help, status, bare `ask --dry-run`,
 # and a `--dry-run --task` preview. No engine is started and no live swap

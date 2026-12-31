@@ -33,9 +33,10 @@
  * call with no final text, and the conductor would report `missing_terminal_answer`
  * — our own stop, misnamed, with the report thrown away.
  *
- * THE NUMBERS ARE DATA, PER ROLE: `delegate-repeat.json` in the agent dir
- * (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`; override with
- * `DELEGATE_REPEAT_CONFIG`), one entry per role — the same shape and the same
+ * THE NUMBERS ARE DATA, PER ROLE: `delegate-repeat.json` in pibar's config
+ * home (`$PIBAR_HOME/config/`; pibar injects `DELEGATE_REPEAT_CONFIG` into
+ * every leg's env — the agent dir is only a fallback for non-pibar launches),
+ * one entry per role — the same shape and the same
  * reasoning as the temperature map in `./role-temperature.ts`, including the shim
  * per role: the conductor launches the leg with `--no-extensions
  * --extension <path>` and passes no role name in the environment, so the file the

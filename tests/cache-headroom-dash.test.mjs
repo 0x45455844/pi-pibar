@@ -12,7 +12,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import dash, { parseHygiene, statusLine, isWarn, resolveEngine }
+import dash, { parseHygiene, statusLine, isWarn, resolveEngine, enginesDir }
   from "../extensions/cache-headroom.ts";
 
 // A hygiene report verbatim in shape, with the headroom line's numbers as the variable.
@@ -88,6 +88,28 @@ test("the session guard: the session's own engine resolves to family splash, and
   }
 });
 
+test("enginesDir follows the pibar declaration home, never the agent dir", () => {
+  const saved = { seam: process.env.PIBAR_ENGINES_JSON, home: process.env.PIBAR_HOME, agent: process.env.PI_CODING_AGENT_DIR };
+  try {
+    process.env.PIBAR_ENGINES_JSON = "/scratch/engines.json";
+    assert.equal(enginesDir(), "/scratch");
+
+    delete process.env.PIBAR_ENGINES_JSON;
+    process.env.PIBAR_HOME = "/scratch/pibar";
+    assert.equal(enginesDir(), "/scratch/pibar/config");
+
+    // A declaration in the agent dir is not consulted: the default is pibar's
+    // home under HOME, whatever PI_CODING_AGENT_DIR says.
+    process.env.PI_CODING_AGENT_DIR = "/scratch/agent";
+    delete process.env.PIBAR_HOME;
+    assert.equal(enginesDir(), join(process.env.HOME, "Library", "Application Support", "pibar", "config"));
+  } finally {
+    for (const [k, v] of [["PIBAR_ENGINES_JSON", saved.seam], ["PIBAR_HOME", saved.home], ["PI_CODING_AGENT_DIR", saved.agent]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
+});
+
 test("the extension wires session_start and model_select to the footer, and shutdown clears the timer", async () => {
   const handlers = {};
   const statuses = [];
@@ -118,8 +140,8 @@ test("the extension wires session_start and model_select to the footer, and shut
         theme: { fg: (_role, text) => text },
       },
     });
-    const prev = { dir: process.env.PI_CODING_AGENT_DIR, path: process.env.PATH };
-    process.env.PI_CODING_AGENT_DIR = dir;
+    const prev = { seam: process.env.PIBAR_ENGINES_JSON, path: process.env.PATH };
+    process.env.PIBAR_ENGINES_JSON = join(dir, "engines.json");
     process.env.PATH = `${bin}:${process.env.PATH}`;
     try {
       // A Kapitsa session: no setStatus call at all, and no interval to leak — the
@@ -140,8 +162,8 @@ test("the extension wires session_start and model_select to the footer, and shut
 
       await handlers.session_shutdown({});
     } finally {
-      if (prev.dir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-      else process.env.PI_CODING_AGENT_DIR = prev.dir;
+      if (prev.seam === undefined) delete process.env.PIBAR_ENGINES_JSON;
+      else process.env.PIBAR_ENGINES_JSON = prev.seam;
       process.env.PATH = prev.path;
     }
   } finally {

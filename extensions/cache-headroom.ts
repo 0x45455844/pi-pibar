@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 // The cache-headroom dash: one footer number, so a tier-3 swap's cold return is a
 // CHOICE made before the leg, not a surprise at comeback. The mechanism (splash-tel
@@ -49,6 +49,19 @@ export function isWarn(used: number, quota: number, warnPct = WARN_PCT): boolean
 export function statusLine(used: number, quota: number, warnPct = WARN_PCT): string {
   const head = `cache ${used}/${quota}G`;
   return isWarn(used, quota, warnPct) ? `${head} ▲ swap-return cold` : `${head} ok`;
+}
+
+/** The directory holding `engines.json`: the seam's directory when
+ *  `PIBAR_ENGINES_JSON` is set, else pibar's config home (`$PIBAR_HOME/config`,
+ *  else `~/Library/Application Support/pibar/config`) — the same rule
+ *  `lib/engines.py` resolves. Never pi's agent dir: this declaration is
+ *  pibar's, and the dash must see the same file the conductor does. */
+export function enginesDir(): string {
+  const seam = process.env.PIBAR_ENGINES_JSON?.trim();
+  if (seam) return dirname(seam.replace(/^~/, process.env.HOME ?? ""));
+  const home = process.env.PIBAR_HOME?.trim()
+    || join(process.env.HOME ?? "", "Library", "Application Support", "pibar");
+  return join(home, "config");
 }
 
 /** The session's engine, resolved from the box's declarations — the pair shape of
@@ -116,8 +129,7 @@ export default function (pi: ExtensionAPI) {
   // noise this guard exists to keep out of the footer.
   async function applyModel(ctx: any, model: any) {
     if (!ctx.hasUI) return;
-    const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(process.env.HOME ?? "", ".pi", "agent");
-    const resolved = resolveEngine(agentDir, model?.provider, model?.id);
+    const resolved = resolveEngine(enginesDir(), model?.provider, model?.id);
     if (resolved?.family !== "splash") {
       stop();
       if (shown) { ctx.ui.setStatus("cache-headroom", undefined); shown = false; }

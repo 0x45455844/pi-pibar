@@ -13,9 +13,10 @@
  * card itself to get a role's number would move it for the next human prompt
  * too, which is why a delta is a per-child payload rewrite and never a disk edit.
  *
- * ONE MAP, ONE PLACE: `delegate-temperature.json` in the agent dir
- * (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`; override with
- * `DELEGATE_ROLE_TEMPERATURE_CONFIG`). Flat `{"<role>": <number>}`, one OPTIONAL
+ * ONE MAP, ONE PLACE: `delegate-temperature.json` in pibar's config home
+ * (`$PIBAR_HOME/config/`; pibar injects `DELEGATE_ROLE_TEMPERATURE_CONFIG`
+ * into every leg's env — the agent dir is only a fallback for non-pibar
+ * launches). Flat `{"<role>": <number>}`, one OPTIONAL
  * line per role, edited and committed by the owner whenever he feels like it. It
  * is deliberately NOT a constant in this file: the map OUTLIVES this mechanism —
  * when a per-profile `sampling` field lands upstream, the reader moves and the

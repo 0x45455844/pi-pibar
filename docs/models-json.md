@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 90 / 5.6 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 95 / 6.0 KB → at cap. Check: ~/.pi/scripts/doc-budget -->
 
 # models.json — who writes, and whether the swap needs a writer at all
 
@@ -89,6 +89,7 @@ conductor. A new provider is a declaration; a quirk lands at one of these:
 | identity | `sig()`/`same_weights()` in the shell — `flash-next\|27b\|other` × `q4\|q6\|q8\|?`, called from every gate | `lib/port.py identity()`: verbatim id first; the signature only for a side the declaration names no row for — two declared ids are two models, and on the leg side only (`single=yes`) a one-model provider confirms on the row the engine reports — the strict side takes the signature, never the provider's shape. It answers `match=`/`match_strict=`, so no call site restates the accept set |
 | liveness | `engine.py busy` reads `/status` → `active_requests`/`admission`/`scheduler` | `idle \| busy \| refused \| unanswered`; only `busy` refuses, and only the verbs that drop the weights (`plan`/`restart`/`stop`) — a busy ED is a logged wait, since `waiting`/`queued` mean the request waits |
 
-The declaration file is the door to every leg: `models.json` for the provider's triple,
-`engines.json` beside it for the capabilities (family, tier). Each leg resolves its own
+The declaration file is the door to every leg: `models.json` for the provider's triple
+(pi's agent dir), `engines.json` for the capabilities (family, tier) in pibar's
+config home (`$PIBAR_HOME/config/`). Each leg resolves its own
 triple from that file; `ask` and every later verb read the record, never the air.
