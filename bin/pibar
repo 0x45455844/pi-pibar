@@ -4328,14 +4328,16 @@ cmd_unhold() {
 # guard, the finish/return extensions, the role profile, and brief
 # readability — leg_preflight's checks, re-run without its file writes
 # (profile.argv/profile.err stay unwritten on the print-only path).
-dry_guards() { # role, task, handoff, [chain session id], [ed provider], [ed model] -> 0, or the refusal code
+dry_guards() { # role, task, handoff, chain session id, ed provider, ed model -> 0, or the refusal code
   local role="$1" task="$2" handoff="${3:-}" chain="${4:-}" out
-  # The asked ED pair, not the box default: chain_guard reads $ED_PROVIDER /
-  # $ed_model, and the CLI assignment happens after leg resolution in the
-  # normal flow — a degraded dry run must not validate the chain against a
-  # pair the call never asked for.
-  ED_PROVIDER="${5:-$ED_PROVIDER}"
-  ED_MODEL="${6:-$ED_MODEL}"
+  local ed_model="$6"
+  # The asked ED pair, verbatim — including an explicitly empty provider:
+  # chain_guard reads $ED_PROVIDER / $ed_model, and the CLI assignment happens
+  # after leg resolution in the normal flow, so a degraded dry run must not
+  # validate the chain against a pair the call never asked for. `${5:-...}`
+  # would silently substitute the box default for an empty ask.
+  ED_PROVIDER="$5"
+  ED_MODEL="$6"
   if [ -n "$chain" ]; then
     chain_guard "$chain" || return 2
   fi

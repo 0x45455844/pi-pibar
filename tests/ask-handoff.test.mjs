@@ -403,6 +403,18 @@ test("R2-F1: a degraded dry run validates the chain against the ASKED ED pair, n
   assert.match(asked.stderr, /above-tier-1/, `the tier check did not fire on the asked pair:\n${asked.stderr}`);
 });
 
+test("R3-F1: an explicitly empty --ed-provider is validated verbatim, not as the box default", async () => {
+  // chain_guard must see the empty provider (engines.json answers nothing
+  // for it), not the Splash default that `${5:-...}` substituted.
+  const missing = join(root, `no-such-${(tick += 1)}`, "models.json");
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile,
+                             "--ed-provider", "", "--sd-session", "bogus-chain"],
+                            { env: { PIBAR_MODELS_JSON: missing }, brief: false });
+  assert.notEqual(asked.status, 0, asked.stdout + asked.stderr);
+  assert.match(asked.stderr, /engines\.json answers nothing/, `the empty pair was not validated verbatim:\n${asked.stderr}`);
+});
+
 test("R1-F2/F3: a wired provider with no model rows degrades on the asked id, byte-for-byte (incl. &)", async () => {
   // Empty declares no models at all: the B3 fallback must resolve its socket
   // without a default model, and the asked id must land in the record
