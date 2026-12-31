@@ -133,17 +133,22 @@
 #
 # Refusal classes — every refusal answers one of two questions:
 #   MUST-REFUSE: proceeding could strand the box (EM stopped, no way back) or the
-#     call claims a write/submit it cannot honour — refuse before any engine verb,
-#     nothing written. Covers: bad calls (exit 2), held (7), stalled swap (7),
-#     missing binary/profile/prompt/finish (8), box/leg preflights, unresolvable
-#     EM/ED, an EM pibar cannot stop, --standalone on a busy box, chain-guard
-#     mismatches. A live `ask` is must-refuse throughout.
-#   DEGRADE: nothing is stopped and nothing is claimed as written — report the
-#     missing piece by name and exit named-and-clean (or continue with the gap
-#     named). Covers read-only/preview verbs: `help`, `status`, `handoff` lint,
-#     `prune --dry-run`, `doctor` read, bare `ask --dry-run`. A preview that
-#     writes (`ask --dry-run --task`) is must-refuse for keyboard checks and
-#     degrade for leg resolution.
+#     call claims a write/submit it cannot honour — refuse before any MUTATING
+#     engine verb (stop/up/restart), writing no state file, handoff or job.
+#     Read-only probes (ctl `status`/`hygiene`, port reads) and diagnostic
+#     `*.err`/log writes are not mutating and may precede a refusal. Covers:
+#     bad calls (exit 2), missing engine binary (2), held (7), stalled swap
+#     (7), missing profile/prompt/finish (8), box/leg preflights,
+#     unresolvable EM/ED, an EM pibar cannot stop, --standalone on a busy
+#     box, chain-guard mismatches. A live `ask` is must-refuse throughout.
+#   DEGRADE: nothing is stopped — report the missing piece by name and exit
+#     named-and-clean (or continue with the gap named). Covers read-only in
+#     effect (no engine verb) verbs: `help`, `status`, `handoff` lint,
+#     `prune --dry-run`, `doctor` read — not filesystem-pure: they may create
+#     `$PIBAR_HOME` dirs, and `status`'s exit does not report ctl health.
+#     `ask --dry-run --task` is must-refuse for keyboard checks; its leg
+#     resolution still refuses exit 2 today — degrading it is future work,
+#     not this classification.
 # When in doubt, must-refuse: a refusal that costs nothing beats a box left with
 # no engine. A new refusal names its class here first.
 #
@@ -4479,7 +4484,7 @@ cmd_ask() {
   # asks. The leg's own resolution below is the only one this shape needs.
   if [ "$standalone" != 1 ] && ! em_trip=$(leg_resolve "$em_provider"); then
     echo "pibar ask: $em_from $em_provider is not a provider $MODELS_JSON declares" >&2
-    echo "  the verdict word is on the line above; nothing was written and no port was probed" >&2
+    echo "  the verdict word is on the line above; no state file or handoff was written and no port was probed" >&2
     return 2
   fi
   # THE DELEGATE MODEL TRAVELS WITH ITS PROVIDER. `resolve` is asked for the MODEL when one was
@@ -4498,7 +4503,7 @@ cmd_ask() {
     else
       echo "pibar ask: $ed_from $ed_provider is not a provider $MODELS_JSON declares a leg for" >&2
     fi
-    echo "  the verdict word is on the line above; nothing was written and no port was probed" >&2
+    echo "  the verdict word is on the line above; no state file or handoff was written and no port was probed" >&2
     if [ "$ed_rc" = "$LEG_NO_MODEL" ] && [ -n "$ed_model_asked" ]; then
       echo "  why it costs a leg: pi reads $MODELS_JSON too, and an id it does not find under" >&2
       echo "  that provider runs as a CUSTOM model id with NO context window — the leg gets" >&2
@@ -4545,7 +4550,7 @@ cmd_ask() {
   # the same declaration file.
   if [ "$standalone" != 1 ] && ! em_declaration >/dev/null; then
     echo "pibar ask: the session's EM ($em_provider) is not resolvable from $ENGINES_JSON —" >&2
-    echo "  nothing was written, no handoff was composed, and no port was probed" >&2
+    echo "  no state file or handoff was written, and no port was probed" >&2
     return 2
   fi
   local em_host em_port ed_host ed_port
@@ -4641,7 +4646,7 @@ cmd_ask() {
     trans_out=$(leg_transition "$em_provider" "$ed_provider") || trans_rc=$?
     if [ "$trans_rc" != 0 ]; then
       echo "pibar ask: the pair EM=$em_provider ED=$ed_provider is refused — the verdict is the line above" >&2
-      echo "  it names what is missing. Nothing was written, no handoff was composed, and" >&2
+      echo "  it names what is missing. No state file or handoff was written, no handoff was composed, and" >&2
       echo "  no engine was asked. Choose another ED, or an EM pibar can stop." >&2
       return 2
     fi
@@ -4657,7 +4662,7 @@ cmd_ask() {
       case "${EM_TIER:-}" in
         ''|0)
           echo "pibar ask: EM declares tier ${EM_TIER:-?} (readable) — the $transition leg needs stop, up and restart," >&2
-          echo "  which this engine does not offer (engines.json, provider $em_provider). Nothing was written," >&2
+          echo "  which this engine does not offer (engines.json, provider $em_provider). No state file or handoff was written," >&2
           echo "  no handoff was composed, and no engine was asked." >&2
           return 2 ;;
       esac ;;
@@ -4711,7 +4716,7 @@ cmd_ask() {
     if ! ed_cold_out=$(ed_cold_ctl "$ed_provider"); then
       echo "pibar ask: the leg's engine ($ed_provider) cannot be cold-started: $ed_cold_out" >&2
       echo "  a standalone leg loads its own engine and stops it on every exit path;" >&2
-      echo "  an engine pibar cannot start is not a standalone leg. Nothing was written." >&2
+      echo "  an engine pibar cannot start is not a standalone leg. No state file or handoff was written." >&2
       return 1
     fi
     ed_contract=cold-start
@@ -5114,8 +5119,13 @@ cmd_ask() {
   # last lease write and its exit), and booting one of those out is the incident that rule
   # exists to end. A swap in flight is non-terminal and never touched.
   job_prune
-  job_submit "$(label_for "$ID").guard" "$HERE/pibar" guard "$ID"
-  job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID"
+  local submit_rc=0
+  job_submit "$(label_for "$ID").guard" "$HERE/pibar" guard "$ID" || submit_rc=$?
+  job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID" || submit_rc=$?
+  if [ "$submit_rc" != 0 ]; then
+    log "submission failed (exit $submit_rc) — EM is untouched; the FAILED line above names the cause."
+    return "$submit_rc"
+  fi
   log "submitted; the box stops serving the moment the run starts."
   log "watch it: tail -f '$LOG'"
   return 0

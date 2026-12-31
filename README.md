@@ -92,8 +92,8 @@ not a line here.** What it cannot say: `run`/`guard` refuse a `done`/`failed`/`a
 request, and `main [--print]` names provider/model itself, not via an engine launcher.
 
 Pre-flight refuses **before** stopping anything: stalled swap (exit 7), missing
-binary/profile/prompt/`finish` (exit 8), busy/foreign port. The full list is
-`bin/pibar`'s header, where a new refusal gets written.
+engine binary (exit 2), missing profile/prompt/`finish` (exit 8), busy/foreign
+port. The full list is `bin/pibar`'s header, where a new refusal gets written.
 
 ## Seams
 
