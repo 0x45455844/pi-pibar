@@ -40,10 +40,31 @@ test("a run submit failure boots the guard out again and ask exits nonzero", asy
   const after = callsText().slice(mark);
   const id = requestId(r.stdout + r.stderr);
   const guardLabel = `${LABEL_PREFIX}.${id}.guard`;
-  assert.ok(bootstraps(after).some((p) => p.endsWith(".guard.plist")),
-    "the guard registered first");
-  assert.ok(bootouts(after).includes(guardLabel),
-    "the guard is booted out again when the run fails");
+  const lines = after.split("\n");
+  const runBootstrapAt = lines.findIndex(
+    (l) => l.startsWith("cmd=launchctl-bootstrap") && !l.endsWith(".guard.plist"));
+  assert.ok(runBootstrapAt >= 0, "the run bootstrap was attempted");
+  assert.ok(lines.slice(runBootstrapAt + 1)
+      .some((l) => l.startsWith("cmd=launchctl-bootout") && l.endsWith(`/${guardLabel}`)),
+    "the guard is booted out AFTER the failed run bootstrap, not only pre-booted");
   assert.match(r.stdout + r.stderr, /run submission failed/,
     "the refusal names the partial state");
+  assert.match(r.stdout + r.stderr, /guard removed again/,
+    "cleanup success is claimed only when the bootout succeeded");
+});
+
+test("a failed guard cleanup is reported as a guard that may still stand", async () => {
+  const mark = callsText().length;
+  const r = await pibar(["ask"], {
+    env: {
+      PIBAR_SUBMIT: "launchctl",
+      FAKE_LAUNCHCTL_FAIL_BOOTSTRAP: "run",
+      FAKE_LAUNCHCTL_FAIL_BOOTOUT: "guard",
+    },
+  });
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout + r.stderr, /guard cleanup FAILED/,
+    "a failed bootout must not be reported as a removed guard");
+  assert.doesNotMatch(r.stdout + r.stderr, /no job stands/,
+    "no clean claim while the guard may stand");
 });

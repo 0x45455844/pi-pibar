@@ -1,5 +1,6 @@
 #!/bin/sh
-# Fake launchctl for the pibar suite: records every call and succeeds at all of them.
+# Fake launchctl for the pibar suite: records every call and succeeds at all of them,
+# except the injected failures below (bootstrap/bootout by label).
 #
 # The suite runs with PIBAR_SUBMIT=none, so nothing here is reached except by the cases
 # that ask for the REAL submit path — and those cases exist to answer "who boots whose
@@ -14,6 +15,7 @@
 #   FAKE_LAUNCHCTL_FAIL_BOOTSTRAP  `guard` fails every bootstrap whose plist is the
 #                           guard's; `run` fails every bootstrap whose plist is the
 #                           run's (the `.guard.plist` one still succeeds)
+#   FAKE_LAUNCHCTL_FAIL_BOOTOUT    `guard` fails every bootout of a `*.guard` label
 set -u
 sub="${1:-}"
 shift || true
@@ -30,6 +32,10 @@ case "$sub" in
     case "${FAKE_LAUNCHCTL_FAIL_BOOTSTRAP:-}" in
       guard) case "$plist" in *.guard.plist) exit 1 ;; esac ;;
       run) case "$plist" in *.guard.plist) ;; *) exit 1 ;; esac ;;
+    esac ;;
+  bootout)
+    case "${FAKE_LAUNCHCTL_FAIL_BOOTOUT:-}" in
+      guard) case "${!#}" in *.guard) exit 1 ;; esac ;;
     esac ;;
 esac
 exit 0

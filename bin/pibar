@@ -23,7 +23,8 @@
 #   or the adopted file — printed at the last moment the box is still yours (the live path) or
 #   at the end of the dry log. IT CHANGES NOTHING: no preview, no stop, no skip — a leg launched
 #   with --print runs and the box swaps exactly as without it.
-#   A refused compose writes NOTHING (no state file, no job) and is ask's exit code:
+#   A refused compose writes NOTHING (no state file, no job) except exit 3, which
+#   leaves the handoff standing with no receipt. It is ask's exit code:
 #   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt,
 #   6 the NAME is taken, not the body: one handoff, one receipt, and a dry leg that
 #   finished inside its own second collides with the next ask landing in the same one —
@@ -37,7 +38,7 @@
 #   round for a chain that buys nothing, so the ask refuses at or below it rather
 #   than runs it. The guard also refuses a chain whose id no
 #   record stamped, whose role, ED pair, session file or declared surface disagrees with
-#   the call — every refusal at the keyboard, exit 2, nothing written. The chained line
+#   the call — every refusal at the keyboard, exit 2, no state file or handoff written. The chained line
 #   is a BARE `pi --session ID` (no name, no provider/model, no message on the line):
 #   the brief rides state/return/msg.<sid> for pibar-return.js to inject.
 #   pibar run   <id>     the detached one-shot: advances the phase machine
@@ -3885,17 +3886,23 @@ job_submit() { # label, program, args...
     log "submitted: $label  (RunAtLoad, no KeepAlive — it will not come back)"
   else
     log "FAILED to submit $label: $(head -1 "$LOG_DIR/bootstrap.err" 2>/dev/null)"
-    log "  nothing was started and EM is untouched. Run it in this shell instead:"
+    log "  this job was not started and EM is untouched. Run it in this shell instead:"
     log "    $HERE/pibar run $ID"
     return 2
   fi
 }
 
 # Never the caller's own label: `launchctl bootout` kills a running job, as did `remove`.
+# Non-zero when the bootout fails, so a caller cleaning up a partial submit can
+# report a guard that may still stand instead of claiming none does.
 job_remove() {
   local label="$1"
-  [ "$SUBMIT" = launchctl ] || return 0
-  "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null && log "removed job $label"
+  case "$SUBMIT" in
+    launchctl) "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null || return 2
+               log "removed job $label" ;;
+    plist) ;; # no registration exists; the spec file below is the whole job
+    *) return 0 ;;
+  esac
   rm -f "$LAUNCHD_DIR/$label.plist"
   return 0
 }
@@ -4959,8 +4966,9 @@ cmd_ask() {
   #
   # BEFORE `state.py new`, and that is load-bearing rather than stylistic: `request.*` has no
   # owner in `state.py`'s WRITERS, so `ask` cannot `set` this field once the base is written
-  # — the RESOLVED path has to ride in on the base. A refused compose therefore leaves no
-  # state file, no job, no handoff, and no receipt.
+  # — the RESOLVED path has to ride in on the base. A linter/bad-call refusal therefore
+  # leaves no state file, no job, no handoff, and no receipt; a receipt failure (exit 3)
+  # leaves the handoff standing and no receipt.
   #
   # The CALLER owns the id and the `--out` default, and here both are ask's: `r-<ts>` names
   # §0, `$PIBAR_HOME/handoff/r-<ts>.md`, and the `.json` receipt beside it; a dry run takes the
@@ -5131,8 +5139,11 @@ cmd_ask() {
     return 2
   fi
   if ! job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID"; then
-    job_remove "$(label_for "$ID").guard"
-    log "run submission failed — guard booted out again; EM is untouched and no job stands."
+    if job_remove "$(label_for "$ID").guard"; then
+      log "run submission failed — guard removed again; EM is untouched and no job stands."
+    else
+      log "run submission failed — guard cleanup FAILED; a guard job may still stand: check launchctl list."
+    fi
     return 2
   fi
   log "submitted; the box stops serving the moment the run starts."
@@ -5227,10 +5238,10 @@ sd_target_preview() {
 
 # The chain guard. `--sd-session <id>` declares that this leg RESUMES the SD
 # session a prior leg stamped — the ED warm-prefills across the round boundary instead
-# of every round being fresh-and-cold. The guard answers at the keyboard, before
-# anything is written or probed, and refuses the chain by name when any fact of it
+# of every round being fresh-and-cold. The guard answers at the keyboard, before any
+# state file or handoff is written, and refuses the chain by name when any fact of it
 # disagrees with the call. Every refusal is ask's exit 2 shape — the reason on stderr,
-# nothing written — because a chain that cannot be sound is a bad call, not a degraded
+# no state file or handoff written — because a chain that cannot be sound is a bad call, not a degraded
 # leg: the alternative (launch fresh anyway, or launch on the wrong surface) is exactly
 # the ask-vs-served fiction the record exists to prevent.
 #
@@ -6039,7 +6050,7 @@ usage() {
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
   # Restated whenever the header block grows — the pin ("the id the engine actually
   # served") moves with the last line, and this number is the restatement.
-  sed -n '4,89p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,90p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:
