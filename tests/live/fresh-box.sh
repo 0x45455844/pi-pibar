@@ -65,7 +65,6 @@ engines["engines"] = {"Splash": {"family": "splash", "tier": 1}}
 json.dump(engines, open(os.path.join(agent, "engines.json"), "w"), indent=2)
 menu = json.load(open(os.path.join(agent, "ed-menu.json")))
 menu["default"] = {"provider": "Splash", "model": em}
-menu["parked"] = []
 json.dump(menu, open(os.path.join(agent, "ed-menu.json"), "w"), indent=2)
 models = json.load(open(os.path.join(agent, "models.json")))
 row = models["providers"]["Example"]
