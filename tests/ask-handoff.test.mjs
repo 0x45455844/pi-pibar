@@ -369,6 +369,23 @@ test("a relocated PIBAR_CTL serves an ask — resolution is $CTL, not the inheri
   assert.match(readLog(id), /HANDOFF  ok /, "the relocated ctl did not drive the leg");
 });
 
+test("the key command resolves $PIBAR_CTL only: an empty $CTL refuses, naming the missing $CTL ctl", async () => {
+  // Key-command resolution, not em_ctl (the `status` case below pins that
+  // one directly). The fixture's apiKey is `!$PIBAR_CTL/splash-ctl key …`,
+  // and leg.py runs it verbatim through /bin/sh: with an EMPTY $PIBAR_CTL
+  // and FAKE_BIN on the inherited PATH, a bare-name fallback would find
+  // splash-ctl and the ask would proceed. The ruled behaviour refuses,
+  // naming the missing $CTL/splash-ctl, before anything is written.
+  const emptyCtl = join(root, `empty-ctl-${(tick += 1)}`);
+  mkdirSync(emptyCtl, { recursive: true });
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo], { env: { PIBAR_CTL: emptyCtl } });
+  assert.notEqual(asked.status, 0, `ask proceeded with an empty $PIBAR_CTL:\n${asked.stdout}${asked.stderr}`);
+  assert.match(`${asked.stdout}${asked.stderr}`, new RegExp(`${emptyCtl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/splash-ctl`),
+               "the refusal does not name the missing $CTL ctl");
+  assert.deepEqual(recorded(), [], "a refused ask wrote a state file");
+});
+
 test("em_ctl resolves $PIBAR_CTL only: status with an empty $CTL names the missing path, never PATH's ctl", async () => {
   // `status` shells `$(em_ctl) status` directly (bin/pibar cmd_status), so
   // this pins em_ctl itself, not the key command: with an EMPTY $PIBAR_CTL
