@@ -1,0 +1,19 @@
+{
+  "_comment": "Schema example — copy to the agent dir (PI_CODING_AGENT_DIR, else ~/.pi/agent) as models.json and edit. One row per provider: `baseUrl` gives host and port, `api` is the wire shape, `apiKey` is a COMMAND reference (`!…`) that prints the key — never a literal — and `models` lists the ids the provider serves. The reader beside this file: leg.py; the key-command home ruling: docs/models-json.md.",
+  "providers": {
+    "Example": {
+      "baseUrl": "http://127.0.0.1:8100/v1",
+      "api": "openai-completions",
+      "apiKey": "!$PIBAR_CTL/example-ctl key --show 8100",
+      "models": [
+        {
+          "id": "example-model-id",
+          "reasoning": true,
+          "input": ["text"],
+          "contextWindow": 262144,
+          "maxTokens": 16384
+        }
+      ]
+    }
+  }
+}

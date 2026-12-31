@@ -30,6 +30,7 @@ const EXAMPLES = [
   "extensions/delegate-repeat.json.example",
   "lib/engines.json.example",
   "lib/ed-menu.json.example",
+  "lib/models.json.example",
 ];
 
 function* codeFiles(dir) {
@@ -87,8 +88,8 @@ test("the example configs parse and carry the house comment key", () => {
 // A5: the examples SEED a box. Copying them into a scratch agent dir as the
 // live names and reading them back through the readers that own them is the
 // whole claim — an example that parses as JSON but refuses in engines.py /
-// ed_menu.py seeds a broken box.
-test("the examples seed a scratch agent dir that parses via engines.py and ed_menu.py", () => {
+// ed_menu.py / leg.py seeds a broken box.
+test("the examples seed a scratch agent dir that parses via engines.py, ed_menu.py and leg.py", () => {
   const PY = process.env.PY || "python3";
   const agentDir = mkdtempSync(join(tmpdir(), "pibar-seed-"));
   try {
@@ -104,6 +105,14 @@ test("the examples seed a scratch agent dir that parses via engines.py and ed_me
                                    "--file", join(agentDir, "ed-menu.json")], { encoding: "utf8" });
     assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`);
     assert.match(checked.stdout, /^ok$/m);
+
+    copyFileSync(join(REPO, "lib/models.json.example"), join(agentDir, "models.json"));
+    const resolvedModels = spawnSync(PY, [join(REPO, "lib/leg.py"), "resolve", "--provider", "Example",
+                                          "--file", join(agentDir, "models.json")], { encoding: "utf8" });
+    assert.equal(resolvedModels.status, 0, `${resolvedModels.stdout}${resolvedModels.stderr}`);
+    assert.match(resolvedModels.stdout, /^host=127\.0\.0\.1$/m);
+    assert.match(resolvedModels.stdout, /^port=8100$/m);
+    assert.match(resolvedModels.stdout, /^model=example-model-id$/m);
   } finally {
     rmSync(agentDir, { recursive: true, force: true });
   }

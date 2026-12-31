@@ -18,24 +18,25 @@ Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/r
 
 ## Install
 
-No `setup.sh` — three steps, each a symlink or a copy:
+No `setup.sh` — three steps:
 
-1. Clone to `~/.pi-pkgs/pibar` and `pi install` it, or add it as a `settings.json`
-   package entry. `pi.extensions` loads only `pibar-stop`/`pibar-return` globally;
-   `pibar-finish` and the SD guards load **only by explicit `-e`** — `profiles/sd.json`
-   names them by paths relative to the profile file, and the leg launches
-   `--no-extensions` with those paths, never `settings.json`.
+1. Clone `git@github.com:0x45455844/pi-pibar.git` to `~/.pi-pkgs/pibar`, `pi
+   install` it, or add it as a `settings.json` package entry.
+   `pi.extensions` loads only `pibar-stop`/`pibar-return` globally; the SD
+   leg loads everything by explicit path, never `settings.json`:
+   `--no-extensions`, `profiles/sd.json`'s `extensions[]` via `--extension`
+   (`lib/profile.py`), `pibar-finish` via `--extra-extension`, stop/return
+   via `-e`.
 2. Symlink `bin/pibar` → `~/.local/bin/pibar` (the one PATH step).
-3. Clone one `*-tel` and run its `setup.sh`: it symlinks its `*-ctl` into
-   `$PIBAR_CTL` (default `~/.local/bin`) and installs the engine. Then seed the
+3. Clone one `*-tel` — e.g. `git@github.com:0x45455844/splash-tel.git`, SSH
+   access to the repo — and run its `setup.sh`: it symlinks its `*-ctl` into
+   `$PIBAR_CTL` (default `~/.local/bin`) and installs the engine. Seed the
    agent dir (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) from
-   `lib/engines.json.example` and `lib/ed-menu.json.example`, retargeting the
-   provider, family and ED default at the tel you cloned, and declare the
-   provider in `models.json` with an `apiKey` command of the form
-   `!…/<family>-ctl key …`.
+   `lib/engines.json.example`, `lib/ed-menu.json.example` and
+   `lib/models.json.example`, retargeting provider, family, ED default,
+   `baseUrl` and model id at the tel you cloned.
 
-Keep `private`/`UNLICENSED`/`0.1.0` (private home packages, not published).
-“Shippable” means `tests/live/fresh-box.sh` passes from these steps alone.
+Keep `private`/`UNLICENSED`/`0.1.0` (private home packages, not published); “shippable” means `tests/live/fresh-box.sh` passes from these steps alone.
 
 ## The exit rule is the product
 
@@ -102,17 +103,17 @@ port. The full list is `bin/pibar`'s header, where a new refusal gets written.
 The full list is the header of `bin/pibar`; `pibar help` prints the defaults. Two change
 what a test can prove: `PIBAR_CTL` is **prepended to PATH** (the suite shadows `ps`,
 `tmux`, `lsof`, `vm_stat` and the launcher at once), and `PIBAR_SUBMIT=none` submits
-nothing. State and log live in `$PIBAR_HOME` (default `~/Library/Application Support/pibar`),
+nothing while `plist` writes the job spec and bootstraps nothing. State and log live in `$PIBAR_HOME` (default `~/Library/Application Support/pibar`),
 **outside the working tree** — a `git clean -fdx` during a swap would erase the only
 record that the box is standing with no engine — beside `$PIBAR_HOME/tune.local`
 (env > file > code default; `pibar help` names the knobs).
 
 ## Gates
 
-`npm test` — fake engines only, and **the case names are the list** of what it pins. Three
-carry a ruling: the happy path walks every phase with both acceptance lines; **`kill -9`
-mid-swap** ends with EM on the main leg and SM reopened; and the comeback is pinned from
-both sides — a finished SD and a killed one both landing the parent.
+`npm test` — fake engines only; **the case names are the list** of what it pins. Three
+carry a ruling: the happy path walks every phase with both acceptance lines;
+**`kill -9` mid-swap** ends with EM on the main leg and SM reopened; and the comeback
+is pinned from both sides — a finished SD and a killed one both landing the parent.
 
 The live gate stops the engine a session is sitting on, so **dykzei runs it between SM
 runs** (log path in the commit message, `--help` for flags): `tests/live/census.sh --go`,

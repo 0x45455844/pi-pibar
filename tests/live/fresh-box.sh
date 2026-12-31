@@ -52,9 +52,10 @@ ln -sfn "$D/tools/splash-tel/splash-ctl" "$D/ctl/splash-ctl" || fail "link splas
 [ -x "$D/ctl/pibar" ] || fail "pibar link is not executable"
 
 # Seed the agent dir from the examples, retargeted at splash (the tel
-# cloned above), plus the models.json row that declares the provider.
+# cloned above): every field the README's Install step names, nothing else.
 cp "$REPO/lib/engines.json.example" "$D/agent/engines.json"
 cp "$REPO/lib/ed-menu.json.example" "$D/agent/ed-menu.json"
+cp "$REPO/lib/models.json.example" "$D/agent/models.json"
 D="$D" PORT="$PORT" EM_ID="$EM_ID" python3 - <<'PYEOF' || fail "seed agent dir"
 import json, os
 d, port, em = os.environ["D"], os.environ["PORT"], os.environ["EM_ID"]
@@ -66,13 +67,13 @@ menu = json.load(open(os.path.join(agent, "ed-menu.json")))
 menu["default"] = {"provider": "Splash", "model": em}
 menu["parked"] = []
 json.dump(menu, open(os.path.join(agent, "ed-menu.json"), "w"), indent=2)
-models = {"providers": {"Splash": {
-    "baseUrl": f"http://127.0.0.1:{port}/v1",
-    "api": "openai-completions",
-    "apiKey": "!" + chr(36) + f"PIBAR_CTL/splash-ctl key --show {port}",
-    "models": [{"id": em, "reasoning": True, "input": ["text"],
-                "contextWindow": 262144, "maxTokens": 16384}],
-}}}
+models = json.load(open(os.path.join(agent, "models.json")))
+row = models["providers"]["Example"]
+row["baseUrl"] = f"http://127.0.0.1:{port}/v1"
+row["apiKey"] = "!" + chr(36) + f"PIBAR_CTL/splash-ctl key --show {port}"
+row["models"] = [{"id": em, "reasoning": True, "input": ["text"],
+                  "contextWindow": 262144, "maxTokens": 16384}]
+models["providers"] = {"Splash": row}
 json.dump(models, open(os.path.join(agent, "models.json"), "w"), indent=2)
 PYEOF
 
@@ -150,13 +151,19 @@ pibar() {
     "$D/ctl/pibar" "${@:2}"
 }
 
-OUT=$("$D/ctl/pibar" help 2>&1) || fail "help exited non-zero"
+OUT=$(pibar Splash help 2>&1) || fail "help exited non-zero"
 printf '%s' "$OUT" | grep -q 'pibar ask' || fail "help did not print the command list"
 echo "fresh-box: help ok"
 
 OUT=$(pibar Splash status 2>&1) || fail "status exited non-zero"
 printf '%s' "$OUT" | grep -q 'no request yet' || fail "status did not report no request yet"
 printf '%s' "$OUT" | grep -q 'command not found' && fail "status printed a shell error"
+# The ctl must actually answer: an empty engines.json would still pass the
+# two checks above (no request, no shell error) while status reported
+# no-provider — so the real splash-ctl's answer is what this case pins.
+printf '%s' "$OUT" | grep -qE "port +:$PORT" || fail "status did not get an answer from splash-ctl"
+printf '%s' "$OUT" | grep -q 'no-provider' && fail "status reported an undeclared provider"
+printf '%s' "$OUT" | grep -q 'no EM family' && fail "status could not resolve the EM family"
 echo "fresh-box: status ok"
 
 OUT=$(pibar Undeclared status 2>&1) || fail "status (undeclared provider) exited non-zero"
