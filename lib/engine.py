@@ -18,9 +18,10 @@ THREE VERDICTS, AND THE THIRD IS THE ONE THAT KILLS. A read answers:
 
 `refused` and `unanswered` are DIFFERENT EVENTS and were folded into one empty
 string, which is the refusal-collapse failure: a refusal read as "nobody home" and the
-conductor stopped the hand-started engine standing there. `splash-ctl`'s
-`served_model` is the reference implementation and this file mirrors its codes
-and its words, so one box speaks one verdict vocabulary:
+conductor stopped the hand-started engine standing there. The words and codes
+below are the ctl verdict contract, written once in `docs/engines.md` for every
+family — a `*-ctl` answers them, this file reads them, and no family invents a
+second vocabulary:
 
   served-id   0 id (stdout)  |  1 REFUSED      |  2 UNANSWERED
   busy        0 idle         |  1 busy <detail> |  2 refused | 3 unanswered <reason>
@@ -59,10 +60,10 @@ import sys
 import urllib.error
 import urllib.request
 
-# The three verdicts, spelled the way `splash-ctl` spells them.
+# The three verdicts, spelled by the ctl verdict contract (docs/engines.md).
 ID, REFUSED, UNANSWERED = "id", "refused", "unanswered"
 
-# `served-id`'s exit codes, mirroring `splash-ctl served_model`.
+# `served-id`'s exit codes, from the contract.
 EXIT_ID, EXIT_REFUSED, EXIT_UNANSWERED = 0, 1, 2
 # `busy`'s exit codes: its own words, its own numbers, unchanged for `idle`/`busy`.
 EXIT_IDLE, EXIT_BUSY, EXIT_BUSY_REFUSED, EXIT_BUSY_UNANSWERED = 0, 1, 2, 3
@@ -108,7 +109,7 @@ def read_id(host, port, key, timeout=10):
     id wins:
 
       1. /api/status -> loaded_models[0]   (multi-model engines: the resident set)
-      2. /status     -> instance.model     (splash: one resident model, said by name)
+      2. /status     -> instance.model     (single-resident engines: one model, by name)
       3. /v1/models  -> first row          (the single-model-engine floor: a port that
                         speaks only the models route still answers with the id)
 

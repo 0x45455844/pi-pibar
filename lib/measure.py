@@ -46,8 +46,10 @@ stays and `lint` reads `unchecked` — a crash is not a verdict.
 
 ENGINE VERBS ARE REFUSED BEFORE EXEC. One engine is resident and stopping it kills the
 session that asked (docs/decisions.md ruling 2, and the AGENTS.md rule), so a measurement may
-not reach the engine: `splash*`, `strata*`, `*-up`, `launchctl`, and the `pibar` verbs
-that reach the same port through another door (`restore`, `run`, `stop-jobs`, …). The
+not reach the engine: every declared engine family (`engines.json` — `splash*`, `strata*`,
+`omlx*` on this box, whatever a box declares), any `*-ctl` and `*-up`, `launchctl`, and the
+`pibar` verbs that reach the same port through another door (`restore`, `run`, `stop-jobs`, …).
+The
 test is on the whole command STRING, not on word 0, because the runner cannot know what
 the shell will execute — `sh -c`, `$( … )`, `eval`, an alias — and a guard that believes
 it has parsed the command is the hole it is meant to close. The cost is over-refusal:
@@ -156,20 +158,69 @@ WAIT_GRACE = 5.0
 # What may never be exec'd for a measurement. The name is matched anywhere in the string
 # (docstring: the runner does not pretend to know what the shell will run), case-folded,
 # at a token edge so `unsloth` is not `sloth` and a path segment is its own token.
-REFUSE = (
-    ("engine control", re.compile(r"(?<![\w.-])(?:splash|strata)[\w.-]*", re.I)),
+# The engine-control set is DECLARATION-DRIVEN: the families come from engines.json
+# (`PIBAR_ENGINES_JSON`, else `$PIBAR_HOME/config/engines.json`, else the default config
+# home — the declaration seam docs/engines.md states), loaded once and cached. A family
+# added to the declaration is refused without a code change; a family removed stops being
+# refused by name, though its `*-ctl` still is (below). With no readable declaration the
+# family pattern is absent and only the `*-ctl` shape refuses — the guard never silently
+# opens because a file was missing.
+def _engines_json_path():
+    if os.environ.get("PIBAR_ENGINES_JSON"):
+        return os.path.expanduser(os.environ["PIBAR_ENGINES_JSON"])
+    home = os.environ.get("PIBAR_HOME") or os.path.expanduser(
+        "~/Library/Application Support/pibar")
+    return os.path.join(home, "config", "engines.json")
+
+
+def declared_families():
+    """The sorted family names engines.json declares, or None if it cannot be read."""
+    try:
+        with open(_engines_json_path(), encoding="utf-8") as handle:
+            engines = json.load(handle).get("engines")
+        families = sorted({row["family"].strip() for row in engines.values()
+                           if isinstance(row, dict)
+                           and isinstance(row.get("family"), str)
+                           and row["family"].strip()})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    return families or None
+
+
+_REFUSE = None
+
+
+def refuse_patterns():
+    global _REFUSE
+    if _REFUSE is not None:
+        return _REFUSE
+    patterns = []
+    families = declared_families()
+    if families:
+        patterns.append(("engine control", re.compile(
+            r"(?<![\w.-])(?:" + "|".join(re.escape(f) for f in families)
+            + r")[\w.-]*", re.I)))
+    # Every `*-ctl` is engine control by shape, declared family or not: the ctl layout
+    # is `$PIBAR_CTL/<family>-ctl` (docs/engines.md), so a ctl of a family the
+    # declaration has not caught up with is refused, not measured.
+    patterns.append(("engine control", re.compile(
+        r"(?<![\w.-])[\w.-]*-ctl(?![\w-])", re.I)))
     # `*-up` is the launcher family: `splash-up`, `strata-up`, and whatever a box names
     # after the pattern. A bare `up` is a word, not a launcher, so the dash is required.
-    ("engine launcher", re.compile(r"(?<![\w.-])[\w.-]*-up(?![\w-])", re.I)),
-    ("service control", re.compile(r"(?<![\w.-])launchctl(?![\w-])", re.I)),
+    patterns.append(("engine launcher", re.compile(
+        r"(?<![\w.-])[\w.-]*-up(?![\w-])", re.I)))
+    patterns.append(("service control", re.compile(
+        r"(?<![\w.-])launchctl(?![\w-])", re.I)))
     # The conductor's mutating verbs are the same engine verbs one level up: `pibar
-    # restore` runs the exit rule, which is `splash-ctl` in a loop. Read-only verbs
+    # restore` runs the exit rule, which is a `*-ctl` in a loop. Read-only verbs
     # (`status`, `handoff`, `help`) are legal measurements — asking is not swapping.
     # `stop` is not a verb today (`stop-jobs` is); it is here for the day it is, because
     # the cost of refusing a name that does not exist yet is one refused non-command.
-    ("conductor verb", re.compile(r"(?<![\w.-])pibar\s+(?:ask|run|guard|restore|stop-jobs|"
-                                  r"stop|hold|unhold|doctor)\b", re.I)),
-)
+    patterns.append(("conductor verb", re.compile(
+        r"(?<![\w.-])pibar\s+(?:ask|run|guard|restore|stop-jobs|"
+        r"stop|hold|unhold|doctor)\b", re.I)))
+    _REFUSE = tuple(patterns)
+    return _REFUSE
 
 # The one-line encoding. Colour is not information about a gate; a line break is; a
 # backtick would close the code span the quote lives in; a control character would be
@@ -235,7 +286,7 @@ class CannotRun(Exception):
 
 def engine_verb(command):
     """-> (kind, token) for the first engine-verb name in the command, else (None, None)."""
-    for kind, pattern in REFUSE:
+    for kind, pattern in refuse_patterns():
         match = pattern.search(command)
         if match:
             return kind, match.group(0)
@@ -468,8 +519,10 @@ def precheck(command):
 
     All four are checks on the STRING: the engine guard is a name match by construction (the
     runner does not pretend to know what the shell will run), and the three shape rules are
-    about what would land in the line. Nothing here touches the filesystem, the clock, or a
-    process, which is exactly what makes it safe to call from a preview.
+    about what would land in the line. The one filesystem read behind them is the
+    `engines.json` declaration, loaded once and cached by `refuse_patterns`; nothing here
+    touches the clock or a process, which is exactly what makes it safe to call from a
+    preview.
     """
     if command is None or not command.strip():
         raise CannotRun("a measure command is empty — §4 records the command that ran")

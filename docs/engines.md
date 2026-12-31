@@ -67,15 +67,15 @@ spoke and named a model), `refused` (something IS there and our credential is no
 credential — a 401/403, or no credential to ask with), `unanswered` (no connection, no model
 row, nothing readable). **Only `unanswered` may resolve a START; `refused` resolves no switch
 verb at all** — `stop` and `restart` drop the resident weights and every session on them, and a
-refusal is the hand-started engine the operator took the harm of starting by hand. A busy port
-refuses exactly the verbs that drop the weights (`plan`, `restart`, `stop`) and nowhere else:
-on a leg, `waiting`/`queued` mean the request waits, which is slower, not worse. `start` — the
-exit rule — reads the column and never acts on it (ruling 22): it restores EM on every exit
-path, so a mid-turn session on the delegate weights is logged and dropped, not waited on. The table, the
+refusal is the hand-started engine the operator took the harm of starting by hand. A busy port refuses exactly the verbs that drop the weights (`plan`, `restart`, `stop`) and
+nowhere else: on a leg, `waiting`/`queued` only slow the request. `start` — the exit rule —
+reads the column and never acts on it (ruling 22): it restores EM on every exit path, logging
+and dropping a mid-turn delegate session, not waiting on it. The table, the
 credential, the matcher and the liveness read are `lib/port.py`; `bin/pibar` asks it a verb and
-reads back a decision, and no call site re-decides what an empty string means. `splash-ctl
-served_model` is the reference implementation of the verdicts, and the codes here mirror it
-rather than inventing a second vocabulary.
+reads back a decision, and no call site re-decides what an empty string means. The ctl verdict contract, written here once for every family: a `*-ctl` answers `served-id`
+0 id | 1 `refused` (401/403 or no credential) | 2 `unanswered`, and `busy` 0 idle | 1 busy |
+2 refused | 3 unanswered — `lib/engine.py` reads those codes and words, and a family that
+answers them is interchangeable with any other.
 
 Tier 3 decides the warmth: an EM that declares a cache that survives the
 swap returns WARM — SM resumes on its cache. An EM that declares none is NAMED, not refused:

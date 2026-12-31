@@ -62,7 +62,11 @@ const run = (command, args = [], over = {}) => spawnSync(
   // asked for as JSON is a bigger answer than spawnSync's own default buffer, and a truncated
   // stdout is a JSON parse error instead of the record the case is about.
   { encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
-    cwd: over.cwd ?? REPO, env: { ...process.env, ...(over.env ?? {}) } },
+    cwd: over.cwd ?? REPO,
+    // The engine guard reads the declaration, so the suite pins the fixture's
+    // families (splash/strata/omlx) instead of the box's engines.json.
+    env: { ...process.env, PIBAR_ENGINES_JSON: join(REPO, "tests", "fixtures", "engines.json"),
+      ...(over.env ?? {}) } },
 );
 
 /** The same call with `--json`: the record is the only view of what the runner knows. */
@@ -284,6 +288,11 @@ const VERBS = [
   ["splash-ctl stop 8100", "engine control"],
   ["strata-ctl up 8080", "engine control"],
   ["splash-up", "engine control"],
+  // Declared families are refused by name — `omlx` is in the fixture's engines.json
+  // and in no literal list — and a `*-ctl` of an UNDECLARED family is refused by
+  // shape, so a declaration that lags the box cannot open the guard.
+  ["omlx-ctl stop 8000", "engine control"],
+  ["acme-ctl up 9000", "engine control"],
   ["~/tools/some-box/bin/box-up", "engine launcher"],
   ["launchctl list", "service control"],
   ["env FOO=1 launchctl kickstart -k gui/x", "service control"],
