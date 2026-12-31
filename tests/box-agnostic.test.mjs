@@ -14,7 +14,9 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
@@ -27,6 +29,7 @@ const EXAMPLES = [
   "extensions/delegate-temperature.json.example",
   "extensions/delegate-repeat.json.example",
   "lib/engines.json.example",
+  "lib/ed-menu.json.example",
 ];
 
 function* codeFiles(dir) {
@@ -78,5 +81,30 @@ test("the example configs parse and carry the house comment key", () => {
       Object.keys(parsed).some((k) => k.startsWith("_")),
       `${rel} has no _-prefixed comment key (house pattern: keys starting with _ are never names)`,
     );
+  }
+});
+
+// A5: the examples SEED a box. Copying them into a scratch agent dir as the
+// live names and reading them back through the readers that own them is the
+// whole claim — an example that parses as JSON but refuses in engines.py /
+// ed_menu.py seeds a broken box.
+test("the examples seed a scratch agent dir that parses via engines.py and ed_menu.py", () => {
+  const PY = process.env.PY || "python3";
+  const agentDir = mkdtempSync(join(tmpdir(), "pibar-seed-"));
+  try {
+    copyFileSync(join(REPO, "lib/engines.json.example"), join(agentDir, "engines.json"));
+    copyFileSync(join(REPO, "lib/ed-menu.json.example"), join(agentDir, "ed-menu.json"));
+
+    const resolved = spawnSync(PY, [join(REPO, "lib/engines.py"), "resolve", "--provider", "Example",
+                                    "--file", join(agentDir, "engines.json")], { encoding: "utf8" });
+    assert.equal(resolved.status, 0, `${resolved.stdout}${resolved.stderr}`);
+    assert.match(resolved.stdout, /^family=example-ctl$/m);
+
+    const checked = spawnSync(PY, [join(REPO, "lib/ed_menu.py"), "check",
+                                   "--file", join(agentDir, "ed-menu.json")], { encoding: "utf8" });
+    assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`);
+    assert.match(checked.stdout, /^ok$/m);
+  } finally {
+    rmSync(agentDir, { recursive: true, force: true });
   }
 });

@@ -1,4 +1,5 @@
 {
+  "_comment": "Schema example — copy to the agent dir (PI_CODING_AGENT_DIR, else ~/.pi/agent) as ed-menu.json and edit. `default` is the pair a leg nobody moved off answers; `parked` names providers that refuse as ED by name. Eligibility is open: every declared engine may serve as ED unless parked. Keys starting with _ are comments, never names. Semantics: lib/ed_menu.py's docstring.",
   "default": { "provider": "Example", "model": "example-model-id" },
   "parked": ["ParkedEngine"]
 }

@@ -33,7 +33,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, isAbsolute } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -339,6 +339,34 @@ test("a composed ask writes the handoff, its receipt, and records the same resol
   assert.match(readLog(id), /HANDOFF  ok /, "the boundary passed this file, so it IS the brief");
   assert.deepEqual(typedBriefs(), [briefOf(file)],
     `the pane was not handed the composed handoff:\n${callsText()}`);
+});
+
+test("a relocated PIBAR_CTL serves an ask — resolution is $CTL, not the inherited PATH", async () => {
+  // The flat ctl layout ruling (docs/engines.md): `$PIBAR_CTL/<family>-ctl`, and no
+  // PATH fallback — a launchd one-shot inherits an empty PATH, so $CTL is the only
+  // seam. Every other case here runs with FAKE_BIN on PATH; this one takes it OFF
+  // and points $CTL at a fresh directory of symlinks, so an ask+run that still
+  // passes can only have found its ctl through $CTL (pibar prepends $CTL to PATH
+  // itself, bin/pibar:466).
+  const relocated = join(root, `ctl-${(tick += 1)}`);
+  mkdirSync(relocated, { recursive: true });
+  for (const name of readdirSync(FAKE_BIN)) symlinkSync(join(FAKE_BIN, name), join(relocated, name));
+  // PIBAR_PATH is the job's recorded PATH (bin/pibar:437), where the precheck
+  // looks for the engine binary — it rides with the ctl dir here, while the
+  // INHERITED PATH stays clean of FAKE_BIN, which is the point of the case.
+  const relocatedEnv = { PATH: "/bin:/usr/bin:/usr/sbin:/sbin", PIBAR_CTL: relocated,
+                          PIBAR_PATH: `${relocated}:/bin:/usr/bin:/usr/sbin:/sbin` };
+
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo], { env: relocatedEnv });
+  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+  const id = requestId(asked.stdout);
+  assert.ok(existsSync(join(home, "handoff", `${id}.md`)), "no handoff from a relocated ctl");
+
+  paneSeq("pi", "zsh");
+  const ran = await pibar(["run", id], { env: { ...relocatedEnv, ...sdEnv() } });
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.match(readLog(id), /HANDOFF  ok /, "the relocated ctl did not drive the leg");
 });
 
 test("a refused compose writes NOTHING: no handoff, no receipt, no state file, no job", async () => {

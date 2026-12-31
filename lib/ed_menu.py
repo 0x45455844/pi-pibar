@@ -77,6 +77,10 @@ def _validate(menu):
     if not isinstance(menu, dict):
         raise ValueError("the menu is not a JSON object")
     for k in menu:
+        # `_`-prefixed keys are comments, never names — the same house rule
+        # engines.py carries, so an example can teach the schema in place.
+        if k.startswith("_"):
+            continue
         if k not in TOP_KEYS:
             raise ValueError("unknown top-level key %r — the menu holds default/parked" % k)
 
