@@ -34,6 +34,10 @@ Splash   apiKey = !$HOME/.local/bin/splash-ctl key --show 8100
 Strata   apiKey = !$HOME/.local/bin/strata-ctl key --show 8080
 ```
 
+`~/.local/bin` is the one key-command home: every tel installer's `setup.sh`
+links its ctls there (`$PIBAR_CTL` when set), and no `apiKey` names a repo
+path — pi-home's `tests/models-key-home.test.mjs` enforces it.
+
 Give `Strata` (and any ED candidate) the same `!… key --show` form and declare
 `baseUrl` + a conservative `contextWindow` floor once, and **the local rows
 become pure declaration**: nothing has to be rewritten when the weights under a
