@@ -5388,9 +5388,14 @@ chain_guard() { # the declared --sd-session value
 # cache does not survive a process restart the same way, and below tier 1 it is
 # refused outright — warning there would cry wolf on every round of a loop that
 # cannot warm-prefill anyway. The lookup is `state.py last-chain-candidate`:
-# newest matching record with a session file still on disk.
+# newest matching record with a session file still on disk, stamped by the run
+# writer. The warn also re-checks the declared-tools surface the chain guard
+# checks, so the resume it recommends is one the guard would accept.
 chain_warn() {
-  local out tier candidate rid sid
+  local out tier candidate rid sid prior_file declared current
+  # A standalone leg is ONE shot and refuses --sd-session outright; there is
+  # no chain to warn about on a shape that cannot take one.
+  [ "$standalone" != 1 ] || return 0
   if ! out=$("$PY" "$LIB/engines.py" resolve --provider "$ED_PROVIDER" --model "$ed_model" \
           --file "$ENGINES_JSON" 2>/dev/null); then
     return 0
@@ -5401,6 +5406,15 @@ chain_warn() {
       --role "$role" --repo "$repo" --ed-provider "$ED_PROVIDER" --ed-model "$ed_model" 2>/dev/null) || return 0
   [ -n "$candidate" ] || return 0
   rid=${candidate%%$'\t'*}; sid=${candidate#*$'\t'}
+  # The surface the guard checks, checked here too: a warning that recommends
+  # a resume the guard would refuse on profile drift is advice that fails at
+  # the keyboard. No declared tools, no current profile, or a moved surface
+  # means the chain is not resumable as-is — stay silent, the ask proceeds.
+  prior_file=$("$PY" "$LIB/state.py" get "$STATE_DIR/$rid.json" sd.session_file 2>/dev/null)
+  [ -n "$prior_file" ] && [ -f "$prior_file" ] || return 0
+  declared=$("$PY" "$LIB/session.py" tools "$prior_file" 2>/dev/null) || return 0
+  current=$("$PY" "$LIB/profile.py" tools --file "$DELEGATOR" --role "$role" --extra-tool finish 2>/dev/null) || return 0
+  [ "$declared" = "$current" ] || return 0
   echo "pibar ask: ! unchained ask on a tier-3 ED pair ($ED_PROVIDER/$ed_model) — the prior $role" >&2
   echo "  leg for $repo stamped chain id $sid (record $rid); this ask mints a fresh SD" >&2
   echo "  session and pays the cold prefill. Resume the chain instead:" >&2

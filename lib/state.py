@@ -868,10 +868,11 @@ def main(argv):
         # file still exists. A chained leg re-stamps the same id, so the newest
         # matching record is the live end either way. The phase is not asked:
         # chain_guard keys on the file, not on how the leg ended, and a failed leg's
-        # session resumes the same way. Records are read through the merged view,
-        # so a stamp written by the run writer is visible here exactly as the guard
-        # sees it. Not found is exit 1 with nothing on stdout — the honest absence
-        # the warn reads as (find-session-record's shape, one question over).
+        # session resumes the same way. Standalone records are skipped — their
+        # stamps are archaeology (ruling 24) — and a stamp counts only from the
+        # run facts, the one provenance chain_guard accepts. Not found is exit 1
+        # with nothing on stdout — the honest absence the warn reads as
+        # (find-session-record's shape, one question over).
         want_role = take_flag(rest, "--role")
         want_repo = take_flag(rest, "--repo")
         want_ed_provider = take_flag(rest, "--ed-provider")
@@ -890,13 +891,40 @@ def main(argv):
             request = rec.get("request") or {}
             ed = (rec.get("engine") or {}).get("ed") or {}
             sd = rec.get("sd") or {}
-            if (request.get("role") == want_role and request.get("repo") == want_repo
+            if request.get("standalone"):
+                # A standalone leg's stamp is archaeology, never a resume target
+                # (ruling 24): the shape is one shot and refuses --sd-session.
+                continue
+            if not (request.get("role") == want_role and request.get("repo") == want_repo
                     and ed.get("provider") == want_ed_provider
                     and ed.get("model") == want_ed_model
                     and sd.get("session_id")
                     and os.path.isfile(sd.get("session_file") or "")):
-                print(f"{name[:-len('.json')]}\t{sd['session_id']}")
-                return 0
+                continue
+            # Provenance: the stamp must come from the RUN facts, the one place
+            # find-session-record (chain_guard's lookup) accepts it from. view()
+            # merges the base too, so an sd.* planted in a base or another
+            # writer's facts would name a chain the guard then refuses.
+            run_facts = os.path.join(path, name[:-len(".json")] + ".facts", "run.ndjson")
+            stamped = False
+            try:
+                with open(run_facts, encoding="utf-8", errors="replace") as fh:
+                    for raw in fh:
+                        if not raw.strip() or sd["session_id"] not in raw:
+                            continue
+                        try:
+                            fact = json.loads(raw)
+                        except ValueError:
+                            continue  # a torn line names no stamp
+                        if (fact.get("set") or {}).get("sd.session_id") == sd["session_id"]:
+                            stamped = True
+                            break
+            except OSError:
+                continue
+            if not stamped:
+                continue
+            print(f"{name[:-len('.json')]}\t{sd['session_id']}")
+            return 0
         return 1
 
     if cmd == "phase":

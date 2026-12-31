@@ -240,3 +240,29 @@ test("a chained ask does not warn — the guard already judged the chain", async
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stderr, /unchained ask/);
 });
+
+test("a profile-drifted chain target stays silent — the recommended resume would be refused", async () => {
+  // The session was born under a surface the reviewer profile no longer names;
+  // chain_guard refuses such a resume, so the warn must not recommend it.
+  seedChain({ sid: "drifted-quiet", sessionFile: seedSessionFile("read,grep") });
+  const r = await pibar(["ask"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /unchained ask/);
+});
+
+test("a standalone ask does not warn — the shape refuses --sd-session outright", async () => {
+  rmSync(engineFile(), { force: true }); // the box is idle: the standalone premise
+  // The standalone leg's declaration names the suite's own socket, so its
+  // idleness probe answers the fake engine, not the box's real port.
+  const models = join(root, `models-sa-${bumpTick()}.json`);
+  writeFileSync(models, JSON.stringify({ providers: { Splash: {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    api: "openai-completions",
+    apiKey: `!$PIBAR_CTL/splash-ctl key --show ${port}`,
+    models: [{ id: EM }, { id: ED }],
+  } } }));
+  seedChain({ sid: "standalone-quiet", sessionFile: seedSessionFile() });
+  const r = await pibar(["ask", "--standalone"], { env: { PIBAR_MODELS_JSON: models } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /unchained ask/);
+});

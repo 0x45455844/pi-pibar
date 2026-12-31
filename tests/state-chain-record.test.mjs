@@ -121,10 +121,11 @@ test("a stamp under another writer's ndjson is not the run's stamp — the scan 
 /** A record stamped the way a prior leg's run writer would, carrying the request and
  *  ED pair the warn matches on. The session file is written when `live` is set, so
  *  the file-existence gate is exercised, not assumed. */
-function candidateSeed(dir, rid, { sid, role = "reviewer", repo = "/repo", edProvider = "Splash", edModel = "ED", live = true }) {
+function candidateSeed(dir, rid, { sid, role = "reviewer", repo = "/repo", edProvider = "Splash", edModel = "ED", live = true, standalone = false }) {
   const rec = join(dir, `${rid}.json`);
   const base = spawnSync(PY, [STATE, "new", rec, `request.id=${rid}`, `request.role=${role}`,
-    `request.repo=${repo}`, `engine.ed.provider=${edProvider}`, `engine.ed.model=${edModel}`],
+    `request.repo=${repo}`, `engine.ed.provider=${edProvider}`, `engine.ed.model=${edModel}`,
+    ...(standalone ? ["request.standalone=1"] : [])],
     { cwd: REPO, encoding: "utf8", env: process.env });
   assert.equal(base.status, 0, base.stderr);
   const file = join(dir, `${rid}.jsonl`);
@@ -166,6 +167,30 @@ test("last-chain-candidate skips a stamp whose session file is gone", () => {
   candidateSeed(dir, "r-2026-12-14-000001", { sid: "dead", live: false });
   const r = candidate(dir);
   assert.equal(r.status, 1, "a chain onto a missing file warns nothing");
+  assert.equal(r.stdout, "");
+});
+
+test("last-chain-candidate skips standalone records — their stamps are archaeology", () => {
+  const dir = stateDir();
+  candidateSeed(dir, "r-2026-12-14-000001", { sid: "sa-stamp", standalone: true });
+  const r = candidate(dir);
+  assert.equal(r.status, 1, "a one-shot leg's session is never a resume target");
+  assert.equal(r.stdout, "");
+});
+
+test("last-chain-candidate requires the run-facts stamp — a base-planted sd.* names no chain", () => {
+  const dir = stateDir();
+  const rid = "r-2026-12-14-000001";
+  const file = join(dir, `${rid}.jsonl`);
+  writeFileSync(file, "{}\n");
+  const base = spawnSync(PY, [STATE, "new", join(dir, `${rid}.json`),
+    `request.id=${rid}`, "request.role=reviewer", "request.repo=/repo",
+    "engine.ed.provider=Splash", "engine.ed.model=ED",
+    `sd.session_id=base-stamp`, `sd.session_file=${file}`],
+    { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(base.status, 0, base.stderr);
+  const r = candidate(dir);
+  assert.equal(r.status, 1, "chain_guard's find-session-record reads run facts only");
   assert.equal(r.stdout, "");
 });
 
