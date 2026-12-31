@@ -34,10 +34,11 @@
 #            --results PATH                results.tsv to append to (default docs/results.tsv)
 #            --table PATH                  also write the engines.md lines to this file
 #   env      CTL                          where the family ctls live (default ~/.local/bin)
-#            PIBAR_MODELS_JSON / PIBAR_ENGINES_JSON / PI_CODING_AGENT_DIR
-#                                         the same declaration seam lib/leg.py and
-#                                         lib/engines.py read, so the census cannot see a
-#                                         different box than the conductor does
+#            PIBAR_MODELS_JSON / PI_CODING_AGENT_DIR   pi's declaration seam
+#                                         (lib/leg.py); PIBAR_ENGINES_JSON /
+#                                         PIBAR_HOME — pibar's own (lib/engines.py),
+#                                         so the census cannot see a different box
+#                                         than the conductor does
 #            MODEL_<FAMILY>               the weights to start. Default: the provider's
 #                                         first declared model. MODEL always reaches the ctl
 #            BRING_UP                     the line printed on every exit path to put an
@@ -62,7 +63,8 @@ set -uo pipefail
 CTL="${CTL:-$HOME/.local/bin}"
 REPO="${REPO:-$HOME/.pi-pkgs/pibar}"
 MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json}"
-ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engines.json}"
+PIBAR_HOME_RESOLVED="${PIBAR_HOME:-$HOME/Library/Application Support/pibar}"
+ENGINES_JSON="${PIBAR_ENGINES_JSON:-$PIBAR_HOME_RESOLVED/config/engines.json}"
 RESULTS="${RESULTS:-$REPO/docs/results.tsv}"
 RUNID="SU6a"
 TABLE=""

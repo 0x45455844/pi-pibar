@@ -2,7 +2,7 @@
 
 # The delegate's temperature — the card is the default, the map is the delta
 
-**The file you edit: `~/.pi/agent/delegate-temperature.json`.** Flat
+**The file you edit: `$PIBAR_HOME/config/delegate-temperature.json`** (else `~/Library/Application Support/pibar/config/delegate-temperature.json`). Flat
 `{"<role>": <number>}` — one OPTIONAL line per role, a delta over the provider's
 card number (`models.json` `samplingParams` is the authoritative per-model
 number). A role with no line keeps its model's card number, silently. Change a
@@ -14,7 +14,7 @@ missing.
 
 | | |
 |---|---|
-| the numbers | `delegate-temperature.json` in the agent dir (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`; override the path with `DELEGATE_ROLE_TEMPERATURE_CONFIG`) |
+| the numbers | `delegate-temperature.json` in pibar's config home (`$PIBAR_HOME/config/`; override the path with `DELEGATE_ROLE_TEMPERATURE_CONFIG`, which `run` injects into every leg) |
 | the mechanism | `extensions/role-temperature.ts` — reads the map, rewrites `temperature` on the outbound payload; an invocation number in the child's env (`DELEGATE_TEMPERATURE`, dies with the run) outranks any line |
 | the role binding | `extensions/role-temperature-<role>.ts`, one per role, named by that profile's `extensions` — on this box, pibar's `profiles/sd.json` |
 | the gate | `node --experimental-strip-types --no-warnings tests/role-temperature.test.mjs`, plus the map assertions in pibar's `sd-profile-parity.test.mjs` |
@@ -57,12 +57,12 @@ only thing that says which role this is — and that file's NAME is in the child
 argv, which is what a `ps` grep catches on a live child. Each shim is three
 lines: bind the name, import the factory. The map stays one file.
 
-## Why the map is data, in the agent dir, not a constant here
+## Why the map is data, in pibar's config home, not a constant here
 
 The permanent form of this is a per-profile `sampling` field upstream; when that
-lands, the reader moves and the numbers do not. Until then the map lives beside
-the box's other dials (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) — a component
-ships the code, the box keeps the config.
+lands, the reader moves and the numbers do not. Until then the map lives in
+pibar's config home beside pibar's other declarations (`$PIBAR_HOME/config/`)
+— a component ships the code, the box keeps the config.
 
 ## Two things that must stay true
 

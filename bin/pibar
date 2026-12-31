@@ -213,6 +213,11 @@
 #   PIBAR_PORT PIBAR_HOST PIBAR_ED_MODEL
 #   PIBAR_MODELS_JSON  pi's provider declarations FILE, the file a leg's key is
 #                     resolved from   default $PI_CODING_AGENT_DIR/models.json
+#   PIBAR_ENGINES_JSON pibar's engine declarations FILE (family/tier)
+#                     default $PIBAR_HOME/config/engines.json — pibar's own
+#                     declaration, never pi's agent dir
+#   PIBAR_ED_MENU_JSON pibar's ED menu FILE (default pair, parked)
+#                     default $PIBAR_HOME/config/ed-menu.json
 #   PIBAR_LOCAL_HOSTS which HOSTS are this box, space- or comma-separated. Default
 #                     `localhost 127.0.0.1 ::1`. A URL cannot say which machine it names,
 #                     so the seam says it: ED on a host outside the seam is `none`, which
@@ -316,11 +321,18 @@ ED_MODEL=""
 # variable assignment, so the resolver is the side that sees the raw value, and it
 # expands the passed `--file` and its own default alike.
 MODELS_JSON="${PIBAR_MODELS_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json}"
-# The capabilities file beside models.json: the EM's family and tier, read by the
-# same rule and the same seam as models.json. The ask resolves it and refuses an EM it
-# cannot name a family for — never silently tiered; the one-shot verbs read the record's
-# own pin. A leading `~` is expanded in lib/engines.py, the same rule as models.json.
-ENGINES_JSON="${PIBAR_ENGINES_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/engines.json}"
+# The capabilities file: the EM's family and tier, in pibar's OWN config home
+# ($PIBAR_HOME/config), not beside models.json — it is pibar's declaration, not
+# pi's, so it never falls back to $PI_CODING_AGENT_DIR. The ask resolves it and
+# refuses an EM it cannot name a family for — never silently tiered; the
+# one-shot verbs read the record's own pin. A leading `~` is expanded in
+# lib/engines.py. The delegate dials resolve the same way: the caller's seam
+# value when set, else pibar's config home; `run` injects both into every
+# leg's env, so the guard/temperature extensions read pibar's dials, never
+# pi's agent dir.
+ENGINES_JSON="${PIBAR_ENGINES_JSON:-$HOME_DIR/config/engines.json}"
+DELEGATE_REPEAT_CONFIG="${DELEGATE_REPEAT_CONFIG:-$HOME_DIR/config/delegate-repeat.json}"
+DELEGATE_ROLE_TEMPERATURE_CONFIG="${DELEGATE_ROLE_TEMPERATURE_CONFIG:-$HOME_DIR/config/delegate-temperature.json}"
 # The provider each LEG resolves its declaration through, and the ONLY place either one
 # is set apart from `ask`'s --em-provider / --ed-provider. Schema B's default leg runs BOTH
 # legs under one provider name (Decided 13), so EM defaults to `$PROVIDER`; ED defaults to
@@ -642,11 +654,12 @@ if [ "$unattended_declared" -eq 0 ]; then
   UNATTENDED_S="$WEDGE_S"
 fi
 
-# The ED default pair resolves from the menu — the one declaration (ed-menu.json); the
-# default IS the go-to reviewer, and this is where pibar reads it. Env overrides win per
+# The ED default pair resolves from the menu — the one declaration (ed-menu.json),
+# in pibar's config home like engines.json, never pi's agent dir; the default IS
+# the go-to reviewer, and this is where pibar reads it. Env overrides win per
 # call. A menu that does not resolve leaves the pair empty: the ask's leg_resolve refuses
 # an undeclared ED by name, so nothing silently guesses a default the box never declared.
-ED_MENU_JSON="${PIBAR_ED_MENU_JSON:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/ed-menu.json}"
+ED_MENU_JSON="${PIBAR_ED_MENU_JSON:-$HOME_DIR/config/ed-menu.json}"
 if ed_menu_default=$("$PY" "$LIB/ed_menu.py" default --file "$ED_MENU_JSON"); then
   ED_MODEL="${PIBAR_ED_MODEL:-$(printf '%s\n' "$ed_menu_default" | sed -n 's/^model=//p' | head -1)}"
   ED_PROVIDER="${PIBAR_ED_PROVIDER:-$(printf '%s\n' "$ed_menu_default" | sed -n 's/^provider=//p' | head -1)}"
@@ -2042,9 +2055,9 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # PIBAR_HOME rides on BOTH rungs: the stop agent derives its stop dir from
   # it, so the leg's registration lands in THIS conductor's state tree, not the
   # default it would otherwise derive — the same reason the chained rung carried it
-  # for pibar-return.js. The format's slots are the five vars AND the
-  # command: `env A B C D E pi …` — the last %s is pi, not a var.
-  local env_fmt='env %s %s %s %s %s %s'
+  # for pibar-return.js. The format's slots are the seven vars AND the
+  # command: `env A B C D E F G pi …` — the last %s is pi, not a var.
+  local env_fmt='env %s %s %s %s %s %s %s %s'
   # A record from before the shape seam carries no request.shape: the reviewer's
   # program is the default, so an old record's leg is byte-identical to the hardcode.
   [ -n "$l_shape" ] || l_shape="$LIB/result.py"
@@ -2054,6 +2067,8 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
     "$(q "PIBAR_PY=$PY")"
     "$(q "TMPDIR=$sd_tmp")"
     "$(q "PIBAR_HOME=$HOME_DIR")"
+    "$(q "DELEGATE_REPEAT_CONFIG=$DELEGATE_REPEAT_CONFIG")"
+    "$(q "DELEGATE_ROLE_TEMPERATURE_CONFIG=$DELEGATE_ROLE_TEMPERATURE_CONFIG")"
   )
   if [ -n "$req_temp" ]; then
     env_fmt="$env_fmt %s"
@@ -3519,17 +3534,19 @@ sa_open() { # the resolved ED id -> 0 once the child is spawned and its pid is k
   # The env construction is `sd_launch`'s, slot for slot: TMPDIR because a launchd
   # job hands its children none, PIBAR_HOME because the stop agent derives its dir
   # from it, and the invocation's number when THIS call declared one. The slots are
-  # the five vars AND the command — built as one string the launcher execs.
+  # the seven vars AND the command — built as one string the launcher execs.
   local sd_tmp="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)}"
   [ -n "$sd_tmp" ] || sd_tmp="$HOME_DIR"
   [ -n "$l_shape" ] || l_shape="$LIB/result.py"
-  local env_fmt='env %s %s %s %s %s %s'
+  local env_fmt='env %s %s %s %s %s %s %s %s'
   local env_args=(
     "$(q "PIBAR_RESULT=$RESULT_FILE")"
     "$(q "PIBAR_RESULT_CHECK=$l_shape")"
     "$(q "PIBAR_PY=$PY")"
     "$(q "TMPDIR=$sd_tmp")"
     "$(q "PIBAR_HOME=$HOME_DIR")"
+    "$(q "DELEGATE_REPEAT_CONFIG=$DELEGATE_REPEAT_CONFIG")"
+    "$(q "DELEGATE_ROLE_TEMPERATURE_CONFIG=$DELEGATE_ROLE_TEMPERATURE_CONFIG")"
   )
   if [ -n "$l_temp" ]; then
     env_fmt="$env_fmt %s"
@@ -6304,6 +6321,8 @@ Seams and defaults:
                            empty in a launchd one-shot, where the record wins
   PIBAR_PORT=$PORT PIBAR_HOST=$HOST
   PIBAR_MODELS_JSON=$MODELS_JSON  the declarations a leg's key is resolved from
+  PIBAR_ENGINES_JSON=$ENGINES_JSON  pibar's engine declarations (family/tier)
+  PIBAR_ED_MENU_JSON=$ED_MENU_JSON  pibar's ED menu (default pair, parked)
   PIBAR_LOCAL_HOSTS=${PIBAR_LOCAL_HOSTS:-localhost 127.0.0.1 ::1}  which hosts are THIS box;
     an ED outside them is the \`none\` transition: pibar drives no engine there
   PIBAR_ED_MODEL=$ED_MODEL

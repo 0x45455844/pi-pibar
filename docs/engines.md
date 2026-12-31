@@ -1,7 +1,7 @@
 <!-- budget: ≤ 120 lines / 12 KB — the engine ladder: this box's per-provider capability
      table, the tier verdicts, the dynamic rung, the declaration seam — read whole before
      touching the EM side of the loop. Caps are dykzei's.
-     At 119 / 8.8 KB → 1 line under the cap; a new fact evicts one. Check: ~/.pi/scripts/doc-budget -->
+     At 120 / 9.0 KB → at the line cap; a new fact evicts one. Check: ~/.pi/scripts/doc-budget -->
 
 # The engine ladder: what each engine offers
 
@@ -94,7 +94,8 @@ cannot stop is refused naming `stop`, before any engine verb.
 ## The declaration seam
 
 `models.json` keeps its clean role — the provider's triple, editable by pi, read by everyone.
-Capabilities live in a sibling file, `engines.json`, beside it in `$PI_CODING_AGENT_DIR`:
+Capabilities live in pibar's own file, `engines.json`, in pibar's config home
+(`$PIBAR_HOME/config/`, else `~/Library/Application Support/pibar/config/`) — never in pi's agent dir:
 
 ```json
 {
@@ -109,8 +110,8 @@ Capabilities live in a sibling file, `engines.json`, beside it in `$PI_CODING_AG
 }
 ```
 
-- The file is read by the same rule as `models.json` (`PIBAR_ENGINES_JSON`, else
-  `$PI_CODING_AGENT_DIR/engines.json`, else `~/.pi/agent/engines.json`).
+- The file is read by its own rule: `PIBAR_ENGINES_JSON` when set, else
+  `$PIBAR_HOME/config/engines.json`. No `$PI_CODING_AGENT_DIR` fallback — only `models.json` keeps that rule.
 - `family` decides which ctl the conductor shells for the EM-side verbs; `tier` decides what the
   loop may do with the provider's engine.
 - **Flat ctl layout:** `$PIBAR_CTL/<family>-ctl` (default `~/.local/bin`); every `*-tel`

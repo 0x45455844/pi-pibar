@@ -30,11 +30,12 @@ No `setup.sh` — three steps:
 2. Symlink `bin/pibar` → `~/.local/bin/pibar` (the one PATH step).
 3. Clone one `*-tel` — e.g. `git@github.com:0x45455844/splash-tel.git`, SSH
    access to the repo — and run its `setup.sh`: it symlinks its `*-ctl` into
-   `$PIBAR_CTL` (default `~/.local/bin`) and installs the engine. Seed the
-   agent dir (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) from
-   `lib/engines.json.example`, `lib/ed-menu.json.example` and
-   `lib/models.json.example`, retargeting provider, family, ED default,
-   `baseUrl`, model id and `apiKey` (its ctl and port) at the tel you cloned.
+   `$PIBAR_CTL` (default `~/.local/bin`) and installs the engine. Seed pibar's
+   config home (`$PIBAR_HOME/config/`, else `~/Library/Application Support/pibar/config/`)
+   from `lib/engines.json.example` and `lib/ed-menu.json.example`, and the agent
+   dir (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) from `lib/models.json.example`
+   — retargeting provider, family, ED default, `baseUrl`, model id and `apiKey`
+   (its ctl and port) at the tel you cloned.
 
 Keep `private`/`UNLICENSED`/`0.1.0` (private home packages, not published); “shippable” means `tests/live/fresh-box.sh` passes from these steps alone.
 

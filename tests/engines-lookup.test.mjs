@@ -1,8 +1,8 @@
 /**
  * The declaration: engines.json resolution, the one lookup the derivation reads.
  *
- * docs/engines.md puts the capabilities file beside models.json and fixes the
- * reading rule; the gate is: a fixture pair at known tiers,
+ * docs/engines.md puts the capabilities file in pibar's config home and fixes
+ * the reading rule; the gate is: a fixture pair at known tiers,
  * the lookup answers each, and nothing is declared that the engine answers.
  * lib/engines.py is the only reader — it resolves (family, tier) and nothing else:
  * no state, no probe, no engine verb, no key.
@@ -102,20 +102,31 @@ test("the seam is PIBAR_ENGINES_JSON — a passed seam value is read, not an inv
   assert.equal(got.tier, "1");
 });
 
-test("the default path is $PI_CODING_AGENT_DIR/engines.json, else ~/.pi/agent/engines.json", () => {
+test("the default path is $PIBAR_HOME/config/engines.json, else ~/Library/Application Support/pibar/config/engines.json", () => {
+  const pibarHome = join(root, `pibar-home-${(n += 1)}`);
+  mkdirSync(join(pibarHome, "config"), { recursive: true });
+  writeFileSync(join(pibarHome, "config", "engines.json"), JSON.stringify({ engines: { PibarHome: { family: "pibarhome", tier: 3 } } }));
+  const r = engines(["resolve", "--provider", "PibarHome"], { PIBAR_HOME: pibarHome });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(parsed(r.stdout).family, "pibarhome");
+
+  const fakeHome = join(root, `home-${(n += 1)}`);
+  mkdirSync(join(fakeHome, "Library", "Application Support", "pibar", "config"), { recursive: true });
+  writeFileSync(join(fakeHome, "Library", "Application Support", "pibar", "config", "engines.json"), JSON.stringify({ engines: { Home: { family: "home", tier: 0 } } }));
+  const r2 = engines(["resolve", "--provider", "Home"], { HOME: fakeHome, PIBAR_HOME: "" });
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(parsed(r2.stdout).family, "home");
+});
+
+test("no $PI_CODING_AGENT_DIR fallback: an engines.json in the agent dir is not read", () => {
   const agentDir = join(root, `agent-${(n += 1)}`);
   mkdirSync(agentDir, { recursive: true });
   writeFileSync(join(agentDir, "engines.json"), JSON.stringify({ engines: { AgentDir: { family: "agentdir", tier: 3 } } }));
-  const r = engines(["resolve", "--provider", "AgentDir"], { PI_CODING_AGENT_DIR: agentDir });
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(parsed(r.stdout).family, "agentdir");
-
-  const fakeHome = join(root, `home-${(n += 1)}`);
-  mkdirSync(join(fakeHome, ".pi", "agent"), { recursive: true });
-  writeFileSync(join(fakeHome, ".pi", "agent", "engines.json"), JSON.stringify({ engines: { Home: { family: "home", tier: 0 } } }));
-  const r2 = engines(["resolve", "--provider", "Home"], { HOME: fakeHome });
-  assert.equal(r2.status, 0, r2.stderr);
-  assert.equal(parsed(r2.stdout).family, "home");
+  const emptyHome = join(root, `empty-pibar-${(n += 1)}`);
+  mkdirSync(emptyHome, { recursive: true });
+  const r = engines(["resolve", "--provider", "AgentDir"], { PI_CODING_AGENT_DIR: agentDir, PIBAR_HOME: emptyHome });
+  assert.equal(r.status, NO_FILE, r.stderr);
+  assert.match(r.stderr, /no engines\.json at /, r.stderr);
 });
 
 test("a leading ~ in the passed --file expands against the caller's HOME, once", () => {

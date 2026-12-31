@@ -51,21 +51,25 @@ ln -sfn "$D/tools/pibar/bin/pibar" "$D/ctl/pibar" || fail "link pibar"
 ln -sfn "$D/tools/splash-tel/splash-ctl" "$D/ctl/splash-ctl" || fail "link splash-ctl"
 [ -x "$D/ctl/pibar" ] || fail "pibar link is not executable"
 
-# Seed the agent dir from the examples, retargeted at splash (the tel
-# cloned above): every field the README's Install step names, nothing else.
-cp "$REPO/lib/engines.json.example" "$D/agent/engines.json"
-cp "$REPO/lib/ed-menu.json.example" "$D/agent/ed-menu.json"
+# Seed from the examples, retargeted at splash (the tel cloned above): every
+# field the README's Install step names, nothing else. models.json seeds the
+# agent dir (pi's declaration); engines.json and ed-menu.json seed pibar's
+# config home ($PIBAR_HOME/config, here $D/state/config).
+mkdir -p "$D/state/config"
+cp "$REPO/lib/engines.json.example" "$D/state/config/engines.json"
+cp "$REPO/lib/ed-menu.json.example" "$D/state/config/ed-menu.json"
 cp "$REPO/lib/models.json.example" "$D/agent/models.json"
-D="$D" PORT="$PORT" EM_ID="$EM_ID" python3 - <<'PYEOF' || fail "seed agent dir"
+D="$D" PORT="$PORT" EM_ID="$EM_ID" python3 - <<'PYEOF' || fail "seed declarations"
 import json, os
 d, port, em = os.environ["D"], os.environ["PORT"], os.environ["EM_ID"]
 agent = os.path.join(d, "agent")
-engines = json.load(open(os.path.join(agent, "engines.json")))
+config = os.path.join(d, "state", "config")
+engines = json.load(open(os.path.join(config, "engines.json")))
 engines["engines"] = {"Splash": {"family": "splash", "tier": 1}}
-json.dump(engines, open(os.path.join(agent, "engines.json"), "w"), indent=2)
-menu = json.load(open(os.path.join(agent, "ed-menu.json")))
+json.dump(engines, open(os.path.join(config, "engines.json"), "w"), indent=2)
+menu = json.load(open(os.path.join(config, "ed-menu.json")))
 menu["default"] = {"provider": "Splash", "model": em}
-json.dump(menu, open(os.path.join(agent, "ed-menu.json"), "w"), indent=2)
+json.dump(menu, open(os.path.join(config, "ed-menu.json"), "w"), indent=2)
 models = json.load(open(os.path.join(agent, "models.json")))
 row = models["providers"]["Example"]
 row["baseUrl"] = f"http://127.0.0.1:{port}/v1"

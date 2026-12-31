@@ -42,12 +42,20 @@ import sys
 TOP_KEYS = ("default", "parked")
 
 
+def _pibar_home():
+    """pibar's home: `$PIBAR_HOME`, else `~/Library/Application Support/pibar` —
+    the same root `bin/pibar` derives (and `engines.py` mirrors)."""
+    return os.path.expanduser((os.environ.get("PIBAR_HOME") or "").strip()
+                              or "~/Library/Application Support/pibar")
+
+
 def _default_file():
+    # The seam, else pibar's own config home — never `$PI_CODING_AGENT_DIR`:
+    # this menu is pibar's declaration, not pi's.
     env = os.environ.get("PIBAR_ED_MENU_JSON")
     if env:
         return env
-    agent_dir = os.environ.get("PI_CODING_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
-    return os.path.join(agent_dir, "ed-menu.json")
+    return os.path.join(_pibar_home(), "config", "ed-menu.json")
 
 
 def _load(path):
@@ -144,7 +152,7 @@ def main():
     # so it lives on a shared parent, not the top parser.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--file", default=_default_file(),
-                        help="the menu file (default $PIBAR_ED_MENU_JSON or ~/.pi/agent/ed-menu.json)")
+                        help="the menu file (default $PIBAR_ED_MENU_JSON or $PIBAR_HOME/config/ed-menu.json)")
     ap = argparse.ArgumentParser(description="the ED menu reader (see this file's docstring)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("default", parents=[common], help="the default pair")

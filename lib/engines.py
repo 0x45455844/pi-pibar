@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """An engine family and its tier, resolved from pibar's `engines.json` — read-only.
 
-`models.json` declares the leg's triple; `engines.json` beside it declares what the
-provider's ENGINE offers. The two files answer different questions and are read by
-the same rule, so pibar, pi and the launchers read one `engines.json` the way they
-read one `models.json`. This file resolves that declaration and nothing else: no
+`models.json` declares the leg's triple; `engines.json` (in pibar's own
+`config/`, not beside it) declares what the provider's ENGINE offers. The two
+files answer different questions, and only the first is pi's: `models.json`
+lives in pi's agent dir, `engines.json` in pibar's home. This file resolves that declaration and nothing else: no
 state, no engine verb, no probe, nothing written.
 
 The tiers are what warm prefill SURVIVES (docs/engines.md, decisions ruling 23):
@@ -38,10 +38,10 @@ Usage:
 
 Common options:
   --file F     the declaration file. Default `$PIBAR_ENGINES_JSON`, else
-               `$PI_CODING_AGENT_DIR/engines.json`, else `~/.pi/agent/engines.json` —
-               the resolution `leg.py` uses for models.json, so the two readers
-               cannot disagree about what the seam holds. A leading `~` is expanded
-               here, for the passed `--file` and the default alike.
+               `$PIBAR_HOME/config/engines.json` (`PIBAR_HOME` unset: `~/Library/Application Support/pibar/config/engines.json`).
+               This file is pibar's own declaration, not pi's: it never falls
+               back to `$PI_CODING_AGENT_DIR`. A leading `~` is expanded here,
+               for the passed `--file` and the default alike.
 
 Verdicts, each its own exit code and its own word:
 
@@ -76,18 +76,28 @@ class Verdict(Exception):
         self.code, self.word, self.detail = code, word, detail
 
 
-def engines_path():
-    """The one declaration file, resolved the way `leg.py` resolves models.json.
+def pibar_home():
+    """pibar's home: `$PIBAR_HOME`, else `~/Library/Application Support/pibar` —
+    the same root `bin/pibar` derives, so a launchd one-shot (no environment)
+    and an interactive shell resolve the same declaration."""
+    return os.path.expanduser((os.environ.get("PIBAR_HOME") or "").strip()
+                              or "~/Library/Application Support/pibar")
 
-    `PIBAR_ENGINES_JSON` is a FILE and `PI_CODING_AGENT_DIR` is a DIRECTORY, and
-    that is the whole rule: a shell hands this script the seam value verbatim, so
-    the shell's `--file` and this default cannot disagree about what the seam holds.
+
+def engines_path():
+    """The one declaration file: the seam, else pibar's own config home.
+
+    `PIBAR_ENGINES_JSON` is a FILE and the default is a path under pibar's
+    home, and that is the whole rule: a shell hands this script the seam value
+    verbatim, so the shell's `--file` and this default cannot disagree about
+    what the seam holds. No `$PI_CODING_AGENT_DIR` fallback — this file is
+    pibar's, not pi's (pi's own declaration, `models.json`, keeps that rule
+    in `leg.py`).
     """
     seam = (os.environ.get("PIBAR_ENGINES_JSON") or "").strip()
     if seam:
         return os.path.expanduser(seam)
-    agent = (os.environ.get("PI_CODING_AGENT_DIR") or "").strip() or "~/.pi/agent"
-    return os.path.join(os.path.expanduser(agent), "engines.json")
+    return os.path.join(pibar_home(), "config", "engines.json")
 
 
 def load_engines(path):
@@ -201,7 +211,7 @@ def main(argv=None):
     p.add_argument("--model", default=None,
                    help="answer THIS pair's tier: the model_tiers override when declared, "
                         "the provider's own tier when not")
-    p.add_argument("--file", default=None, help="default $PIBAR_ENGINES_JSON or ~/.pi/agent/engines.json")
+    p.add_argument("--file", default=None, help="default $PIBAR_ENGINES_JSON or $PIBAR_HOME/config/engines.json")
     sub.add_parser("providers", help="the declared provider names").add_argument(
         "--file", default=None)
     args = ap.parse_args(argv)
