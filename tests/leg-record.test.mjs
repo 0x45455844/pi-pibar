@@ -322,22 +322,20 @@ test("--ed-model records the id the delegate leg asks for, and the plan targets 
   assert.match(readLog(id), new RegExp(`MODEL='${re(ED)}' .*splash-ctl up`));
 });
 
-test("an --ed-model its provider does not declare is refused, naming what it would cost", async () => {
-  // The defect this case exists for: on r-2026-11-30-120632 the delegate model was declared
-  // under another provider, so pi could not find it, ran it as a CUSTOM model id, and had no
-  // `contextWindow` to read — a 27B serving 256K was reviewed through pi's default window, and
-  // the only sign was one warning line in a pane nobody was watching.
+test("an --ed-model its provider does not declare degrades (B3): UNWIRED, stub, no record", async () => {
+  // B3 ruling: an EXPLICITLY asked undeclared model is a spike on freshly
+  // pulled weights, not a bad call — proceed on the provider's socket, name
+  // the cost loudly, print the wiring stub. (The old refusal's defect, on
+  // r-2026-11-30-120632, was a silent custom-id leg at pi's default window;
+  // the degrade keeps the loudness, drops the refusal.)
   resetHome();
   const asked = await pibar(["ask", "--ed-model", OMLX_MODEL]); // provider stays the session's
-  assert.equal(asked.status, 2, asked.stdout + asked.stderr);
-  assert.match(asked.stderr, /\$PI_PROVIDER Splash does not carry the delegate model/);
-  assert.match(asked.stderr, /no-model/);
-  assert.match(asked.stderr, /CUSTOM model id with NO context window/);
-  assert.match(asked.stderr, /--ed-provider <name>/);
-  // The provider that DOES declare it is named, so the operator has the fix in the same screen.
-  assert.match(asked.stderr, /declared: /);
-  assert.deepEqual(recorded(), [], "a refusal writes no record");
-  assert.deepEqual(swapVerbs(), [], "a refusal asks no engine verb");
+  assert.ok(asked.stdout.includes(`UNWIRED  Splash/${OMLX_MODEL}`), `no UNWIRED line:\n${asked.stdout}`);
+  assert.match(asked.stdout, /CUSTOM model with NO context window/);
+  assert.match(asked.stdout, /wiring stub/);
+  assert.doesNotMatch(asked.stderr, /does not carry the delegate model/);
+  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+  assert.equal(recorded().length, 1, "a degraded ask that passes the gates writes its record");
 });
 
 // ---------------------------------------------------------------- the boundary

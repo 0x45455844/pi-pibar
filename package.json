@@ -16,7 +16,7 @@
   },
   "keywords": ["pi-package"],
   "pi": {
-    "extensions": ["./extensions/pibar-stop.js", "./extensions/pibar-return.js"]
+    "extensions": ["./extensions/pibar-stop.js", "./extensions/pibar-return.js", "./extensions/cache-headroom.ts"]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"

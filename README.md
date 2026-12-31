@@ -1,20 +1,20 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.0 KB → ok, at the line cap: a new fact here is an eviction,
+     At 119 / 7.3 KB → ok, one line under the cap: a new fact here is an eviction,
      not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
      costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
 # pibar — the same-box conductor
 
-One box, one resident engine, ping-pong (schema B). The main session
-(SM) runs on **EM**, the main leg; a review needs the 27B, so pibar closes SM,
-stops EM, starts the same server on the delegate weights (**ED**), runs the leg
-(**SD**) in SM's window, brings EM back, and reopens SM in it — the parent resumed, the
-opening message typed and Entered. Two engines do not fit on 128 GB: no warm path, no overlap.
-Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
+One box, one resident engine, ping-pong (schema B). The main session (SM) runs on
+**EM**, the main leg; a review needs the 27B, so pibar closes SM, stops EM, starts the
+same server on the delegate weights (**ED**), runs the leg (**SD**) in SM's window,
+brings EM back, and reopens SM in it — the parent resumed, the opening message typed
+and Entered. Two engines do not fit on 128 GB: no warm path, no overlap. Rulings and
+measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
 
-**A leg is a provider/port pair, not the word `Splash`** (ruling 16; the family comes from
-`engines.json`). A model id cannot say which box served a round, so every round logs
-`provider / model id / port / pid`, and the profile's `model` field is read for NOTHING.
+**A leg is a provider/port pair, not the word `Splash`** (ruling 16; the family comes from `engines.json`). A model id cannot say which box served a round, so every round logs `provider / model id / port / pid`, and the profile's `model` field is read for NOTHING. **Boundary: scout discovers, pibar drives,
+`models.json` is policy** — ext-scout probes and registers, pibar alone issues engine verbs;
+`extensions/agent-dir.ts` is a copy-don't-share of ext-scout's same rule (code in step, comments local).
 
 ## Install
 
@@ -110,11 +110,10 @@ record that the box is standing with no engine — beside `$PIBAR_HOME/tune.loca
 
 ## Gates
 
-`npm test` — fake engines only; **the case names are the list** of what it pins. Three
-carry a ruling: the happy path walks every phase with both acceptance lines;
-**`kill -9` mid-swap** ends with EM on the main leg and SM reopened; and the comeback
-is pinned from both sides — a finished SD and a killed one both landing the parent.
-
-The live gate stops the engine a session is sitting on, so **dykzei runs it between SM
-runs** (log path in the commit message, `--help` for flags): `tests/live/census.sh --go`,
-the switch census — refuses while any engine port answers, prints the measured `docs/engines.md` lines.
+`npm test` — fake engines only; **the case names are the list** of what it pins. Three carry a ruling: the
+happy path walks every phase with both acceptance lines; **`kill -9` mid-swap** ends with EM on the
+main leg and SM reopened; and the comeback is pinned from both sides — a finished SD and a killed
+one both landing the parent. The live gate stops the engine a session is sitting on, so **dykzei
+runs it between SM runs** (log path in the commit message, `--help` for flags): `tests/live/census.sh
+--go`, the switch census — refuses while any engine port answers, prints the measured `docs/engines.md`
+lines.

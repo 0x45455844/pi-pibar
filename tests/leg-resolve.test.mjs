@@ -668,18 +668,18 @@ test("a leg declared on a SECOND provider keys with THAT provider's ctl, not spl
     `splash-ctl was asked for a Strata leg's key — the seam is still hardcoded:\n${asked}`);
 });
 
-test("an undeclared $PI_PROVIDER is refused by name at the leg boundary, before a key is asked", () => {
+test("an undeclared $PI_PROVIDER on a dry run degrades (B2), naming the provider, before a key is asked", () => {
   const r = rig("shell-nokey", "!$PIBAR_CTL/marker key --show 8100");
   const res = askPreview(r, { PI_PROVIDER: "Nope", CALLS_CTL: r.ctlCalls, CALLS_MARKER: r.markerCalls });
-  // This refusal moved EARLIER. `ask` now resolves each leg's declaration before it
-  // writes, keys, or probes, so an undeclared provider is a bad call (2) and no longer a
-  // pre-flight failure (3) — the name is wrong at the keyboard, and answering it before the
-  // box is touched is the whole point of the boundary. The verdict WORD is still `leg.py`'s.
-  assert.equal(res.status, 2, `an undeclared provider is not a bad call:\n${res.stdout}${res.stderr}`);
-  assert.match(res.stderr, /Nope is not a provider/,
-    `the refusal did not name the provider on stderr:\n${res.stderr}`);
-  assert.match(res.stderr, /\$PI_PROVIDER/,
-    "a name the session supplied was refused as if a flag had typed it");
+  // `askPreview` is a dry run, and B2 degrades dry leg-resolution failures:
+  // print-only assessment, exit 0, the gap named. The live path still refuses
+  // exit 2 at the keyboard (see the boundary tests below). The verdict WORD
+  // is still `leg.py`'s, on stderr.
+  assert.equal(res.status, 0, `a degraded dry run is not a refusal:\n${res.stdout}${res.stderr}`);
+  assert.match(res.stdout, /DRY RUN \(degraded\)/);
+  assert.match(res.stdout, /Nope is not a provider/,
+    `the gap did not name the provider:\n${res.stdout}${res.stderr}`);
+  assert.ok(res.stdout.includes("$PI_PROVIDER"), `the degraded line does not name the source:\n${res.stdout}`);
   assert.match(res.stderr, /no-provider/);
   // `leg_resolve`'s stdout IS the triple, and it is called inside `$( )` — a verdict printed
   // there would be captured AS data. So it goes to stderr, never to stdout.

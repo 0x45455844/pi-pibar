@@ -156,10 +156,39 @@
 #     when a record's models do not resolve). Not filesystem-pure: they
 #     may create `$PIBAR_HOME` dirs.
 #     `ask --dry-run --task` is must-refuse for keyboard checks; its leg
-#     resolution still refuses exit 2 today — degrading it is future work,
-#     not this classification.
+#     resolution DEGRADES (B2): the brief and the §4 rung are assessed
+#     print-only, the gap named, nothing written — see `dry_degraded`.
 # When in doubt, must-refuse: a refusal that costs nothing beats a box left with
 # no engine. A new refusal names its class here first.
+#
+# Splash special cases (B6 — ruled, no behavior change): `em_engine()` /
+# `SPLASH_CMD` is splash-only (other families resolve their own install dir
+# or are app-managed; no bare binary to name); `cache_headroom_precheck` is
+# splash-family only (only splash enforces a disk cache quota mid-boot);
+# `PORT` 8100 is the box's main-socket default, below the EM declaration and
+# the PIBAR_PORT/tune seams. `engine_state`'s READY/loading/not running
+# parse is NOT splash-only: it is the ctl status contract every family
+# prints (see `engine_state`).
+#
+# Inventory (B1) — every exit-2 / preflight refusal, tagged. MUST-REFUSE:
+# keyboard bad calls (ask/handoff/prune/doctor unknown arg, missing value, bad
+# deadline/temp; unknown command; lib handoff.py/measure.py/shape.py/profile.py
+# usage+IO exit 2); chain_guard (runs on dry too); leg_resolve EM/ED and
+# leg_transition in ask; EM != $PROVIDER; standalone cold-start/idle gates;
+# box_preflight, leg_gates, port_check rc 2; held (7) and stalled (7);
+# profile shape, state write, job_submit (post-record, EM untouched);
+# open_request no such request; use_recorded_models no EM provider/model
+# (one-shots); ed_cold_ctl failures at run (return 1 via exit_rule);
+# measure rung rc 1. DEGRADE (nothing stopped, named-and-clean): help, status
+# (no-request prints, exits 0), handoff lint, prune --dry-run — bad calls
+# above excepted. DEGRADE-TAGGED but still refusing (each carries a B-row):
+# ask --dry-run --task leg resolution (B2 — degraded since: print-only
+# assessment, nothing written, see `dry_degraded`); no ED default with a
+# missing ed-menu.json refuses naming the menu path, an explicitly asked
+# undeclared model degrades with a wiring stub (B3); doctor read exit 2 on unresolvable record models (B4);
+# main no EM model/provider exit 2 (B4); em_ctl returns a ctl path unchecked
+# until the verb (B5 — `ctl_exists` at `box_preflight` since). restore no state file (cmd_restore) is MUST-REFUSE: it is the
+# exit rule and needs a record to restore against.
 #
 # Neither one-shot removes its OWN launchd label, because booting a label out kills a
 # RUNNING job and its process group (measured twice: the second live swap's engine died
@@ -680,6 +709,10 @@ lease_force() { "$PY" "$LIB/state.py" lease "$STATE_FILE" "$1" "$LEASE_S" --forc
 # `splash-ctl status` prints READY, "loading / not ready yet", or "not running" —
 # the same sentence a human would read before intervening, and the only honest way
 # to tell a load in progress from a conductor that stopped moving.
+# The status vocabulary below — READY / loading / not running — is the ctl
+# status CONTRACT, printed by every family's ctl (splash, strata, kapi, omlx,
+# mlx-vlm), not a splash dialect; a ctl that stops speaking it breaks this
+# reader, which is the tel repo's contract to keep (B6).
 engine_state() {
   local out standalone ed_provider ed_port ed_ctl
   # A standalone record's loading engine is the LEG's, on ED's own port through the
@@ -1005,6 +1038,12 @@ em_ctl() { # the family's ctl -> the absolute path; non-zero when the family is 
   printf '%s/%s-ctl' "$CTL" "$fam"
 }
 
+ctl_exists() { # $1 path -> 0 when executable. The one ctl-existence seam (B5):
+  # `em_ctl`/`ed_cold_ctl` build paths; decision points ask this predicate, so a
+  # missing ctl is refused by name at the gate, never by a shell error at the verb.
+  [ -n "$1" ] && [ -x "$1" ]
+}
+
 # The cold-start contract — the ED side of the same indirection. Its verbs derive from
 # the DECLARATION for any provider, never from a family name in code: the family names
 # the ctl, the tier says whether that ctl carries verbs at all. On success the ctl path is
@@ -1033,7 +1072,7 @@ ed_cold_ctl() { # provider -> the ctl path that can cold-start it; non-zero with
     return 1
   fi
   ctl="$CTL/$fam-ctl"
-  [ -x "$ctl" ] || { printf 'provider %s declares family %s, but no ctl at %s' "$1" "$fam" "$ctl"; return 1; }
+  ctl_exists "$ctl" || { printf 'provider %s declares family %s, but no ctl at %s' "$1" "$fam" "$ctl"; return 1; }
   printf '%s' "$ctl"
 }
 
@@ -1204,7 +1243,13 @@ box_preflight() { # read-only; refuses before anything is stopped. $1 is the ask
   # session declaration — the self-busy wait reads it as an ARGUMENT, not by dynamic scope,
   # so the dependency sits in the signature and a future caller can neither inherit
   # it by accident nor forget it by silence.
-  local sessions eng decl="${1:-}"
+  local sessions eng decl="${1:-}" ctl
+  ctl=$(em_ctl) || ctl=""
+  if ! ctl_exists "$ctl"; then
+    log "PRECHECK FAIL  no ctl to drive EM: ${ctl:-family unresolvable} — a leg that stops EM needs its ctl before anything is stopped"
+    log "  install the family into \$PIBAR_CTL ($CTL), or name the family it should resolve through."
+    return 2
+  fi
   eng=$(em_engine) || eng=""
   if [ -z "$eng" ] && [ "$EM_FAMILY" = splash ]; then
     log "PRECHECK FAIL  no engine binary on the PATH the job gets: $JOB_PATH"
@@ -4268,6 +4313,52 @@ cmd_unhold() {
   return 0
 }
 
+# B2 degrade: a dry run whose leg resolution failed assesses what does not
+# need the declaration — the brief's presence, the §4 rung (named, never run),
+# an adopted handoff's shape (linted, never written) — and writes NOTHING:
+# no handoff, no receipt, no leg.err, no state file, no job, no engine verb.
+# The engine half of the plan is the one gap, named rather than refused.
+dry_degraded() { # $1 reason, $2 repo, $3 task, $4 handoff, $5 no_measure, then --measure args
+  local reason="$1" repo="$2" task="$3" handoff="$4" no_measure="$5"; shift 5
+  rm -f "$HOME_DIR/leg.err"  # leg_resolve wrote it on the way out; print-only writes nothing
+  log "DRY RUN (degraded) — leg resolution skipped: $reason"
+  log "  nothing was written: no handoff, no receipt, no state file, no job, no engine verb"
+  if [ -n "$handoff" ]; then
+    if [ -f "$handoff" ]; then
+      local chk_out chk_rc=0 chk_line
+      chk_out=$("$PY" "$LIB/handoff.py" check "$handoff" --repo "$repo" 2>&1) || chk_rc=$?
+      if [ "$chk_rc" = 0 ]; then
+        log "  brief: adopted $handoff — lints ok (shape only)"
+      else
+        log "  brief: adopted $handoff — does not lint:"
+        printf '%s\n' "$chk_out" | while IFS= read -r chk_line; do [ -n "$chk_line" ] && log "  ! $chk_line"; done
+      fi
+    else
+      log "  brief: $handoff is not a file — nothing to lint"
+    fi
+  elif [ -n "$task" ]; then
+    if [ -f "$task" ]; then
+      local rung_out rung_rc=0 rung_first=1 rung_line
+      log "  brief: $task present — compose skipped (it needs the leg's engine triple); §4 rung preview:"
+      rung_out=$("$PY" -u "$LIB/measure.py" rung --repo "$repo" ${no_measure:+--no-measure} ${@+"$@"} 2>&1) || rung_rc=$?
+      if [ -z "$rung_out" ]; then
+        log "  §4  the resolver did not answer — ask it directly: measure.py rung --repo $repo"
+      else
+        printf '%s\n' "$rung_out" | while IFS= read -r rung_line; do
+          if [ "$rung_first" = 1 ]; then log "  §4  $rung_line"; rung_first=0; else log "      $rung_line"; fi
+        done
+      fi
+    else
+      log "  brief: $task is not a file — nothing to assess"
+    fi
+  else
+    log "  brief: NONE — nothing to assess"
+  fi
+  log "  engine plan: skipped — it needs $MODELS_JSON"
+  log "DRY RUN (degraded) — assessment complete; nothing written"
+  return 0
+}
+
 # ------------------------------------------------------------------- ask
 
 cmd_ask() {
@@ -4498,6 +4589,9 @@ cmd_ask() {
   # is the box's main leg, so the EM-side resolution answers a question the shape never
   # asks. The leg's own resolution below is the only one this shape needs.
   if [ "$standalone" != 1 ] && ! em_trip=$(leg_resolve "$em_provider"); then
+    if [ "$dry" = 1 ] && [ ! -f "$HOLD" ]; then
+      dry_degraded "$em_from $em_provider is not a provider $MODELS_JSON declares (verdict above)" "$repo" "$task" "$handoff" "$no_measure" ${margs[@]+"${margs[@]}"}; return 0
+    fi
     echo "pibar ask: $em_from $em_provider is not a provider $MODELS_JSON declares" >&2
     echo "  the verdict word is on the line above; no state file or handoff was written and no port was probed" >&2
     return 2
@@ -4511,21 +4605,43 @@ cmd_ask() {
   # with one warning line in a pane nobody was reading.
   ed_trip=$(leg_resolve "$ed_provider" "${ed_model_asked:+$ed_model}"); ed_rc=$?
   if [ "$ed_rc" != 0 ]; then
-    # The sentence names what was ASKED: blaming a model nobody typed is blaming a flag that
-    # was never typed, which is the fault this file calls out about `$em_from`.
-    if [ -n "$ed_model_asked" ]; then
-      echo "pibar ask: $ed_from $ed_provider does not carry the delegate model $ed_model" >&2
+    # B3 graceful fallback: an EXPLICITLY asked model that is not yet declared
+    # under a wired provider is a spike on freshly pulled weights, not a bad
+    # call — proceed on the provider's socket with the model as asked, name
+    # the gap loudly, and print the wiring stub. A provider absent from
+    # models.json has no host/port to record, so it still refuses: that one
+    # fails deterministically. (Dry runs degrade print-only via dry_degraded.)
+    if [ "$ed_rc" = "$LEG_NO_MODEL" ] && [ -n "$ed_model_asked" ] && [ "$dry" != 1 ]; then
+      local ed_fallback
+      if ed_fallback=$(leg_resolve "$ed_provider"); then
+        ed_trip=$(printf '%s\n' "$ed_fallback" | sed "s|^model=.*|model=$ed_model|")
+        log "UNWIRED  $ed_provider/$ed_model is not declared in $MODELS_JSON — proceeding on the provider's socket ($(triple_field "$ed_fallback" host):$(triple_field "$ed_fallback" port)) with the model as asked"
+        log "  pi reads $MODELS_JSON too: an undeclared id runs as a CUSTOM model with NO context window — the leg gets pi's default, not the engine's."
+        log "  wiring stub — add to $MODELS_JSON under providers.$ed_provider.models:"
+        log "    { \"id\": \"$ed_model\", \"reasoning\": true, \"input\": [\"text\"] }"
+      else
+        echo "pibar ask: $ed_from $ed_provider is not a provider $MODELS_JSON declares a leg for" >&2
+        echo "  the verdict word is on the line above; no state file or handoff was written and no port was probed" >&2
+        return 2
+      fi
+    elif [ "$dry" = 1 ] && [ ! -f "$HOLD" ]; then
+      if [ -z "$ed_provider" ] && [ ! -f "$ED_MENU_JSON" ]; then
+        dry_degraded "no ED default — $ED_MENU_JSON is missing; name --ed-provider or restore the menu" "$repo" "$task" "$handoff" "$no_measure" ${margs[@]+"${margs[@]}"}; return 0
+      fi
+      dry_degraded "$ed_from $ed_provider is not a provider $MODELS_JSON declares a leg for (verdict above)" "$repo" "$task" "$handoff" "$no_measure" ${margs[@]+"${margs[@]}"}; return 0
     else
-      echo "pibar ask: $ed_from $ed_provider is not a provider $MODELS_JSON declares a leg for" >&2
+      # The sentence names what was ASKED: blaming a model nobody typed is blaming a flag that
+      # was never typed, which is the fault this file calls out about `$em_from`.
+      if [ -z "$ed_provider" ] && [ ! -f "$ED_MENU_JSON" ]; then
+        echo "pibar ask: no ED default — $ED_MENU_JSON is missing; name --ed-provider, or restore the menu" >&2
+      elif [ -n "$ed_model_asked" ]; then
+        echo "pibar ask: $ed_from $ed_provider does not carry the delegate model $ed_model" >&2
+      else
+        echo "pibar ask: $ed_from $ed_provider is not a provider $MODELS_JSON declares a leg for" >&2
+      fi
+      echo "  the verdict word is on the line above; no state file or handoff was written and no port was probed" >&2
+      return 2
     fi
-    echo "  the verdict word is on the line above; no state file or handoff was written and no port was probed" >&2
-    if [ "$ed_rc" = "$LEG_NO_MODEL" ] && [ -n "$ed_model_asked" ]; then
-      echo "  why it costs a leg: pi reads $MODELS_JSON too, and an id it does not find under" >&2
-      echo "  that provider runs as a CUSTOM model id with NO context window — the leg gets" >&2
-      echo "  pi's default, not the engine's. Declare the model under $ed_provider, or name the" >&2
-      echo "  provider that declares it: --ed-provider <name>." >&2
-    fi
-    return 2
   fi
   # AN UNNAMED MODEL IS THE PROVIDER'S OWN. Naming a provider and inheriting THIS box's delegate
   # model would ask OMLX for a Splash id — the same contradiction as naming both, one flag

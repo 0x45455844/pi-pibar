@@ -341,6 +341,58 @@ test("a composed ask writes the handoff, its receipt, and records the same resol
     `the pane was not handed the composed handoff:\n${callsText()}`);
 });
 
+test("B5: a missing EM ctl refuses at the box preflight, naming the path, writing nothing", async () => {
+  // `em_ctl` builds the path; `box_preflight` is the decision point that
+  // checks it (ctl_exists). A `restart` leg with an empty $PIBAR_CTL must
+  // refuse before any state file, naming the missing ctl.
+  const emptyCtl = join(root, `empty-ctl-${(tick += 1)}`);
+  mkdirSync(emptyCtl, { recursive: true });
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo], { env: { PIBAR_CTL: emptyCtl } });
+  assert.notEqual(asked.status, 0, asked.stdout + asked.stderr);
+  assert.match(asked.stdout + asked.stderr, new RegExp(`${emptyCtl.replace(/[.*+?^${}()|[\]\\]/g, "\\\\$&")}/splash-ctl`));
+  assert.deepEqual(recorded(), [], "a preflight refusal wrote a state file");
+});
+
+test("B3: an explicitly asked undeclared model degrades with a wiring stub, not a refusal", async () => {
+  // A spike on freshly pulled weights: the provider is wired, the model id is
+  // not yet declared. The ask proceeds past leg resolution (the gates may
+  // still refuse on engine truth), names the gap, and prints the stub.
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo, "--ed-model", "fresh/pull-27B:Q8"]);
+  assert.match(asked.stdout + asked.stderr, /UNWIRED.*fresh\/pull-27B:Q8/);
+  assert.match(asked.stdout + asked.stderr, /wiring stub/);
+  assert.match(asked.stdout + asked.stderr, /CUSTOM model/);
+  assert.doesNotMatch(asked.stderr, /does not carry the delegate model/);
+});
+
+test("B3: no ED default and no menu refuses naming the menu path", async () => {
+  const repo = mkRepo();
+  const menu = join(root, `no-menu-${(tick += 1)}`, "ed-menu.json");
+  const asked = await pibar(["ask", "--repo", repo],
+                            { env: { PIBAR_ED_PROVIDER: "", PIBAR_ED_MODEL: "", PIBAR_ED_MENU_JSON: menu } });
+  assert.equal(asked.status, 2, asked.stdout + asked.stderr);
+  assert.match(asked.stderr, /no ED default/);
+  assert.ok(asked.stderr.includes(menu), `refusal does not name the menu path:\n${asked.stderr}`);
+});
+
+test("B2: a dry run with no models.json degrades — names the gap, assesses the brief, writes nothing", async () => {
+  // A dry run stops nothing, so a missing declaration is a gap to name, not a
+  // refusal: the brief's presence and the §4 rung are assessed print-only, and
+  // no handoff, receipt, leg.err, state file or job is written.
+  const repo = mkRepo();
+  const missing = join(root, `no-such-${(tick += 1)}`, "models.json");
+  const asked = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile],
+                            { env: { PIBAR_MODELS_JSON: missing }, brief: false });
+  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+  assert.match(asked.stdout + asked.stderr, /no-file/);
+  assert.match(asked.stdout, /DRY RUN \(degraded\)/);
+  assert.match(asked.stdout, /nothing was written/);
+  assert.equal(existsSync(join(home, "leg.err")), false, "a degraded dry run wrote leg.err");
+  assert.equal(existsSync(join(home, "handoff")), false, "a degraded dry run wrote a handoff");
+  assert.deepEqual(recorded(), [], "a degraded dry run wrote a state file");
+});
+
 test("a relocated PIBAR_CTL serves an ask — resolution is $CTL, not the inherited PATH", async () => {
   // The flat ctl layout ruling (docs/engines.md): `$PIBAR_CTL/<family>-ctl`, and no
   // PATH fallback — a launchd one-shot inherits an empty PATH, so $CTL is the only

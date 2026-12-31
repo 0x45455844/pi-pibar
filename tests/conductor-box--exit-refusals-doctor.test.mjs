@@ -187,3 +187,28 @@ test("doctor --fix per record: an earlier record's socket never leaks into the n
   assert.match(logB, /already up on the main leg/,
     "the empty-socket record probed the earlier record's socket instead of the env default");
 });
+
+test("B4: doctor and main on an empty agent dir exit named-and-clean, never crash", async () => {
+  // The probe: PI_CODING_AGENT_DIR with no models.json/engines.json/ed-menu.json
+  // and a fresh PIBAR_HOME. The harness's declaration seams are pointed at the
+  // empty dir (the same resolution PI_CODING_AGENT_DIR would give), the port
+  // answers nothing, and the session declares no EM.
+  const agentDir = join(root, `b4-empty-${bumpTick()}`);
+  mkdirSync(agentDir, { recursive: true });
+  const freshHome = join(root, `b4-home-${bumpTick()}`);
+  mkdirSync(freshHome, { recursive: true });
+  const emptySeams = {
+    PI_CODING_AGENT_DIR: agentDir, PIBAR_HOME: freshHome,
+    PIBAR_MODELS_JSON: join(agentDir, "models.json"),
+    PIBAR_ENGINES_JSON: join(agentDir, "engines.json"),
+    PIBAR_ED_MENU_JSON: join(agentDir, "ed-menu.json"),
+    PI_PROVIDER: "", PI_MODEL: "",
+  };
+  serve("");
+  const d = await pibar(["doctor"], { brief: false, env: emptySeams });
+  assert.equal(d.status, 0, `${d.stdout}${d.stderr}`);
+  const m = await pibar(["main", "--print"], { brief: false, env: emptySeams });
+  assert.equal(m.status, 2, `${m.stdout}${m.stderr}`);
+  assert.match(`${m.stdout}${m.stderr}`, /no EM model/);
+  assert.doesNotMatch(`${m.stdout}${m.stderr}`, /unbound variable|Traceback|command not found/);
+});

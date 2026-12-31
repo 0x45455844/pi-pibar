@@ -14,6 +14,20 @@ import {
   callsText, ctlCalls, served, serve, waitFor, editTransition,
 } from "./transition-harness.mjs";
 
+test("B7: an ED absent from engines.json is not needed on a `none` leg — ask still succeeds", async () => {
+  // `engines.json` is consulted for the EM at ask and for the ED only at
+  // cold-start; a `none` leg drives no engine, so a missing ED row is a
+  // gap named by engines.py when asked, not a refusal at the keyboard.
+  const dir = mkdtempSync(join(tmpdir(), "pibar-b7-no-ed-row-"));
+  const sparse = join(dir, "engines.json");
+  writeFileSync(sparse, JSON.stringify({ engines: { Splash: { family: "splash", tier: 3 } } }));
+  const asked = await pibar(["ask", "--ed-provider", "Remote27B", "--ed-model", ED_REMOTE],
+                            { env: { PIBAR_LOCAL_HOSTS: "127.0.0.1", PIBAR_ENGINES_JSON: sparse } });
+  assert.equal(asked.status, 0, asked.stderr);
+  assert.equal(readState(requestId(asked.stdout)).engine.em.transition, "none");
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("a `none` leg issues no verb of any kind and leaves EM exactly where it was", async () => {
   // The seam is the whole of this case: `localhost` and `127.0.0.1` are one socket and two
   // spellings, and the seam says which one names this box. With `localhost` out of the seam,
