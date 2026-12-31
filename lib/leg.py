@@ -233,7 +233,10 @@ def resolve(args):
     row = provider_row(load_providers(args.file), args.provider)
     host, port = split_base(row.get("baseUrl"), args.provider)
     cmd = key_cmd(row, args.provider)
-    model = model_id(row, args.model, args.provider)
+    # --no-model answers the provider's socket only: a wired provider with no
+    # declared model rows (or an explicitly asked fresh id) still has a
+    # host/port to record, and the model field is the caller's to fill.
+    model = "" if getattr(args, "no_model", False) else model_id(row, args.model, args.provider)
     api = row.get("api") if isinstance(row.get("api"), str) else ""
     values = {"provider": args.provider, "host": host, "port": port,
               "key_cmd": cmd, "model": model, "api": api}
@@ -373,6 +376,9 @@ def main(argv=None):
         p.add_argument("--provider", required=True)
         p.add_argument("--model", default=None, help="a declared row; default the first")
         p.add_argument("--file", default=None, help="default $PIBAR_MODELS_JSON or ~/.pi/agent/models.json")
+        if verb == "resolve":
+            p.add_argument("--no-model", action="store_true",
+                           help="resolve the provider's socket only; model field empty")
         if verb == "key":
             p.add_argument("--timeout", type=float, default=10.0)
     sub.add_parser("providers", help="the declared provider names").add_argument(

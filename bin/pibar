@@ -73,7 +73,9 @@
 #   (no-file, no-provider, no-baseUrl) is the refusal. Each leg's provider/host/port/model is
 #   RECORDED from that declaration, so one record can name two different engines. THE MODEL
 #   COMES FROM THE SAME FILE: `--ed-provider OMLX` means OMLX's OWN declared model, and an
-#   `--ed-model` its provider does not declare is REFUSED — pi reads this file too, and an id it
+#   explicitly asked `--ed-model` its provider does not declare DEGRADES (B3): the leg
+#   proceeds on the provider's socket with the model as asked, named loudly, with the
+#   wiring stub — pi reads this file too, and an id it
 #   cannot find under that provider runs as a CUSTOM model id with NO context window, so the leg
 #   would work in pi's default window instead of the engine's.
 #   THE PAIR DERIVES A TRANSITION: `ask` asks `lib/leg.py transition` for the pair and
@@ -908,14 +910,18 @@ leg_transition() { # em_provider, ed_provider -> k=v lines
 # command line, an undeclared MODEL is a leg that would run at the wrong context window.
 LEG_NO_MODEL=6
 
-leg_resolve() { # provider [model] -> k=v lines; non-zero with the verdict logged on a refusal
+leg_resolve() { # provider [model] [naked] -> k=v lines; non-zero with the verdict logged on a refusal
   # The MODEL is optional and asking for it is the point: `lib/leg.py resolve` refuses an id the
   # provider does not declare, which is the only place that fact can be caught before the swap.
+  # `naked` resolves the provider's socket only (--no-model): a wired provider with no
+  # declared model rows still has a host/port, and the B3 fallback fills the model itself.
   local p="$1" m="${2:-}" err out rc=0
   err="$HOME_DIR/leg.err"
   mkdir -p "$HOME_DIR" 2>/dev/null || true
   : >"$err" 2>/dev/null || err=/dev/null
-  if [ -n "$m" ]; then
+  if [ "${3:-}" = naked ]; then
+    out=$("$PY" "$LIB/leg.py" resolve --provider "$p" --no-model --file "$MODELS_JSON" 2>"$err") || rc=$?
+  elif [ -n "$m" ]; then
     out=$("$PY" "$LIB/leg.py" resolve --provider "$p" --model "$m" --file "$MODELS_JSON" 2>"$err") || rc=$?
   else
     out=$("$PY" "$LIB/leg.py" resolve --provider "$p" --file "$MODELS_JSON" 2>"$err") || rc=$?
@@ -4318,6 +4324,41 @@ cmd_unhold() {
 # an adopted handoff's shape (linted, never written) — and writes NOTHING:
 # no handoff, no receipt, no leg.err, no state file, no job, no engine verb.
 # The engine half of the plan is the one gap, named rather than refused.
+# The must-refuse checks a degraded dry run must NOT skip (R1-F1): the chain
+# guard, the finish/return extensions, the role profile, and brief
+# readability — leg_preflight's checks, re-run without its file writes
+# (profile.argv/profile.err stay unwritten on the print-only path).
+dry_guards() { # role, task, handoff, [chain session id] -> 0, or the refusal code
+  local role="$1" task="$2" handoff="${3:-}" chain="${4:-}" out
+  if [ -n "$chain" ]; then
+    chain_guard "$chain" || return 2
+  fi
+  if [ ! -f "$FINISH_EXT" ]; then
+    log "PRECHECK FAIL  no finish extension at $FINISH_EXT"
+    return 8
+  fi
+  if [ -n "$chain" ] && [ ! -f "$RETURN_EXT" ]; then
+    log "PRECHECK FAIL  no return extension at $RETURN_EXT"
+    return 8
+  fi
+  if ! out=$("$PY" "$LIB/profile.py" argv --file "$DELEGATOR" --role "$role" \
+      --extra-tool finish --extra-extension "$FINISH_EXT" 2>&1); then
+    log "PRECHECK FAIL  $(printf '%s' "$out" | head -1)"
+    log "  the leg's tools, extensions, thinking and prompt come from the role profile: a leg"
+    log "  nobody configured is a leg on defaults nobody chose. PIBAR_DELEGATOR=$DELEGATOR"
+    return 8
+  fi
+  if [ -n "$task" ] && [ ! -r "$task" ]; then
+    log "PRECHECK FAIL  the body (--task) is not readable: $task"
+    return 8
+  fi
+  if [ -n "$handoff" ] && [ ! -r "$handoff" ]; then
+    log "PRECHECK FAIL  the handoff (--handoff) is not readable: $handoff"
+    return 8
+  fi
+  return 0
+}
+
 dry_degraded() { # $1 reason, $2 repo, $3 task, $4 handoff, $5 no_measure, then --measure args
   local reason="$1" repo="$2" task="$3" handoff="$4" no_measure="$5"; shift 5
   rm -f "$HOME_DIR/leg.err"  # leg_resolve wrote it on the way out; print-only writes nothing
@@ -4590,6 +4631,7 @@ cmd_ask() {
   # asks. The leg's own resolution below is the only one this shape needs.
   if [ "$standalone" != 1 ] && ! em_trip=$(leg_resolve "$em_provider"); then
     if [ "$dry" = 1 ] && [ ! -f "$HOLD" ]; then
+      dry_guards "$role" "$task" "$handoff" "$sd_session" || return $?
       dry_degraded "$em_from $em_provider is not a provider $MODELS_JSON declares (verdict above)" "$repo" "$task" "$handoff" "$no_measure" ${margs[@]+"${margs[@]}"}; return 0
     fi
     echo "pibar ask: $em_from $em_provider is not a provider $MODELS_JSON declares" >&2
@@ -4613,8 +4655,10 @@ cmd_ask() {
     # fails deterministically. (Dry runs degrade print-only via dry_degraded.)
     if [ "$ed_rc" = "$LEG_NO_MODEL" ] && [ -n "$ed_model_asked" ] && [ "$dry" != 1 ]; then
       local ed_fallback
-      if ed_fallback=$(leg_resolve "$ed_provider"); then
-        ed_trip=$(printf '%s\n' "$ed_fallback" | sed "s|^model=.*|model=$ed_model|")
+      if ed_fallback=$(leg_resolve "$ed_provider" "" naked); then
+        # awk via ENVIRON, never sed interpolation: a model id with `&` or a
+        # backslash must land in the record byte-for-byte.
+        ed_trip=$(ED_MODEL="$ed_model" awk '/^model=/{print "model=" ENVIRON["ED_MODEL"]; next} {print}' <<<"$ed_fallback")
         log "UNWIRED  $ed_provider/$ed_model is not declared in $MODELS_JSON — proceeding on the provider's socket ($(triple_field "$ed_fallback" host):$(triple_field "$ed_fallback" port)) with the model as asked"
         log "  pi reads $MODELS_JSON too: an undeclared id runs as a CUSTOM model with NO context window — the leg gets pi's default, not the engine's."
         log "  wiring stub — add to $MODELS_JSON under providers.$ed_provider.models:"
@@ -4625,15 +4669,20 @@ cmd_ask() {
         return 2
       fi
     elif [ "$dry" = 1 ] && [ ! -f "$HOLD" ]; then
+      dry_guards "$role" "$task" "$handoff" "$sd_session" || return $?
       if [ -z "$ed_provider" ] && [ ! -f "$ED_MENU_JSON" ]; then
         dry_degraded "no ED default — $ED_MENU_JSON is missing; name --ed-provider or restore the menu" "$repo" "$task" "$handoff" "$no_measure" ${margs[@]+"${margs[@]}"}; return 0
       fi
       dry_degraded "$ed_from $ed_provider is not a provider $MODELS_JSON declares a leg for (verdict above)" "$repo" "$task" "$handoff" "$no_measure" ${margs[@]+"${margs[@]}"}; return 0
     else
       # The sentence names what was ASKED: blaming a model nobody typed is blaming a flag that
-      # was never typed, which is the fault this file calls out about `$em_from`.
+      # was never typed, which is the fault this file calls out about `$em_from`. A
+      # non-NO_MODEL verdict (no-provider, no-file, no-baseUrl) is a provider
+      # problem, never a model problem — branch on the verdict, not the flag.
       if [ -z "$ed_provider" ] && [ ! -f "$ED_MENU_JSON" ]; then
         echo "pibar ask: no ED default — $ED_MENU_JSON is missing; name --ed-provider, or restore the menu" >&2
+      elif [ "$ed_rc" != "$LEG_NO_MODEL" ]; then
+        echo "pibar ask: $ed_from $ed_provider is not a provider $MODELS_JSON declares a leg for" >&2
       elif [ -n "$ed_model_asked" ]; then
         echo "pibar ask: $ed_from $ed_provider does not carry the delegate model $ed_model" >&2
       else

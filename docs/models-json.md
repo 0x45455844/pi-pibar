@@ -8,7 +8,7 @@
 | party | writes | what |
 |---|---|---|
 | `strata-up` | **yes** | the declared row (matched by **port**, never clobbering another port's entry), `apiKey`, and a `contextWindow` floor |
-| `splash-up` | **yes** | the row and `apiKey` (no `samplingParams` — stopped writing them 6 Nov; hand-authored) |
+| `splash-up` | **yes** | the row, `apiKey`, and a `contextWindow` update after a verified up (no `samplingParams` — stopped writing them 6 Nov; hand-authored) |
 | `local-provider-scout` | **no** | *"models.json is the POLICY file, and it is read, never written, from here"* — live registration from `/v1/models` + `/v1/status`; the file's value "stays in models.json … only a floor for runs where discovery cannot happen" |
 | `engine-sync.py` | **yes, on demand** | `id`, `contextWindow`, modalities from the live engine; `--adopt` follows a weight swap |
 

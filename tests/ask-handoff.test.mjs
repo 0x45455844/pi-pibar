@@ -376,6 +376,37 @@ test("B3: no ED default and no menu refuses naming the menu path", async () => {
   assert.ok(asked.stderr.includes(menu), `refusal does not name the menu path:\n${asked.stderr}`);
 });
 
+test("R1-F1: a degraded dry run still runs the chain/profile guards — bad --sd-session and unreadable --task refuse", async () => {
+  const missing = join(root, `no-such-${(tick += 1)}`, "models.json");
+  const repo = mkRepo();
+  const chained = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile, "--sd-session", "bogus-chain"],
+                              { env: { PIBAR_MODELS_JSON: missing }, brief: false });
+  assert.notEqual(chained.status, 0, `a bad --sd-session degraded instead of refusing:\n${chained.stdout}${chained.stderr}`);
+  assert.doesNotMatch(chained.stdout, /DRY RUN \(degraded\)/);
+  const unreadable = await pibar(["ask", "--dry-run", "--repo", repo, "--task", join(root, "no-such-body.md")],
+                                 { env: { PIBAR_MODELS_JSON: missing }, brief: false });
+  assert.equal(unreadable.status, 8, unreadable.stdout + unreadable.stderr);
+  assert.match(unreadable.stdout, /not readable/);
+});
+
+test("R1-F2/F3: a wired provider with no model rows degrades on the asked id, byte-for-byte (incl. &)", async () => {
+  // Empty declares no models at all: the B3 fallback must resolve its socket
+  // without a default model, and the asked id must land in the record
+  // uncorrupted (the old sed replacement turned `&` into the matched text).
+  const fixture = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "models.json"), "utf8"));
+  fixture.providers.Empty = { baseUrl: "http://localhost:8100/v1", api: "openai-completions",
+                              apiKey: "!$HOME/.local/bin/engine-key show Empty", models: [] };
+  const modelsFile = join(root, `models-${(tick += 1)}.json`);
+  writeFileSync(modelsFile, JSON.stringify(fixture));
+  const repo = mkRepo();
+  const asked = await pibar(["ask", "--repo", repo, "--ed-provider", "Empty", "--ed-model", "fresh&pull"],
+                            { env: { PIBAR_MODELS_JSON: modelsFile } });
+  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+  assert.match(asked.stdout, /UNWIRED.*fresh&pull/);
+  assert.equal(readState(requestId(asked.stdout)).engine.ed.model, "fresh&pull",
+               "the record does not name the model as asked");
+});
+
 test("B2: a dry run with no models.json degrades — names the gap, assesses the brief, writes nothing", async () => {
   // A dry run stops nothing, so a missing declaration is a gap to name, not a
   // refusal: the brief's presence and the §4 rung are assessed print-only, and

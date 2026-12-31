@@ -58,10 +58,10 @@ const PY = process.env.PY || "python3";
 
 const EM = "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL";
 const ED = "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K_XL";
-// The id the OMLX row of tests/fixtures/models.json declares. `--ed-model` records the id the
-// call ASKED for and does not check it against the provider's model rows: under Schema B the
-// delegate's weights are what the ENGINE serves, and `run` records that answer separately
-// (`engine.ed.model` + `engine.ed.resolved_from=/v1/models`).
+// The id the OMLX row of tests/fixtures/models.json declares. `--ed-model` is checked
+// against the provider's model rows at ask (B3: an undeclared id under a wired provider
+// degrades with a stub, not a refusal); the ENGINE's served answer is recorded separately
+// by `run` (`engine.ed.model` + `engine.ed.resolved_from=/v1/models`).
 const OMLX_MODEL = "Qwen3.8-27B-oQ6e-fp16-mtp";
 
 const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -322,7 +322,7 @@ test("--ed-model records the id the delegate leg asks for, and the plan targets 
   assert.match(readLog(id), new RegExp(`MODEL='${re(ED)}' .*splash-ctl up`));
 });
 
-test("an --ed-model its provider does not declare degrades (B3): UNWIRED, stub, no record", async () => {
+test("an --ed-model its provider does not declare degrades (B3): UNWIRED, stub, record written", async () => {
   // B3 ruling: an EXPLICITLY asked undeclared model is a spike on freshly
   // pulled weights, not a bad call — proceed on the provider's socket, name
   // the cost loudly, print the wiring stub. (The old refusal's defect, on
