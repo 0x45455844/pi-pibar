@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 119 / 7.0 KB → ok, one line of headroom: a new fact here is still an eviction,
+     At 120 / 7.0 KB → ok, at the line cap: a new fact here is an eviction,
      not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
      costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
@@ -25,8 +25,8 @@ No `setup.sh` — three steps:
    `pi.extensions` loads only `pibar-stop`/`pibar-return` globally; the SD
    leg loads everything by explicit path, never `settings.json`:
    `--no-extensions`, `profiles/sd.json`'s `extensions[]` via `--extension`
-   (`lib/profile.py`), `pibar-finish` via `--extra-extension`, stop/return
-   via `-e`.
+   (`lib/profile.py`), `pibar-finish` via `--extra-extension` (emitted as
+   `--extension`), stop via `-e`, return via `-e` on chained resumes.
 2. Symlink `bin/pibar` → `~/.local/bin/pibar` (the one PATH step).
 3. Clone one `*-tel` — e.g. `git@github.com:0x45455844/splash-tel.git`, SSH
    access to the repo — and run its `setup.sh`: it symlinks its `*-ctl` into
@@ -34,7 +34,7 @@ No `setup.sh` — three steps:
    agent dir (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) from
    `lib/engines.json.example`, `lib/ed-menu.json.example` and
    `lib/models.json.example`, retargeting provider, family, ED default,
-   `baseUrl` and model id at the tel you cloned.
+   `baseUrl`, model id and `apiKey` (its ctl and port) at the tel you cloned.
 
 Keep `private`/`UNLICENSED`/`0.1.0` (private home packages, not published); “shippable” means `tests/live/fresh-box.sh` passes from these steps alone.
 
