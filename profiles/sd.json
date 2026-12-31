@@ -2,7 +2,7 @@
   "profiles": {
     "reviewer": {
       "description": "Fresh-context correctness and maintainability review",
-      "thinking": "medium",
+      "thinking": "low",
       "deadlineMs": 9000000,
       "shape": "../lib/result.py",
       "tools": ["read", "grep", "find", "ls", "bash"],
