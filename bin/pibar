@@ -132,20 +132,25 @@
 # and `guard` runs the exit rule when `run`'s pid is gone or its lease expired.
 #
 # Refusal classes — every refusal answers one of two questions:
-#   MUST-REFUSE: proceeding could strand the box (EM stopped, no way back) or the
-#     call claims a write/submit it cannot honour — refuse before any MUTATING
-#     engine verb (stop/up/restart), writing no state file, handoff or job.
+#   MUST-REFUSE (pre-write/preflight): proceeding could strand the box (EM
+#     stopped, no way back) — refuse before any MUTATING engine verb
+#     (stop/up/restart) and before writing a state file, handoff or job.
 #     Read-only probes (ctl `status`/`hygiene`, port reads) and diagnostic
-#     `*.err`/log writes are not mutating and may precede a refusal. Covers:
-#     bad calls (exit 2), missing engine binary (2), held (7), stalled swap
-#     (7), missing profile/prompt/finish (8), box/leg preflights,
-#     unresolvable EM/ED, an EM pibar cannot stop, --standalone on a busy
-#     box, chain-guard mismatches. A live `ask` is must-refuse throughout.
+#     `*.err`/log writes may precede a refusal. Write/submit failures AFTER
+#     the record exists (receipt exit 3, submit failure) are reported by
+#     name with EM untouched, but the record stands — they are not
+#     preflight refusals. Covers: bad calls (exit 2), missing engine
+#     binary (2), held (7), stalled swap (7), missing profile/prompt/
+#     finish (8), box/leg preflights, unresolvable EM/ED, an EM pibar
+#     cannot stop, --standalone on a busy box, chain-guard mismatches. A
+#     live `ask` is must-refuse throughout.
 #   DEGRADE: nothing is stopped — report the missing piece by name and exit
-#     named-and-clean (or continue with the gap named). Covers read-only in
-#     effect (no engine verb) verbs: `help`, `status`, `handoff` lint,
-#     `prune --dry-run`, `doctor` read — not filesystem-pure: they may create
-#     `$PIBAR_HOME` dirs, and `status`'s exit does not report ctl health.
+#     named-and-clean (or continue with the gap named). Covers `help`,
+#     `status`, `handoff` lint, `prune --dry-run` — no MUTATING engine verb
+#     (`status` still reads `ctl status`; its exit does not report ctl
+#     health) — and `doctor` read (no mutating verb, but exit 2 is possible
+#     when a record's models do not resolve). Not filesystem-pure: they
+#     may create `$PIBAR_HOME` dirs.
 #     `ask --dry-run --task` is must-refuse for keyboard checks; its leg
 #     resolution still refuses exit 2 today — degrading it is future work,
 #     not this classification.
@@ -4532,7 +4537,7 @@ cmd_ask() {
     box_ctl=$(em_ctl 2>/dev/null) || box_ctl="the session engine's ctl"
     echo "  starts on $HOST:$PORT through $box_ctl, and pibar drives no other engine yet." >&2
     echo "  A non-\$PROVIDER EM is not an engine this conductor can bring back up, and the" >&2
-    echo "  recorded transition does not change that. Nothing was written and no engine was asked." >&2
+    echo "  recorded transition does not change that. No state file or handoff was written and no engine was asked." >&2
     return 2
   fi
   # ED may name a leg this conductor cannot drive at all — another box, an engine it has no
@@ -5119,12 +5124,16 @@ cmd_ask() {
   # last lease write and its exit), and booting one of those out is the incident that rule
   # exists to end. A swap in flight is non-terminal and never touched.
   job_prune
-  local submit_rc=0
-  job_submit "$(label_for "$ID").guard" "$HERE/pibar" guard "$ID" || submit_rc=$?
-  job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID" || submit_rc=$?
-  if [ "$submit_rc" != 0 ]; then
-    log "submission failed (exit $submit_rc) — EM is untouched; the FAILED line above names the cause."
-    return "$submit_rc"
+  # Guard first, and the run only behind a guard that registered: a run job
+  # without its guard is a swap with no exit rule if `run` dies mid-flight.
+  if ! job_submit "$(label_for "$ID").guard" "$HERE/pibar" guard "$ID"; then
+    log "guard submission failed — no run job submitted; EM is untouched."
+    return 2
+  fi
+  if ! job_submit "$(label_for "$ID")" "$HERE/pibar" run "$ID"; then
+    job_remove "$(label_for "$ID").guard"
+    log "run submission failed — guard booted out again; EM is untouched and no job stands."
+    return 2
   fi
   log "submitted; the box stops serving the moment the run starts."
   log "watch it: tail -f '$LOG'"
@@ -5256,7 +5265,7 @@ chain_guard() { # the declared --sd-session value
           --file "$ENGINES_JSON" 2>&1); then
     echo "pibar ask: --sd-session names $sid, but engines.json answers nothing for the ED:" >&2
     echo "  $(printf '%s' "$out" | head -1)" >&2
-    echo "  Nothing was written." >&2
+    echo "  No state file or handoff was written." >&2
     return 1
   fi
   tier=$(printf '%s\n' "$out" | sed -n 's/^tier=//p' | head -1)
@@ -5266,7 +5275,7 @@ chain_guard() { # the declared --sd-session value
       echo "  $ED_PROVIDER/$ed_model is tier ${tier:-?} — at cold prefill a chained leg" >&2
       echo "  pays the cold prefill every round for a chain that buys nothing. Every SDn" >&2
       echo "  here is a fresh start: drop --sd-session, or point the leg at a pair above" >&2
-      echo "  tier 1. Nothing was written." >&2
+      echo "  tier 1. No state file or handoff was written." >&2
       return 1 ;;
   esac
 
@@ -5276,13 +5285,13 @@ chain_guard() { # the declared --sd-session value
     echo "  comes from a prior record's sd.session_id via" >&2
     echo "  python3 ~/.pi-pkgs/pibar/lib/state.py get <record> sd.session_id" >&2
     echo "  ($STATE_DIR/<request-id>.json reads the .facts view); pibar status names the" >&2
-    echo "  request id, not the chain id. Nothing was written." >&2
+    echo "  request id, not the chain id. No state file or handoff was written." >&2
     return 1
   fi
   rec="$STATE_DIR/$rid.json"
   if [ ! -f "$rec" ]; then
     echo "pibar ask: --sd-session $sid is stamped by $rid, but that record is gone ($rec)." >&2
-    echo "  Nothing was written." >&2
+    echo "  No state file or handoff was written." >&2
     return 1
   fi
 
@@ -5290,13 +5299,13 @@ chain_guard() { # the declared --sd-session value
   prior_role=$("$PY" "$LIB/state.py" get "$rec" request.role)
   if [ -z "$prior_role" ]; then
     echo "pibar ask: --sd-session $sid's record ($rid) reads no request.role — a record" >&2
-    echo "  that cannot answer for the surface it chose cannot be chained to. Nothing was written." >&2
+    echo "  that cannot answer for the surface it chose cannot be chained to. No state file or handoff was written." >&2
     return 1
   fi
   if [ "$prior_role" != "$role" ]; then
     echo "pibar ask: --sd-session $sid was born under role $prior_role; this ask is role" >&2
     echo "  $role — a chain across roles runs the leg under the prior round's surface." >&2
-    echo "  Nothing was written." >&2
+    echo "  No state file or handoff was written." >&2
     return 1
   fi
 
@@ -5305,14 +5314,14 @@ chain_guard() { # the declared --sd-session value
   prior_ed_model=$("$PY" "$LIB/state.py" get "$rec" engine.ed.model)
   if [ -z "$prior_ed_provider" ] || [ -z "$prior_ed_model" ]; then
     echo "pibar ask: --sd-session $sid's record ($rid) reads no engine.ed pair — the chain" >&2
-    echo "  cannot tell which engine the session was born on. Nothing was written." >&2
+    echo "  cannot tell which engine the session was born on. No state file or handoff was written." >&2
     return 1
   fi
   if [ "$prior_ed_provider" != "$ED_PROVIDER" ] || [ "$prior_ed_model" != "$ed_model" ]; then
     echo "pibar ask: --sd-session $sid was born on $prior_ed_provider/$prior_ed_model; this" >&2
     echo "  ask's ED is $ED_PROVIDER/$ed_model — a bare resume brings the session up on the" >&2
     echo "  engine it was born on, and the record would name an engine the leg never runs on." >&2
-    echo "  Nothing was written." >&2
+    echo "  No state file or handoff was written." >&2
     return 1
   fi
 
@@ -5321,14 +5330,14 @@ chain_guard() { # the declared --sd-session value
   if [ -z "$prior_file" ] || [ ! -f "$prior_file" ]; then
     echo "pibar ask: --sd-session $sid's session file is gone (${prior_file:-<none named>}) —" >&2
     echo "  the chain resumes a file; without it there is nothing to warm-prefill." >&2
-    echo "  Nothing was written." >&2
+    echo "  No state file or handoff was written." >&2
     return 1
   fi
 
   # --- surface: the session's declared tools are the current profile's tools.
   declared=$("$PY" "$LIB/session.py" tools "$prior_file") || {
     echo "pibar ask: the chain target's session file ($prior_file) reads no declared tools." >&2
-    echo "  Nothing was written." >&2
+    echo "  No state file or handoff was written." >&2
     return 1
   }
   if ! current=$("$PY" "$LIB/profile.py" tools --file "$DELEGATOR" --role "$role" --extra-tool finish 2>&1); then
@@ -5338,7 +5347,7 @@ chain_guard() { # the declared --sd-session value
   if [ "$declared" != "$current" ]; then
     echo "pibar ask: --sd-session $sid declared the surface [$declared]; the profile for" >&2
     echo "  $role now names [$current] — the profile moved since the chain target was born," >&2
-    echo "  and the resume would re-render a head the birth never rendered. Nothing was written." >&2
+    echo "  and the resume would re-render a head the birth never rendered. No state file or handoff was written." >&2
     return 1
   fi
 

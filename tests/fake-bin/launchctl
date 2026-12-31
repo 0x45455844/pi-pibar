@@ -11,6 +11,9 @@
 #   FAKE_CALLS              every invocation is appended here
 #   FAKE_LAUNCHCTL_LIST     canned `launchctl list` output (label in field 3, the only
 #                           field job_list reads)
+#   FAKE_LAUNCHCTL_FAIL_BOOTSTRAP  `guard` fails every bootstrap whose plist is the
+#                           guard's; `run` fails every bootstrap whose plist is the
+#                           run's (the `.guard.plist` one still succeeds)
 set -u
 sub="${1:-}"
 shift || true
@@ -22,5 +25,11 @@ for arg in "$@"; do line="$line arg=$arg"; done
 printf '%s\n' "$line" >>"${FAKE_CALLS:-/dev/null}"
 case "$sub" in
   list) printf '%s\n' "${FAKE_LAUNCHCTL_LIST:-}" ;;
-  *) exit 0 ;;
+  bootstrap)
+    plist="${!#}"
+    case "${FAKE_LAUNCHCTL_FAIL_BOOTSTRAP:-}" in
+      guard) case "$plist" in *.guard.plist) exit 1 ;; esac ;;
+      run) case "$plist" in *.guard.plist) ;; *) exit 1 ;; esac ;;
+    esac ;;
 esac
+exit 0
