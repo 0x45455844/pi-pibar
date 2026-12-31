@@ -13,19 +13,24 @@ import {
   env, pibar, spawnPibar, requestId, STATE_PY, PY, readState, writeState, readLog,
   waitFor, phaseIs, resetHome, bumpTick, re, stateRun, deadPid, initRepo, bodyAt, withBrief,
 } from "./conductor-harness.mjs";
-function seedChain({ sid, role = "reviewer", edProvider = "Splash", edModel = ED, sessionFile }) {
+function seedChain({ sid, role = "reviewer", repo = REPO, edProvider = "Splash", edModel = ED, sessionFile }) {
   const rid = `r-seed-${String(bumpTick()).padStart(6, "0")}`;
   const dir = join(home, "state");
   mkdirSync(dir, { recursive: true });
   const rec = join(dir, `${rid}.json`);
   const base = spawnSync(PY, [STATE_PY, "new", rec, `request.id=${rid}`, `request.role=${role}`,
-    `engine.ed.provider=${edProvider}`, `engine.ed.model=${edModel}`],
+    `request.repo=${repo}`, `engine.ed.provider=${edProvider}`, `engine.ed.model=${edModel}`],
     { cwd: REPO, encoding: "utf8", env: process.env });
   assert.equal(base.status, 0, base.stderr);
   const facts = spawnSync(PY, [STATE_PY, "set", rec, "--as", "run",
     `sd.session_id=${sid}`, `sd.session_file=${sessionFile ?? "/nonexistent.jsonl"}`],
     { cwd: REPO, encoding: "utf8", env: process.env });
   assert.equal(facts.status, 0, facts.stderr);
+  // A prior leg FINISHED: the record is terminal, so an unchained ask is not
+  // refused as a stalled swap on the seed itself.
+  const done = spawnSync(PY, [STATE_PY, "phase", rec, "done", "--as", "exit"],
+    { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(done.status, 0, done.stderr);
   return { rid, rec };
 }
 function seedSessionFile(tools = "read,grep,find,ls,bash,finish", sid = "seed-session") {
@@ -205,4 +210,33 @@ test("the chain: R2 resumes R1's session — the line is bare, the brief rides t
   assert.match(readLog(id2), /chained brief ->/);
   assert.equal(served(), EM, "EM is back on the main leg");
   assert.match(readLog(id2), /RESUME  pi --session sess-parent-1/, "the parent still returns");
+});
+
+test("an unchained ask on a tier-3 pair warns loudly and names the chain id — and still proceeds", async () => {
+  // The drop this guards: every round of a loop minting a fresh SD session on a
+  // pair whose cache survives the boundary. The warn is a warning, not a refusal:
+  // the ask submits, and stderr names the id a chained ask would resume.
+  seedChain({ sid: "warn-chain", sessionFile: seedSessionFile() });
+  const r = await pibar(["ask"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /unchained ask on a tier-3 ED pair/);
+  assert.match(r.stderr, /--sd-session warn-chain/, "the warn names the resume command");
+  assert.match(r.stderr, /cold prefill/);
+});
+
+test("an unchained ask on a tier-1 pair stays silent — a chain buys nothing there", async () => {
+  // The loudness gate is the pair's tier, exactly 3: OMLX declares tier 1, so a
+  // prior stamped record for the same role/repo/pair earns no warn at all.
+  seedChain({ sid: "tier1-silent", edProvider: "OMLX", edModel: "Qwen3.8-27B-oQ6e-fp16-mtp",
+    sessionFile: seedSessionFile() });
+  const r = await pibar(["ask", "--ed-provider", "OMLX"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /unchained ask/);
+});
+
+test("a chained ask does not warn — the guard already judged the chain", async () => {
+  seedChain({ sid: "chained-quiet", sessionFile: seedSessionFile() });
+  const r = await pibar(["ask", "--sd-session", "chained-quiet"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /unchained ask/);
 });

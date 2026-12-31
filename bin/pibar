@@ -4600,6 +4600,8 @@ cmd_ask() {
   # and the records, answered while the box is still yours.
   if [ -n "$sd_session" ]; then
     chain_guard "$sd_session" || return 2
+  else
+    chain_warn
   fi
 
   # Held means a human decided pibar is the problem. A dry run is NOT the exception it was:
@@ -5372,6 +5374,37 @@ chain_guard() { # the declared --sd-session value
   fi
 
   sd_session_file="$prior_file"
+  return 0
+}
+
+# The unchained-ask warn. An ask with no `--sd-session` mints a fresh SD session
+# every round; on a pair whose warm prefill SURVIVES the round boundary (tier 3 —
+# the persistent cache) that cold prefill is a cost a chain would not pay, and a
+# prior leg for the same role/repo/ED pair that stamped a chain id makes the
+# abandonment a choice, not a fact. So the ask WARNS, loud, on stderr, naming the
+# chain id to resume — and proceeds: a fresh start is a legitimate call (a new
+# loop mints a fresh chain), so the warn refuses nothing. The loudness is gated on
+# the ED PAIR's tier being exactly 3: at tier 2 or 1.3 a chain is legal but the
+# cache does not survive a process restart the same way, and below tier 1 it is
+# refused outright — warning there would cry wolf on every round of a loop that
+# cannot warm-prefill anyway. The lookup is `state.py last-chain-candidate`:
+# newest matching record with a session file still on disk.
+chain_warn() {
+  local out tier candidate rid sid
+  if ! out=$("$PY" "$LIB/engines.py" resolve --provider "$ED_PROVIDER" --model "$ed_model" \
+          --file "$ENGINES_JSON" 2>/dev/null); then
+    return 0
+  fi
+  tier=$(printf '%s\n' "$out" | sed -n 's/^tier=//p' | head -1)
+  [ "$tier" = "3" ] || return 0
+  candidate=$("$PY" "$LIB/state.py" last-chain-candidate "$STATE_DIR" \
+      --role "$role" --repo "$repo" --ed-provider "$ED_PROVIDER" --ed-model "$ed_model" 2>/dev/null) || return 0
+  [ -n "$candidate" ] || return 0
+  rid=${candidate%%$'\t'*}; sid=${candidate#*$'\t'}
+  echo "pibar ask: ! unchained ask on a tier-3 ED pair ($ED_PROVIDER/$ed_model) — the prior $role" >&2
+  echo "  leg for $repo stamped chain id $sid (record $rid); this ask mints a fresh SD" >&2
+  echo "  session and pays the cold prefill. Resume the chain instead:" >&2
+  echo "  --sd-session $sid" >&2
   return 0
 }
 

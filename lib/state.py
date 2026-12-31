@@ -55,6 +55,11 @@ Reads (no writer, no lock, no wait):
                          the request id whose RUN facts stamped sd.session_id=SID
                          (newest wins — a chained leg re-stamps the same id); exit 1
                          with nothing on stdout when no record carries it
+  state.py last-chain-candidate DIR --role R --repo DIR --ed-provider P --ed-model M
+                         the newest record for this role/repo/ED pair that stamped an
+                         sd.session_id whose session file still exists, as
+                         `<request-id>\t<session-id>`; exit 1 with nothing on stdout
+                         when no record matches — the unchained-ask warn's lookup
 
 Values are coerced to int or float when their OWN TEXT round-trips (`3600` yes; `007`, `1e5`,
 `true` no, because they print back as something else), so a phase timestamp stays a number in
@@ -856,6 +861,43 @@ def main(argv):
             return 1
         print(sorted(hits)[-1])
         return 0
+
+    if cmd == "last-chain-candidate":
+        # The chain an unchained ask is about to abandon: the NEWEST record for the
+        # same role, repo and ED pair that stamped an sd.session_id whose session
+        # file still exists. A chained leg re-stamps the same id, so the newest
+        # matching record is the live end either way. The phase is not asked:
+        # chain_guard keys on the file, not on how the leg ended, and a failed leg's
+        # session resumes the same way. Records are read through the merged view,
+        # so a stamp written by the run writer is visible here exactly as the guard
+        # sees it. Not found is exit 1 with nothing on stdout — the honest absence
+        # the warn reads as (find-session-record's shape, one question over).
+        want_role = take_flag(rest, "--role")
+        want_repo = take_flag(rest, "--repo")
+        want_ed_provider = take_flag(rest, "--ed-provider")
+        want_ed_model = take_flag(rest, "--ed-model")
+        if not (want_role and want_repo and want_ed_provider and want_ed_model):
+            die("last-chain-candidate needs --role, --repo, --ed-provider and --ed-model")
+        if rest:
+            die(f"unexpected argument {rest[0]!r}")
+        if not os.path.isdir(path):
+            die(f"no state dir at {path}")
+        for name in sorted((n for n in os.listdir(path) if n.endswith(".json")), reverse=True):
+            try:
+                rec = view(os.path.join(path, name))
+            except (OSError, ValueError):
+                continue
+            request = rec.get("request") or {}
+            ed = (rec.get("engine") or {}).get("ed") or {}
+            sd = rec.get("sd") or {}
+            if (request.get("role") == want_role and request.get("repo") == want_repo
+                    and ed.get("provider") == want_ed_provider
+                    and ed.get("model") == want_ed_model
+                    and sd.get("session_id")
+                    and os.path.isfile(sd.get("session_file") or "")):
+                print(f"{name[:-len('.json')]}\t{sd['session_id']}")
+                return 0
+        return 1
 
     if cmd == "phase":
         check_writer(writer, cmd)

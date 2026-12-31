@@ -118,6 +118,64 @@ test("a stamp under another writer's ndjson is not the run's stamp — the scan 
   assert.equal(r.stdout, "");
 });
 
+/** A record stamped the way a prior leg's run writer would, carrying the request and
+ *  ED pair the warn matches on. The session file is written when `live` is set, so
+ *  the file-existence gate is exercised, not assumed. */
+function candidateSeed(dir, rid, { sid, role = "reviewer", repo = "/repo", edProvider = "Splash", edModel = "ED", live = true }) {
+  const rec = join(dir, `${rid}.json`);
+  const base = spawnSync(PY, [STATE, "new", rec, `request.id=${rid}`, `request.role=${role}`,
+    `request.repo=${repo}`, `engine.ed.provider=${edProvider}`, `engine.ed.model=${edModel}`],
+    { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(base.status, 0, base.stderr);
+  const file = join(dir, `${rid}.jsonl`);
+  if (live) writeFileSync(file, "{}\\n");
+  const facts = spawnSync(PY, [STATE, "set", rec, "--as", "run",
+    `sd.session_id=${sid}`, `sd.session_file=${file}`],
+    { cwd: REPO, encoding: "utf8", env: process.env });
+  assert.equal(facts.status, 0, facts.stderr);
+  return rec;
+}
+
+const candidate = (dir, { role = "reviewer", repo = "/repo", edProvider = "Splash", edModel = "ED" } = {}) =>
+  spawnSync(PY, [STATE, "last-chain-candidate", dir, "--role", role, "--repo", repo,
+    "--ed-provider", edProvider, "--ed-model", edModel],
+    { cwd: REPO, encoding: "utf8", env: process.env });
+
+test("last-chain-candidate names the newest matching record and its chain id", () => {
+  const dir = stateDir();
+  candidateSeed(dir, "r-2026-12-14-000001", { sid: "old-sid" });
+  candidateSeed(dir, "r-2026-12-14-000002", { sid: "new-sid" });
+  const r = candidate(dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "r-2026-12-14-000002\tnew-sid");
+});
+
+test("last-chain-candidate skips role, repo and ED-pair mismatches", () => {
+  const dir = stateDir();
+  candidateSeed(dir, "r-2026-12-14-000001", { sid: "right" });
+  candidateSeed(dir, "r-2026-12-14-000002", { sid: "wrong-role", role: "worker" });
+  candidateSeed(dir, "r-2026-12-14-000003", { sid: "wrong-repo", repo: "/other" });
+  candidateSeed(dir, "r-2026-12-14-000004", { sid: "wrong-ed", edModel: "OTHER" });
+  const r = candidate(dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "r-2026-12-14-000001\tright");
+});
+
+test("last-chain-candidate skips a stamp whose session file is gone", () => {
+  const dir = stateDir();
+  candidateSeed(dir, "r-2026-12-14-000001", { sid: "dead", live: false });
+  const r = candidate(dir);
+  assert.equal(r.status, 1, "a chain onto a missing file warns nothing");
+  assert.equal(r.stdout, "");
+});
+
+test("last-chain-candidate with no match is exit 1 with nothing on stdout", () => {
+  const dir = stateDir();
+  const r = candidate(dir);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, "");
+});
+
 test("a missing --session is a bad call, and a missing state dir says so", () => {
   const dir = stateDir();
   const noSid = spawnSync(PY, [STATE, "find-session-record", dir],
