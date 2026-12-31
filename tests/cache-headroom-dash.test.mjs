@@ -12,7 +12,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import dash, { parseHygiene, statusLine, isWarn, resolveEngine, enginesDir }
+import dash, { parseHygiene, statusLine, isWarn, resolveEngine, enginesPath }
   from "../extensions/cache-headroom.ts";
 
 // A hygiene report verbatim in shape, with the headroom line's numbers as the variable.
@@ -62,47 +62,62 @@ test("the session guard: the session's own engine resolves to family splash, and
     }));
     // A Splash session's engine IS the splash engine: the dash speaks for it.
     assert.deepEqual(
-      resolveEngine(dir, "Splash", "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL"),
+      resolveEngine(join(dir, "engines.json"), "Splash", "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL"),
       { family: "splash", tier: 3 });
 
     // A Kapitsa session resolves to kapitsa's engine — provider-level family, and the
     // pair's tier answers through model_tiers when the model is declared there.
-    assert.deepEqual(resolveEngine(dir, "Kapitsa", "nemotron-3.5-super-vl"), { family: "kapi", tier: 1 });
-    assert.equal(resolveEngine(dir, "Kapitsa", "qwen3.8-27b-ud-q6").tier, 3);
+    assert.deepEqual(resolveEngine(join(dir, "engines.json"), "Kapitsa", "nemotron-3.5-super-vl"), { family: "kapi", tier: 1 });
+    assert.equal(resolveEngine(join(dir, "engines.json"), "Kapitsa", "qwen3.8-27b-ud-q6").tier, 3);
 
     // A provider the declarations do not name, or no provider at all: silence, never
     // a guess.
-    assert.equal(resolveEngine(dir, "MTPLX", "single-model"), null);
-    assert.equal(resolveEngine(dir, undefined), null);
+    assert.equal(resolveEngine(join(dir, "engines.json"), "MTPLX", "single-model"), null);
+    assert.equal(resolveEngine(join(dir, "engines.json"), undefined), null);
 
     // A row without a numeric tier is a row the box's own resolver refuses.
     writeFileSync(join(dir, "engines.json"), JSON.stringify({ engines: { Splash: { family: "splash" } } }));
-    assert.equal(resolveEngine(dir, "Splash"), null);
+    assert.equal(resolveEngine(join(dir, "engines.json"), "Splash"), null);
 
     // Missing or broken declarations answer null, never throw.
     rmSync(join(dir, "engines.json"));
-    assert.equal(resolveEngine(dir, "Splash"), null);
-    assert.equal(resolveEngine(join(dir, "nowhere"), "Splash"), null);
+    assert.equal(resolveEngine(join(dir, "engines.json"), "Splash"), null);
+    assert.equal(resolveEngine(join(dir, "nowhere.json"), "Splash"), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("enginesDir follows the pibar declaration home, never the agent dir", () => {
+test("enginesPath follows the pibar declaration home, never the agent dir", () => {
   const saved = { seam: process.env.PIBAR_ENGINES_JSON, home: process.env.PIBAR_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   try {
-    process.env.PIBAR_ENGINES_JSON = "/scratch/engines.json";
-    assert.equal(enginesDir(), "/scratch");
+    // The seam is a FILE: its basename is part of the declaration and is
+    // never discarded for the directory it sits in.
+    process.env.PIBAR_ENGINES_JSON = "/scratch/custom-capabilities.json";
+    assert.equal(enginesPath(), "/scratch/custom-capabilities.json");
 
     delete process.env.PIBAR_ENGINES_JSON;
     process.env.PIBAR_HOME = "/scratch/pibar";
-    assert.equal(enginesDir(), "/scratch/pibar/config");
+    assert.equal(enginesPath(), "/scratch/pibar/config/engines.json");
 
     // A declaration in the agent dir is not consulted: the default is pibar's
     // home under HOME, whatever PI_CODING_AGENT_DIR says.
     process.env.PI_CODING_AGENT_DIR = "/scratch/agent";
     delete process.env.PIBAR_HOME;
-    assert.equal(enginesDir(), join(process.env.HOME, "Library", "Application Support", "pibar", "config"));
+    assert.equal(enginesPath(), join(process.env.HOME, "Library", "Application Support", "pibar", "config", "engines.json"));
+
+    // A custom-basename seam is READ, not just resolved: the dash sees the
+    // file the seam names, not an engines.json in the same directory.
+    const dir = mkdtempSync(join(tmpdir(), "cache-dash-custom-"));
+    try {
+      writeFileSync(join(dir, "custom-capabilities.json"), JSON.stringify({
+        engines: { Splash: { family: "splash", tier: 3 } },
+      }));
+      process.env.PIBAR_ENGINES_JSON = join(dir, "custom-capabilities.json");
+      assert.deepEqual(resolveEngine(enginesPath(), "Splash"), { family: "splash", tier: 3 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   } finally {
     for (const [k, v] of [["PIBAR_ENGINES_JSON", saved.seam], ["PIBAR_HOME", saved.home], ["PI_CODING_AGENT_DIR", saved.agent]]) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;

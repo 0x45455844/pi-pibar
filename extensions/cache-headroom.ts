@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 // The cache-headroom dash: one footer number, so a tier-3 swap's cold return is a
 // CHOICE made before the leg, not a surprise at comeback. The mechanism (splash-tel
@@ -51,17 +51,18 @@ export function statusLine(used: number, quota: number, warnPct = WARN_PCT): str
   return isWarn(used, quota, warnPct) ? `${head} ▲ swap-return cold` : `${head} ok`;
 }
 
-/** The directory holding `engines.json`: the seam's directory when
- *  `PIBAR_ENGINES_JSON` is set, else pibar's config home (`$PIBAR_HOME/config`,
- *  else `~/Library/Application Support/pibar/config`) — the same rule
+/** The declaration FILE: the seam verbatim when `PIBAR_ENGINES_JSON` is set
+ *  (a FILE seam — its basename is part of the declaration, never discarded),
+ *  else `engines.json` in pibar's config home (`$PIBAR_HOME/config`, else
+ *  `~/Library/Application Support/pibar/config`) — the same rule
  *  `lib/engines.py` resolves. Never pi's agent dir: this declaration is
  *  pibar's, and the dash must see the same file the conductor does. */
-export function enginesDir(): string {
+export function enginesPath(): string {
   const seam = process.env.PIBAR_ENGINES_JSON?.trim();
-  if (seam) return dirname(seam.replace(/^~/, process.env.HOME ?? ""));
+  if (seam) return seam.replace(/^~/, process.env.HOME ?? "");
   const home = process.env.PIBAR_HOME?.trim()
     || join(process.env.HOME ?? "", "Library", "Application Support", "pibar");
-  return join(home, "config");
+  return join(home, "config", "engines.json");
 }
 
 /** The session's engine, resolved from the box's declarations — the pair shape of
@@ -71,11 +72,11 @@ export function enginesDir(): string {
  *  cache root is the engine's, not the model's. An undeclared provider, a row that is
  *  not an object, or a missing or broken file answer null — silence, never a guess,
  *  the same reading the ask gives an EM it cannot name a family for. */
-export function resolveEngine(agentDir: string, provider: string | undefined, model?: string):
+export function resolveEngine(path: string, provider: string | undefined, model?: string):
     { family: string; tier: number } | null {
   if (!provider) return null;
   try {
-    const engines = JSON.parse(readFileSync(join(agentDir, "engines.json"), "utf8"));
+    const engines = JSON.parse(readFileSync(path, "utf8"));
     const row = engines?.engines?.[provider];
     if (!row || typeof row !== "object") return null;
     const family = typeof row.family === "string" ? row.family.trim() : "";
@@ -129,7 +130,7 @@ export default function (pi: ExtensionAPI) {
   // noise this guard exists to keep out of the footer.
   async function applyModel(ctx: any, model: any) {
     if (!ctx.hasUI) return;
-    const resolved = resolveEngine(enginesDir(), model?.provider, model?.id);
+    const resolved = resolveEngine(enginesPath(), model?.provider, model?.id);
     if (resolved?.family !== "splash") {
       stop();
       if (shown) { ctx.ui.setStatus("cache-headroom", undefined); shown = false; }
