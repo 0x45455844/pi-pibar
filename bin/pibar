@@ -4343,7 +4343,7 @@ cmd_unhold() {
 # an adopted handoff's shape (linted, never written) — and writes NOTHING:
 # no handoff, no receipt, no leg.err, no state file, no job, no engine verb.
 # The engine half of the plan is the one gap, named rather than refused.
-# The must-refuse checks a degraded dry run must NOT skip (R1-F1): the chain
+# The must-refuse checks a degraded dry run must NOT skip: the chain
 # guard, the finish/return extensions, the role profile, and brief
 # readability — leg_preflight's checks, re-run without its file writes
 # (profile.argv/profile.err stay unwritten on the print-only path).

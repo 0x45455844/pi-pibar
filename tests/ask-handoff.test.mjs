@@ -376,7 +376,7 @@ test("B3: no ED default and no menu refuses naming the menu path", async () => {
   assert.ok(asked.stderr.includes(menu), `refusal does not name the menu path:\n${asked.stderr}`);
 });
 
-test("R1-F1: a degraded dry run still runs the chain/profile guards — bad --sd-session and unreadable --task refuse", async () => {
+test("a degraded dry run still runs the chain/profile guards — bad --sd-session and unreadable --task refuse", async () => {
   const missing = join(root, `no-such-${(tick += 1)}`, "models.json");
   const repo = mkRepo();
   const chained = await pibar(["ask", "--dry-run", "--repo", repo, "--task", bodyFile, "--sd-session", "bogus-chain"],
@@ -389,7 +389,7 @@ test("R1-F1: a degraded dry run still runs the chain/profile guards — bad --sd
   assert.match(unreadable.stdout, /not readable/);
 });
 
-test("R2-F1: a degraded dry run validates the chain against the ASKED ED pair, not the box default", async () => {
+test("a degraded dry run validates the chain against the ASKED ED pair, not the box default", async () => {
   // Splash2 is tier 0 in the fixture engines.json; the box default ED is
   // Splash (tier 3). A degraded dry run with --ed-provider Splash2 and a
   // chain must refuse on the tier, not fall through to the record check
@@ -403,7 +403,7 @@ test("R2-F1: a degraded dry run validates the chain against the ASKED ED pair, n
   assert.match(asked.stderr, /above-tier-1/, `the tier check did not fire on the asked pair:\n${asked.stderr}`);
 });
 
-test("R3-F1: an explicitly empty --ed-provider is validated verbatim, not as the box default", async () => {
+test("an explicitly empty --ed-provider is validated verbatim, not as the box default", async () => {
   // chain_guard must see the empty provider (engines.json answers nothing
   // for it), not the Splash default that `${5:-...}` substituted.
   const missing = join(root, `no-such-${(tick += 1)}`, "models.json");
@@ -415,7 +415,7 @@ test("R3-F1: an explicitly empty --ed-provider is validated verbatim, not as the
   assert.match(asked.stderr, /engines\.json answers nothing/, `the empty pair was not validated verbatim:\n${asked.stderr}`);
 });
 
-test("R1-F2/F3: a wired provider with no model rows degrades on the asked id, byte-for-byte (incl. &)", async () => {
+test("a wired provider with no model rows degrades on the asked id, byte-for-byte (incl. &)", async () => {
   // Empty declares no models at all: the B3 fallback must resolve its socket
   // without a default model, and the asked id must land in the record
   // uncorrupted (the old sed replacement turned `&` into the matched text).

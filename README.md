@@ -18,7 +18,7 @@ measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
 
 ## Install
 
-No `setup.sh` — three steps:
+No `setup.sh` — three steps. **Requirements (macOS-only):** node ≥22.6 (`--experimental-strip-types`), python3 ≥3.11 (stdlib only), pi ≥1.0.0 (floor unprobed below the 1.12.0 this box runs), tmux, git.
 
 1. Clone `git@github.com:0x45455844/pi-pibar.git` to `~/.pi-pkgs/pibar`, `pi
    install` it, or add it as a `settings.json` package entry.

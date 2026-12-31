@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
+  "os": ["darwin"],
+  "engines": {
+    "node": ">=22.6"
+  },
   "description": "Same-box engine conductor: swap the one resident engine from the main leg to the delegate leg and back, and never leave the box without an engine",
   "scripts": {
     "test": "ls tests/*.test.mjs > /dev/null && node --experimental-strip-types --no-warnings --test \"tests/*.test.mjs\"",
@@ -19,6 +23,6 @@
     "extensions": ["./extensions/pibar-stop.js", "./extensions/pibar-return.js", "./extensions/cache-headroom.ts"]
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-coding-agent": ">=1.0.0"
   }
 }
