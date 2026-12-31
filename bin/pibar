@@ -23,9 +23,11 @@
 #   or the adopted file — printed at the last moment the box is still yours (the live path) or
 #   at the end of the dry log. IT CHANGES NOTHING: no preview, no stop, no skip — a leg launched
 #   with --print runs and the box swaps exactly as without it.
-#   A refused compose writes NOTHING (no state file, no job) except exit 3:
-#   a receipt failure leaves the handoff standing, an internal write fault may
-#   leave a partial file. It is ask's exit code:
+#   A refused compose writes NOTHING new (no state file, no job; the
+#   diagnostic ask-compose.err may be written) except exit 3: a receipt
+#   failure leaves the handoff standing, an internal write fault may leave
+#   a partial file, and exit 6 leaves the existing handoff and receipt
+#   standing. It is ask's exit code:
 #   1 the linter refused the body, 2 a bad call, 3 handoff written with no receipt (or a partial write),
 #   6 the NAME is taken, not the body: one handoff, one receipt, and a dry leg that
 #   finished inside its own second collides with the next ask landing in the same one —
@@ -5014,10 +5016,12 @@ cmd_ask() {
       # partial file behind under that same message. `HANDOFF_FILE` is set only after the
       # write returned 0, so it is the fact that tells the two apart: branching on `crc`
       # alone would promise a file the internal path does not have.
-      if [ -n "$HANDOFF_FILE" ]; then
+      if [ "$crc" = 6 ]; then
+        log "REFUSED  the NAME is taken (exit 6) — the existing handoff and receipt stand; no new state file, job or handoff was written"
+      elif [ -n "$HANDOFF_FILE" ]; then
         log "REFUSED  the handoff was WRITTEN but not receipted (exit $crc) — no state file, no job; $HANDOFF_FILE stands and its receipt does not"
       else
-        log "REFUSED  the handoff was refused (exit $crc) — nothing sendable written: no state file, no job, no receipt (a partial file may stand)"
+        log "REFUSED  the handoff was refused (exit $crc) — nothing sendable written: no state file, no job, no receipt (a partial file and the diagnostic ask-compose.err may stand)"
       fi
       local cline
       while IFS= read -r cline; do
@@ -5968,7 +5972,7 @@ handoff_commit() {
       # The block answers 6, not the linter's 1: the body is fine and the call is
       # well-formed — what is wrong is the NAME the clock handed the call, and a caller
       # that branches on the code must not read "fix your brief" out of a collision.
-      echo "  The NAME is taken, not the body — nothing was written (exit 6)." >&2
+      echo "  The NAME is taken, not the body — nothing new was written (exit 6)." >&2
       return 6
     fi
   fi
@@ -6053,7 +6057,7 @@ usage() {
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
   # Restated whenever the header block grows — the pin ("the id the engine actually
   # served") moves with the last line, and this number is the restatement.
-  sed -n '4,91p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,93p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:

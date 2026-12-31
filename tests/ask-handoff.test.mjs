@@ -543,9 +543,9 @@ test("a taken dry name answers its own code — 6, and the line names the NAME, 
                              { brief: false, env: { FAKE_CLOCK_ID: id.slice(2) } });
   assert.equal(second.status, 6,
     `a taken name answered ${second.status}, not its own code:\n${second.stdout}${second.stderr}`);
-  assert.match(second.stdout, /REFUSED  the handoff was refused \(exit 6\)/);
+  assert.match(second.stdout, /REFUSED  the NAME is taken \(exit 6\)/);
   assert.match(second.stdout, /already receipts/);
-  assert.match(second.stdout, /NAME is taken, not the body — nothing was written \(exit 6\)/);
+  assert.match(second.stdout, /NAME is taken, not the body — nothing new was written \(exit 6\)/);
   assert.equal(readFileSync(md, "utf8"), before, "the taken handoff is the bytes it was written as");
   assert.equal(readFileSync(join(home, "handoff", `dry-${id}.json`), "utf8"), receiptBefore,
                "the taken receipt is the record it was written as");
