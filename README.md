@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 118 / 7.8 KB → ok: a new fact here is an eviction,
+     At 119 / 7.8 KB → ok: a new fact here is an eviction,
      not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
      costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 

@@ -8,13 +8,8 @@
  * cannot model is **named**, not guessed at — `plainScalarProblem` says which values
  * YAML would hand pi something other than the characters on the line.
  *
- * `probe/frontmatter-parity.mjs` pins both directions of that claim against the
- * installed host: every value YAML mangles must be a problem here, and a value YAML
- * reads verbatim must not be a problem here unless the message says why it is refused
- * anyway.
- *
- * Imported by `tests/skill.test.mjs` and by that probe; not a test file, so the
- * runner never picks it up on its own.
+ * Imported by `tests/skill.test.mjs`; not a test file, so the runner never
+ * picks it up on its own.
  */
 
 /** pi's split (`extractFrontmatter`): BOM and CRLF normalized, fence must start the file, closing fence on its own line. */
@@ -41,8 +36,7 @@ export const LOCAL_DESCRIPTION_MAX = 500;
  * YAML structural indicators: a value opening with one is not the string written here.
  * `]` and `}` are both in the set and both throw alone — `Unexpected flow-seq-end token`
  * / `Unexpected flow-map-end token`, because at the start of a line they close a flow
- * collection that was never opened. Measured, and re-measured on every
- * `probe/frontmatter-parity.mjs` run, which sweeps this rule against the installed host.
+ * collection that was never opened. Measured against the installed host.
  */
 const LEADING_INDICATOR = /^["'`[{\]}|>&!*%@#,]/;
 /**

@@ -1,7 +1,7 @@
 /**
  * The gate for the skill FILE — run with `npm test`.
  *
- * There is no code in this package, so what can break is the file pi parses. pi
+ * The skill is a `SKILL.md` file, so what can break is the file pi parses. pi
  * validates a `SKILL.md` with **warnings**, not errors, and every warning here
  * costs the skill rather than the run: the package still installs, `pi list` still
  * prints its path, and the session simply never hears of the skill. So the checks
@@ -21,15 +21,10 @@
  *     entry — a path that does not exist is a warning, and an empty suite is a
  *     green tick.
  *   - no count cap in the skill text: a round returns EVERY finding at EVERY tier
- *     (dykzei's ruling); the regexes are that ruling transcribed for this package's
- *     own file — pi-home's suite holds the same transcription for its own askers, and
- *     a cap here would bind every box that installs the package.
+ *     (dykzei's ruling); the regexes are that ruling transcribed for this file.
  *
- * Hermetic by construction: it reads this checkout and nothing else, so it runs on
- * a box with no `pi`, no pi-home, and no network. What is box knowledge is a probe:
- * `probe/loaded.mjs` asks this box's pi, `probe/doc-budget.mjs` runs pi-home's
- * checker, and `probe/frontmatter-parity.mjs` holds this transcription up against the
- * installed host.
+ * Hermetic by construction: it reads this checkout and nothing else, so it runs
+ * with no `pi` and no network.
  *
  * The discovery rules below are transcribed from pi 1.5.2 `dist/core/skills.js`
  * rather than imported: the host is a `peerDependency` and packages are never
@@ -38,7 +33,7 @@
  * line-based reader refuses to model.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -54,6 +49,17 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+
+/** Count caps the no-count-cap gate refuses: numeric, spelled, and phrased forms. */
+const COUNT_CAPS = [
+	/at most (?:three|two|four|five|\d+) (?:new )?(?:findings|defects)/i,
+	/no more than \d+ (?:new )?(?:findings|defects)/i,
+	/top \d+ findings/i,
+	/[≤<]=? ?\d+ findings/i,
+	/stop when \w+ ?findings are supported/i,
+	/\b\d+ (?:findings|defects) (?:max|maximum|cap|limit)\b/i,
+	/\bmax(?:imum)?\s*[:=]?\s*\d+ (?:findings|defects)\b/i,
+];
 
 /** pi's walker filters entries an ignore file matches; this reader does not, so it says so. */
 const IGNORE_FILES = [".gitignore", ".ignore", ".fdignore"];
@@ -309,12 +315,6 @@ test("the skill text that asks a reviewer for findings carries no count cap", ()
 	// this transcription guards THIS package's file. pi-home's suite holds its own
 	// copy of the regexes for its own askers — two homes, one ruling, each guarding
 	// its own texts.
-	const COUNT_CAPS = [
-		/at most (?:three|two|four|five) (?:new )?(?:findings|defects)/i,
-		/top \d+ findings/i,
-		/[≤<]=? ?\d+ findings/i,
-		/stop when \w+ ?findings are supported/i,
-	];
 	for (const skill of loadSkills()) {
 		const raw = readFileSync(skill.file, "utf8");
 		for (const cap of COUNT_CAPS) {
@@ -324,6 +324,28 @@ test("the skill text that asks a reviewer for findings carries no count cap", ()
 				`${relative(ROOT, skill.file)} carries a count cap (${cap.source}) — the finding a cap drops is the one the next round pays to rediscover`,
 			);
 		}
+	}
+});
+
+test("the count-cap patterns catch numeric caps and spare the no-cap wording", () => {
+	// Regression: "at most 10 findings" passed the old four phrasings. The
+	// patterns must bite on numeric caps in every phrasing, and must not
+	// bite on the skill's own no-cap demand.
+	for (const capped of [
+		"at most 10 findings",
+		"no more than 3 defects",
+		"top 5 findings",
+		"10 findings max",
+		"maximum: 4 findings",
+	]) {
+		assert.ok(COUNT_CAPS.some((re) => re.test(capped)), `no pattern catches "${capped}"`);
+	}
+	for (const clean of [
+		"no count caps a round",
+		"Report every finding you can support, at every tier",
+		"a delta, 35 changed lines",
+	]) {
+		assert.ok(!COUNT_CAPS.some((re) => re.test(clean)), `a pattern bites legitimate text "${clean}"`);
 	}
 });
 
@@ -380,22 +402,26 @@ test("the ignore scan reaches an ignore file behind a symlinked directory", () =
 	// skill pi will never load. Round 2 measured this scan missing exactly that, so the
 	// scan follows links too — proved on a fixture, not on this repo's tree.
 	const fixture = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "ignore-scan-"));
-	mkdirSync(join(fixture, "area/wip"), { recursive: true });
-	writeFileSync(join(fixture, "area/.gitignore"), "wip/\n");
-	writeFileSync(join(fixture, "area/wip/SKILL.md"), "---\nname: wip\ndescription: hidden draft\n---\n\nx\n");
-	mkdirSync(join(fixture, "skills"), { recursive: true });
-	symlinkSync(join(fixture, "area"), join(fixture, "skills/link"));
+	try {
+		mkdirSync(join(fixture, "area/wip"), { recursive: true });
+		writeFileSync(join(fixture, "area/.gitignore"), "wip/\n");
+		writeFileSync(join(fixture, "area/wip/SKILL.md"), "---\nname: wip\ndescription: hidden draft\n---\n\nx\n");
+		mkdirSync(join(fixture, "skills"), { recursive: true });
+		symlinkSync(join(fixture, "area"), join(fixture, "skills/link"));
 
-	const found = ignoreFilesUnder(join(fixture, "skills"));
-	assert.deepEqual(
-		found.map((f) => basename(f)),
-		[".gitignore"],
-		"the ignore file behind the link was not seen — the walker follows that link, so this is the case that matters",
-	);
+		const found = ignoreFilesUnder(join(fixture, "skills"));
+		assert.deepEqual(
+			found.map((f) => basename(f)),
+			[".gitignore"],
+			"the ignore file behind the link was not seen — the walker follows that link, so this is the case that matters",
+		);
 
-	// A link back up the tree is a loop, not a finding: the scan must come back.
-	symlinkSync(join(fixture, "skills"), join(fixture, "area/up"));
-	assert.ok(ignoreFilesUnder(join(fixture, "skills")).length > 0, "the scan did not terminate with a loop in the tree");
+		// A link back up the tree is a loop, not a finding: the scan must come back.
+		symlinkSync(join(fixture, "skills"), join(fixture, "area/up"));
+		assert.ok(ignoreFilesUnder(join(fixture, "skills")).length > 0, "the scan did not terminate with a loop in the tree");
+	} finally {
+		rmSync(fixture, { recursive: true, force: true });
+	}
 });
 
 test("skill names are unique in this package", () => {

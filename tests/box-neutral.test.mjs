@@ -1,10 +1,10 @@
 /**
  * The box-neutrality pin: a published skill carries no box.
  *
- * A skill ships to every box that installs this package. The route policy, the
- * owner's name, and this box's designated engines belong to the box's inventory
- * (AGENTS.md + the engine declarations beside engines.json), never to the
- * component — the skill states the mechanisms, the box declares the route.
+ * A skill ships to every box that installs this package. The owner's name,
+ * this box's designated engines, the retired remote route, and hardcoded
+ * install paths belong to the box, never to the component — the skill
+ * states the mechanisms, pibar resolves the rest.
  * Fails when any SKILL.md names them. Prose elsewhere (README) is held to the
  * same rule by review, not by this grep.
  *
@@ -29,6 +29,8 @@ const BOX_TOKENS = [
 	{ re: /kapitsa/i, what: "designated engine" },
 	{ re: /mlxvlm/i, what: "designated engine" },
 	{ re: /splash/i, what: "designated engine" },
+	{ re: /~\/\.pi-pkgs|\/Users\//, what: "install-path hardcode" },
+	{ re: /`delegate` tool|remote delegate/i, what: "retired remote route" },
 ];
 
 function* skillFiles(dir) {
@@ -40,6 +42,25 @@ function* skillFiles(dir) {
 		else if (entry === "SKILL.md") yield p;
 	}
 }
+
+test("the pin catches retired-route and install-path residue in fixture text", () => {
+	// Regression: a copy carrying the retired route or a hardcoded install
+	// path passed the seven-token pin. The matcher must bite on both.
+	for (const residue of [
+		"python3 ~/.pi-pkgs/pibar/lib/state.py get <record> sd.session_id",
+		"Remote — the `delegate` tool (different box)",
+		"/Users/dykzei/.pi-pkgs/pibar/lib/state.py",
+	]) {
+		assert.ok(
+			BOX_TOKENS.some(({ re }) => re.test(residue)),
+			`no token catches the residue: ${residue}`,
+		);
+	}
+	assert.ok(
+		!BOX_TOKENS.some(({ re }) => re.test("python3 <pibar-install>/lib/state.py get <record> sd.session_id")),
+		"a token bites the decoupled <pibar-install> form",
+	);
+});
 
 test("no published SKILL.md names a box, an owner, or a designated engine", () => {
 	const hits = [];

@@ -4,7 +4,7 @@ description: Multi-round reviews on a branch — commit, review the commit, comm
 ---
 
 <!-- budget: ≤ 400 lines / 32 KB — a skill: loaded whole into any session that reviews.
-     At 351 / 21.1 KB → ok (last in: the pibar consolidation — remote route
+     At 348 / 20.7 KB → ok (last in: the pibar consolidation — remote route
      divorced, chain-id decoupled from any install path, skill moved into
      pibar. Before that: the ceiling brief item, the over-broad
      contract, and the fix-by-expansion trip-wire — A3 R1–R10, ten rounds on
@@ -12,12 +12,8 @@ description: Multi-round reviews on a branch — commit, review the commit, comm
      procedure and its `Do not` entry — the n>1 `--sd-session` flag was intro-only
      and seven rounds dropped it. Before that: the contract's fitness step — a gate-artifact delta
      owes the reviewer an inversion; ruled reviewer-run, not author-reported. Before that:
-     the box-agnostic rewrite — route policy out to the box
-     inventory (AGENTS.md + the engine declarations), the skill states the two route
-     mechanisms and the box declares which runs; the chaining premise and the ledger rules
-     are unchanged. Before that: the launching session starts the loop and runs it
-     autonomously, one resume — the parent — and the designated reviewer pair's tier
-     decides the chain;
+     the launching session starts the loop and runs it
+     autonomously, one resume — the parent;
      a verbatim quote still goes in a FENCE — the handoff linter skips fence interiors). Over
      budget: evict in the same edit — a number into a test that asserts it, a fact into the doc
      that uses it, proof into the commit message — never compress prose.
@@ -34,9 +30,8 @@ description: Multi-round reviews on a branch — commit, review the commit, comm
 A fresh-context reviewer starts with no memory. **Chaining is the exception
 to check, not to assume:** pibar can resume one delegate session across a loop
 (`--sd-session`), and a resumed round-n reader then carries the earlier rounds' memory. The
-chain is an above-tier-1 privilege: where the box's designated reviewer pair sits below
-it, the pair is refused the chain and the review route stays fresh-and-cold per round —
-which pair at which tier is the box's declaration, not the skill's.
+chain is an above-tier-1 privilege: pibar refuses it for a pair at or below
+tier 1, and the review stays fresh-and-cold per round.
 The launching session carries the id: round 1's record stamps `sd.session_id`;
 each n>1 ask passes `--sd-session <that id>` read with
 `python3 <pibar-install>/lib/state.py get <record> sd.session_id` — the install
@@ -91,7 +86,7 @@ than with the branch — see § The ledger for the trigger.
 
 Approval gates the **reintegration**, never the temp-branch commit — and never a round:
 steps 1–8 are the launching session's own work, run autonomously until a round returns no
-findings (§ The routes below). Reintegrate with
+findings (§ The route). Reintegrate with
 `git rebase` then `git merge --ff-only`: no squash, so what lands is the work the round
 read. Say the guarantee precisely, though — a rebase rewrites **both** the shas and the
 trees, because the landed tree carries main's new content and not only yours.
@@ -239,8 +234,8 @@ count caps a round: a scout's list and
 a worker's report are not the artifact, and only a review is.
 
 **The route is pibar's CLI.** The same-box swap is the only route this skill
-drives: the box's engine declarations state which reviewer pair and EDs are
-declared, and pibar resolves the ED from them; no other route is in scope.
+drives; pibar resolves the ED from the declarations, and no other route is
+in scope.
 
 **The launching session starts the loop; it does not wait to be started.** Starting a
 round, committing the fix, and launching the delta re-review are the session's own
