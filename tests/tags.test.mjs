@@ -90,7 +90,7 @@ test("no dead-row tags ride the tree — the keep-list is the whole exception", 
   );
 });
 
-test("the delegate-loop keep-list admits only R1/R2/R3, R1-F1..F3, and R10", () => {
+test("the delegate-loop keep-list admits only R1/R2/R3 with optional F1..F3, and R10", () => {
   const [, keep] = KEEP.find(([f]) => f === "skills/delegate-loop/SKILL.md");
   // TAG captures a finding id whole; the keep-list then judges the
   // whole token. Planting R1-F4 must not ride on R1's exemption.
