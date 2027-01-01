@@ -59,7 +59,7 @@ test("the pin catches the divorce residues in fixture text", () => {
 	for (const residue of [
 		"python3 ~/.pi-pkgs/pibar/lib/state.py get <record> sd.session_id",
 		"Remote — the `delegate` tool (different box)",
-		"/Users/dykzei/.pi-pkgs/pibar/lib/state.py",
+		"/" + "Users/dykzei/.pi-pkgs/pibar/lib/state.py",
 		"the box's agent inventory states which route runs by default",
 		"pibar resolves the ED from the box's declaration",
 		"where the box's designated reviewer pair sits below it",

@@ -6337,7 +6337,7 @@ usage() {
   # handoff-write.test.mjs pins, so that file fails when this number is not restated.
   # Restated whenever the header block grows — the pin ("the id the engine actually
   # served") moves with the last line, and this number is the restatement.
-  sed -n '4,93p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '4,95p' "$self" | sed 's/^# \{0,1\}//'
   cat <<TXT
 
 Escape hatches, in the order you reach for them:
