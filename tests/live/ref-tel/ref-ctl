@@ -31,11 +31,20 @@ state="$STATE_DIR/$port"
 loading="$STATE_DIR/loading-$port"
 
 # The ONE read of the state file, and its errors are not "down": a state path
-# that is not a regular file, or a file nobody can read, is an error — `status`
-# must not claim "not running" about an engine whose state nobody could see.
-# Callers check the substitution's exit status (`|| exit 1`): in a $() the
-# failure kills only the subshell, so an unchecked call reads as an empty id.
+# that is not a regular file, a file nobody can read, or a parent dir nobody
+# can traverse (which makes `[ -e ]` fail just the same) is an error —
+# `status` must not claim "not running" about an engine whose state nobody
+# could see. A missing parent is genuinely down; an existing, unsearchable
+# one is not. Callers check the substitution's exit status (`|| exit 1`): in
+# a $() the failure kills only the subshell, so an unchecked call reads as an
+# empty id.
 served() {
+  if [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; then
+    echo "ref-ctl: state dir is not a directory: $STATE_DIR" >&2; return 1
+  fi
+  if [ -d "$STATE_DIR" ] && [ ! -x "$STATE_DIR" ]; then
+    echo "ref-ctl: state dir inaccessible: $STATE_DIR" >&2; return 1
+  fi
   if [ -e "$state" ] && [ ! -f "$state" ]; then
     echo "ref-ctl: state path is not a file: $state" >&2; return 1
   fi

@@ -190,6 +190,14 @@ chmod 222 "$REF_STATE/$PORT"
 REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" up "$PORT" >/dev/null 2>&1 && fail "ref-ctl up on an unreadable state file exited 0"
 REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" restart "$PORT" >/dev/null 2>&1 && fail "ref-ctl restart on an unreadable state file exited 0"
 chmod 644 "$REF_STATE/$PORT"; rm -f "$REF_STATE/$PORT"
+# An inaccessible parent hides a served state file just as surely as an
+# unreadable file: `[ -e ]` fails, so without a parent check status would
+# claim "not running" and model an empty id about a live engine.
+printf 'secret\n' > "$REF_STATE/$PORT"; chmod 644 "$REF_STATE/$PORT"
+chmod 000 "$REF_STATE"
+REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" status "$PORT" >/dev/null 2>&1 && fail "ref-ctl status with an inaccessible state dir exited 0"
+REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" model "$PORT" >/dev/null 2>&1 && fail "ref-ctl model with an inaccessible state dir exited 0"
+chmod 755 "$REF_STATE"; rm -f "$REF_STATE/$PORT"
 chmod 500 "$REF_STATE"
 REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" up "$PORT" >/dev/null 2>&1 && fail "ref-ctl up on a read-only state dir exited 0"
 chmod 755 "$REF_STATE"
