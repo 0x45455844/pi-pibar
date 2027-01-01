@@ -52,40 +52,51 @@ const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 /** Count caps the no-count-cap gate refuses: numeric, spelled, and phrased forms. */
 /**
- * Count-cap contract (semantic, not a phrase list): a cap is a bound
- * word (at most, no more than, up to, maximum, max, limit, top, only,
- * ≤, <) together with a number (digit run or spelled one..twenty) and
- * a findings/defects noun, all within four words of the noun — in
- * either order. A number that names a round (preceded by "round") is
- * a reference, not a count, and a bare number beside the noun without
- * a bound word is not a cap either. Every cap phrasing puts bound
- * word, number, and noun in one window; the no-cap demand puts no
- * number there at all.
+ * Count-cap contract (sentence-complete, not a phrase list): a cap is
+ * a sentence containing a bound word (at most, no more than, up to,
+ * maximum, max, limit, top, only, ≤, <), a number (digit run or
+ * spelled one..twenty) that counts findings/defects, and a
+ * findings/defects noun — in any order. A number counts findings
+ * unless it names a round (preceded by "round") or a different unit
+ * (followed by round/file/line/turn/second/…). A bare number beside
+ * the noun without a bound word is not a cap. Every cap phrasing
+ * puts bound word, count number, and noun in one sentence; the
+ * no-cap demand puts no number there at all.
  */
 const NUMBER_WORDS = new Set([
 	"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
 	"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
 	"seventeen", "eighteen", "nineteen", "twenty",
 ]);
-function hasBoundWord(toks, lo, hi) {
+const OTHER_UNITS = new Set([
+	"round", "rounds", "file", "files", "line", "lines", "turn", "turns",
+	"second", "seconds", "minute", "minutes", "hour", "hours", "port", "ports",
+]);
+const BETWEEN_WORDS = new Set([
+	"new", "reviewer", "every", "each", "all", "total", "at", "most", "no", "more",
+	"than", "up", "to", "only", "maximum", "max", "limit", "top", "the", "a", "an",
+	"for", "this", "that", "branch", "in", "on", "per", "≤", "<",
+]);
+function sentenceHasCountCap(sentence) {
+	const toks = sentence.replace(/[^\w\s-]/g, " ").split(/\s+/).filter(Boolean);
 	const w = (i) => (toks[i] ?? "").toLowerCase();
-	for (let i = Math.max(0, lo); i <= Math.min(toks.length - 1, hi); i++) {
-		if (["up", "only", "maximum", "max", "limit", "top", "≤", "<"].includes(w(i))) return true;
-		if ((w(i) === "at" && w(i + 1) === "most") || (w(i) === "no" && w(i + 1) === "more")) return true;
-	}
-	return false;
+	const hasBound = toks.some((t, i) =>
+		["up", "only", "maximum", "max", "limit", "top", "≤", "<"].includes(t.toLowerCase()) ||
+		(w(i) === "at" && w(i + 1) === "most") || (w(i) === "no" && w(i + 1) === "more"));
+	if (!hasBound) return false;
+	return toks.some((t, j) => {
+		if (!/^(findings?|defects?)$/i.test(t)) return false;
+		for (let i = Math.max(0, j - 6); i <= Math.min(toks.length - 1, j + 6); i++) {
+			if (i === j || !/^\d+$/.test(toks[i]) && !NUMBER_WORDS.has(toks[i].toLowerCase())) continue;
+			if (w(i - 1) === "round" || OTHER_UNITS.has(w(i + 1))) continue; // round reference or a different unit
+			const between = toks.slice(Math.min(i, j) + 1, Math.max(i, j));
+			if (between.every((x) => BETWEEN_WORDS.has(x.toLowerCase()))) return true;
+		}
+		return false;
+	});
 }
 function hasCountCap(text) {
-	const toks = text.replace(/[^\w\s-]/g, " ").split(/\s+/).filter(Boolean);
-	for (let j = 0; j < toks.length; j++) {
-		if (!/^(findings?|defects?)$/i.test(toks[j])) continue;
-		for (let i = Math.max(0, j - 4); i <= Math.min(toks.length - 1, j + 4); i++) {
-			if (i === j || !/^\d+$/.test(toks[i]) && !NUMBER_WORDS.has(toks[i].toLowerCase())) continue;
-			if ((toks[i - 1] ?? "").toLowerCase() === "round") continue; // round reference, not a count
-			if (hasBoundWord(toks, j - 5, j + 4)) return true; // -5: a bound pair (at most) starts one token before the number
-		}
-	}
-	return false;
+	return text.split(/[.!?;\n]/).some(sentenceHasCountCap);
 }
 
 /** pi's walker filters entries an ignore file matches; this reader does not, so it says so. */
@@ -371,6 +382,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"limit 10 findings",
 		"Return at most 10 new reviewer findings",
 		"Return findings at most 10",
+		"Return findings for this branch at most 10",
 	]) {
 		assert.ok(hasCountCap(capped), `the detector misses "${capped}"`);
 	}
@@ -380,6 +392,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"a delta, 35 changed lines",
 		"Round 1 findings are quoted verbatim",
 		"Only round 1 findings are quoted verbatim",
+		"Findings at most 1 round are quoted",
 		"wider than the findings it answers (> 8 files / 200 lines",
 	]) {
 		assert.equal(hasCountCap(clean), false, `the detector bites legitimate text "${clean}"`);
