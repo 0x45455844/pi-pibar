@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 120 / 7.7 KB → ok, at the cap: a new fact here is an eviction,
+     At 118 / 7.8 KB → ok: a new fact here is an eviction,
      not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
      costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
@@ -20,15 +20,13 @@ Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/r
 
 No `setup.sh` — three steps. **Requirements (macOS-only):** node ≥22.6 (`--experimental-strip-types`), python3 ≥3.11 (stdlib only), pi ≥1.0.0 (floor unprobed below 1.12.0), tmux, git.
 
-1. `pi install git:github.com/0x45455844/pi-pibar` (HTTPS, public repo) or
-   `pi install git:git@github.com:0x45455844/pi-pibar` (SSH key). Pi clones
-   it under `~/.pi/agent/git/` (`pi update --extensions` reconciles it);
-   fallback: clone the https URL to `~/.pi-pkgs/pibar` + a `settings.json`
-   entry. `cd` into the install root for steps 2–3.
-   `pi.extensions` loads `pibar-stop`, `pibar-return` and `cache-headroom`
-   globally; the SD leg loads everything by explicit path, never
-   `settings.json`: `--no-extensions`, `profiles/sd.json`'s `extensions[]`
-   via `--extension` (`lib/profile.py`), `pibar-finish` via
+1. `pi install git:github.com/0x45455844/pi-pibar` (HTTPS, public repo) or `pi install
+   git:git@github.com:0x45455844/pi-pibar` (SSH key). Pi clones it under `~/.pi/agent/git/` (`pi update
+   --extensions` reconciles it); fallback: clone the https URL (public repo) or
+   `git@github.com:0x45455844/pi-pibar.git` (SSH key) to `~/.pi-pkgs/pibar` + a `settings.json` entry. `cd` into
+   the install root for steps 2–3. `pi.extensions` loads `pibar-stop`, `pibar-return` and `cache-headroom`
+   globally; the SD leg loads everything by explicit path, never `settings.json`: `--no-extensions`,
+   `profiles/sd.json`'s `extensions[]` via `--extension` (`lib/profile.py`), `pibar-finish` via
    `--extra-extension`, stop via `-e`, return via `-e` on chained resumes.
 2. Symlink the install's `bin/pibar` → `~/.local/bin/pibar` (the one PATH
    step).
