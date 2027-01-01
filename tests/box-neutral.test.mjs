@@ -48,20 +48,52 @@ const BOX_TOKENS = [
 ];
 
 /**
- * A sentence deciding the route: a standalone box plus a decision
- * verb (chooses/picks/selects/assigns/allocates/decides/determines/
- * appoints/nominates/designates/routes) within twelve characters of
- * a route object (reviewer/ED/model/leg pair, route, ED, engine,
- * reviewer, model, leg) — in either word order, in any clause. An
- * operational verb governing an engine/port object (dispatches the
- * engine) suppresses the decision; operational verbs governing
- * anything else do not. "The box stops when the route completes"
- * carries no decision verb and passes.
+ * A route decision, per clause: a decision verb (chooses/picks/
+ * selects/assigns/allocates/decides/determines/appoints/nominates/
+ * designates/routes) whose route object (reviewer/ED/model/leg pair,
+ * route, ED, engine, reviewer, model, leg) follows with no content
+ * noun between — "chooses the experienced reviewer pair" decides,
+ * "selects a port when the route completes" does not (the verb's
+ * object is the port). "Routes" + a bare "route" is routing traffic,
+ * not a decision. A clause suppressed by an operational verb
+ * governing an engine/port object does not undo a decision in
+ * another clause. This fences the residue classes the divorce
+ * removed; new shapes are review's job, not this pin's.
  */
+const CONTENT_NOUNS = new Set([
+	"port", "ports", "engine", "engines", "leg", "legs", "model", "models",
+	"reviewer", "route", "pair", "file", "files", "line", "lines", "turn",
+	"turns", "second", "seconds", "round", "rounds", "session", "sessions",
+	"window", "pane", "state", "log", "job", "jobs", "id", "ids", "socket",
+	"host", "path", "key", "config", "profile", "prompt", "brief", "result",
+	"record",
+]);
+function clauseIsDecision(clause) {
+	if (/\b(dispatches|routes|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b[^.\n]{0,12}\b(engine|port)\b/i.test(clause)) return false;
+	for (const m of clause.matchAll(/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b/gi)) {
+		const rest = clause.slice(m.index + m[0].length);
+		const obj = /(?:reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b/i.exec(rest.slice(0, 40));
+		if (!obj) continue;
+		if (m[1].toLowerCase() === "routes" && obj[0].toLowerCase() === "route") continue;
+		const between = rest.slice(0, obj.index).toLowerCase().split(/\s+/).filter(Boolean);
+		if (between.some((w) => CONTENT_NOUNS.has(w.replace(/[^a-z]/g, "")))) continue;
+		return true;
+	}
+	// Object before verb: "which route the box chooses".
+	for (const m of clause.matchAll(/\b(?:reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b/gi)) {
+		const rest = clause.slice(m.index + m[0].length);
+		const v = /\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b/i.exec(rest.slice(0, 40));
+		if (!v) continue;
+		if (v[1].toLowerCase() === "routes" && m[0].toLowerCase() === "route") continue;
+		const between = rest.slice(0, v.index).toLowerCase().split(/\s+/).filter(Boolean);
+		if (between.some((w) => CONTENT_NOUNS.has(w.replace(/[^a-z]/g, "")))) continue;
+		return true;
+	}
+	return false;
+}
 function isRouteDecision(sentence) {
 	if (!/(?:^|\s)box\b/i.test(sentence)) return false;
-	if (/\b(dispatches|routes|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b[^.\n]{0,12}\b(engine|port)\b/i.test(sentence)) return false;
-	return /\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b[^.\n]{0,12}\b(reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b|\b(reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b[^.\n]{0,12}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b/i.test(sentence);
+	return sentence.split(/\b(?:and|but|then)\b/i).some(clauseIsDecision);
 }
 
 function* skillFiles(dir) {
