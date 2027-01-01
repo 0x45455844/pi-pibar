@@ -73,25 +73,22 @@ const OTHER_UNITS = new Set([
 	"second", "seconds", "minute", "minutes", "hour", "hours", "port", "ports",
 ]);
 function sentenceHasCountCap(sentence) {
-	const toks = sentence.replace(/[^\w\s-]/g, " ").split(/\s+/).filter(Boolean);
+	const toks = sentence.replace(/[^\w\s-≤<]/g, " ").split(/\s+/).filter(Boolean);
 	const w = (i) => (toks[i] ?? "").toLowerCase();
-	// A bound phrase adjacent to the number (within two tokens): the
-	// bound word governs the count, so "one spot-check" and "Only
-	// round 1 findings" — bound word far from the number — are not
-	// caps, and adjectives between number and noun ("10 critical
-	// findings") do not matter.
-	const boundNear = (i) => {
-		for (let k = Math.max(0, i - 3); k <= Math.min(toks.length - 1, i + 2); k++) { // -3: a bound pair (no more than) starts two tokens before the number
-			if (["up", "only", "maximum", "max", "limit", "top", "≤", "<"].includes(w(k))) return true;
-			if ((w(k) === "at" && w(k + 1) === "most") || (w(k) === "no" && w(k + 1) === "more")) return true;
-		}
-		return false;
-	};
-	return toks.some((t, i) =>
-		(/^\d+$/.test(t) || NUMBER_WORDS.has(t.toLowerCase())) &&
+	// Bound words are quantitative bounds only — "only" (restrictive)
+	// and "top" (ranking) are not bounds. A number counts findings
+	// unless it names a round (preceded by "round") or a different
+	// unit (followed by round/file/line/turn/second/…). The noun
+	// must sit within six tokens of the number; adjectives between
+	// number and noun do not matter.
+	const hasBound = toks.some((x, i) =>
+		["up", "maximum", "max", "limit", "≤", "<"].includes(x.toLowerCase()) ||
+		(w(i) === "at" && w(i + 1) === "most") || (w(i) === "no" && w(i + 1) === "more"));
+	if (!hasBound) return false;
+	return toks.some((x, i) =>
+		(/^\d+$/.test(x) || NUMBER_WORDS.has(x.toLowerCase())) &&
 		w(i - 1) !== "round" && !OTHER_UNITS.has(w(i + 1)) &&
-		boundNear(i) &&
-		toks.some((x, j) => j !== i && Math.abs(j - i) <= 6 && /^(findings?|defects?)$/i.test(x)));
+		toks.some((y, j) => j !== i && Math.abs(j - i) <= 6 && /^(findings?|defects?)$/i.test(y)));
 }
 function hasCountCap(text) {
 	return text.split(/[.!?;\n]/).some(sentenceHasCountCap);
@@ -370,10 +367,8 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"at most ten findings",
 		"up to 10 findings",
 		"up to ten findings",
-		"only 5 findings",
 		"no more than 3 defects",
 		"no more than seven defects",
-		"top 5 findings",
 		"10 findings max",
 		"maximum: 4 findings",
 		"maximum ten findings",
@@ -381,6 +376,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"Return at most 10 new reviewer findings",
 		"Return findings at most 10",
 		"Return findings for this branch at most 10",
+		"Return 10 findings for this branch at most",
 		"Return at most 10 critical findings",
 	]) {
 		assert.ok(hasCountCap(capped), `the detector misses "${capped}"`);
@@ -391,6 +387,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"a delta, 35 changed lines",
 		"Round 1 findings are quoted verbatim",
 		"Only round 1 findings are quoted verbatim",
+		"Top 10 critical findings are quoted",
 		"Findings at most 1 round are quoted",
 		"wider than the findings it answers (> 8 files / 200 lines",
 	]) {

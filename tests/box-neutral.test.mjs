@@ -31,21 +31,41 @@ const BOX_TOKENS = [
 	{ re: /splash/i, what: "designated engine" },
 	{ re: /~\/\.pi-pkgs|\/Users\//, what: "install-path hardcode" },
 	{ re: /`delegate` tool|remote delegate/i, what: "retired remote route" },
-	// Route-policy contract: a closed fence for the residue
-	// classes the divorce removed — a decision verb from the
-	// closed list (chooses/picks/selects/assigns/allocates/
-	// decides/determines/appoints/nominates) binding a box to a
-	// route object (route, ED, engine, reviewer, model, leg, or a
-	// qualified pair; a bare "pair" is not a route object), in
-	// either word order, plus a box-owned inventory/declaration
-	// and any designation. This is a regression fence, not a
-	// semantic proof: route policy is a meaning, not a shape, and
-	// new phrasings are review's job, not this pin's.
-	{ re: /(?:^|\s)box\b[^.\n]{0,40}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates)\b[^.\n]{0,12}\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b|\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b[^.\n]{0,60}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates)\b[^.\n]{0,40}(?:^|\s)box\b|\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b[^.\n]{0,30}(?:^|\s)box\b[^.\n]{0,12}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates)\b/i, what: "box route-policy decision" },
+	// Route-policy contract (sentence-level, not a verb list): a
+	// sentence that puts a standalone box together with a route
+	// object (route, ED, engine, reviewer, model, leg, or a
+	// qualified pair; a bare "pair" is not a route object) and
+	// carries no operational verb (dispatches, routes, runs,
+	// starts, stops, serves, boots, loads, restores, completes,
+	// drives, checks, reads, writes, prints, reports, answers)
+	// decides the route. Operational sentences move hardware and
+	// pass; "same-box" is hyphenated and is not a box subject.
+	// This fences the residue classes the divorce removed; new
+	// shapes are review's job, not this pin's.
+	{ re: /\bdesignated\b/i, what: "designated-pair route policy" },
 	{ re: /\bbox'?s? (?:agent )?(?:inventory|declaration)\b/i, what: "box-owned inventory/declaration" },
 	{ re: /\binventory\b[^.\n]{0,50}\broute\b/i, what: "inventory route policy" },
-	{ re: /\bdesignated\b/i, what: "designated-pair route policy" },
 ];
+
+const OPERATIONAL_VERBS = new Set([
+	"dispatches", "starts", "stops", "serves", "boots",
+	"loads", "restores", "completes", "drives", "checks", "reads", "writes",
+	"prints", "reports", "answers",
+]);
+const ROUTE_OBJECTS = /(?:reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b/i;
+/**
+ * A sentence deciding the route: a standalone box, a route object in
+ * object position (before any preposition — "for the route" is a
+ * purpose, not an object), and no operational verb.
+ */
+function isRouteDecision(sentence) {
+	if (!/(?:^|\s)box\b/i.test(sentence)) return false;
+	const words = sentence.toLowerCase().split(/\s+/);
+	if (words.some((w) => OPERATIONAL_VERBS.has(w.replace(/[^a-z]/g, "")))) return false;
+	const prep = words.findIndex((w) => ["for", "in", "on", "at", "to", "with", "by", "from", "of", "about"].includes(w.replace(/[^a-z]/g, "")));
+	const head = prep === -1 ? sentence : sentence.slice(0, sentence.toLowerCase().indexOf(words[prep]));
+	return ROUTE_OBJECTS.test(head);
+}
 
 function* skillFiles(dir) {
 	for (const entry of readdirSync(dir).sort()) {
@@ -77,8 +97,8 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"which route the box chooses",
 	]) {
 		assert.ok(
-			BOX_TOKENS.some(({ re }) => re.test(residue)),
-			`no token catches the residue: ${residue}`,
+			BOX_TOKENS.some(({ re }) => re.test(residue)) || isRouteDecision(residue),
+			`no pin catches the residue: ${residue}`,
 		);
 	}
 	assert.ok(
@@ -95,9 +115,16 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box dispatches the engine for the port",
 	]) {
 		assert.ok(
-			!BOX_TOKENS.some(({ re }) => re.test(benign)),
-			`a token bites benign text: ${benign}`,
+			!BOX_TOKENS.some(({ re }) => re.test(benign)) && !isRouteDecision(benign),
+			`a pin bites benign text: ${benign}`,
 		);
+	}
+	for (const decision of [
+		"The box designates the reviewer pair",
+		"The box nominates the reviewer pair",
+		"The box assigns the model for the leg",
+	]) {
+		assert.ok(isRouteDecision(decision), `the sentence rule misses the decision: ${decision}`);
 	}
 });
 
@@ -111,6 +138,9 @@ test("no published SKILL.md names a box, an owner, or a designated engine", () =
 			for (const { re, what } of BOX_TOKENS) {
 				if (re.test(line)) hits.push(`${relative(ROOT, p)}:${i + 1}: ${what}`);
 			}
+			text.split(/[.!?;\n]/).forEach((sentence) => {
+				if (isRouteDecision(sentence)) hits.push(`${relative(ROOT, p)}:${i + 1}: route decision`);
+			});
 		});
 	}
 	assert.ok(scanned >= 1, "the walker found no SKILL.md — a vacuous pin proves nothing");
