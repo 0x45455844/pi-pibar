@@ -24,7 +24,8 @@ No `setup.sh` — three steps. **Requirements (macOS-only):** node ≥22.6 (`--e
    git:git@github.com:0x45455844/pi-pibar` (SSH key). Pi clones it under `~/.pi/agent/git/` (`pi update
    --extensions` reconciles it); fallback: clone the https URL (public repo) or
    `git@github.com:0x45455844/pi-pibar.git` (SSH key) to `~/.pi-pkgs/pibar` + a `settings.json` entry. `cd` into
-   the install root for steps 2–3. `pi.extensions` loads `pibar-stop`, `pibar-return` and `cache-headroom`
+   the install root for steps 2–3. `pi.skills` loads the `delegate-loop`
+   review-loop skill; `pi.extensions` loads `pibar-stop`, `pibar-return` and `cache-headroom`
    globally; the SD leg loads everything by explicit path, never `settings.json`: `--no-extensions`,
    `profiles/sd.json`'s `extensions[]` via `--extension` (`lib/profile.py`), `pibar-finish` via
    `--extra-extension`, stop via `-e`, return via `-e` on chained resumes.
