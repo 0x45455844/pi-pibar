@@ -36,7 +36,10 @@ const REPO = resolve(import.meta.dirname, "..");
 
 // The families the sweeps evicted: the multi-letter ones wholesale, T4 in its
 // letter-suffixed shape, and the single-token receipts as exact literals.
-const TAG = /\b(?:C|SU|PM|ST|SF|R|EM|PB|CS|HP|PL|RP|SW|CH)[0-9]+(?:\.[a-z]+|[a-z])?\b|\bT4[a-z](?:\.[0-9a-z-]+)?\b|\b(?:N3|Q3|D1|PK1)\b/g;
+// The optional `-F<n>` suffix is captured with the token, so a finding id
+// is validated whole against the keep-list — matching only its `R<n>`
+// prefix would exempt an arbitrary suffix (R1-F4 is not R1-F1..F3).
+const TAG = /\b(?:C|SU|PM|ST|SF|R|EM|PB|CS|HP|PL|RP|SW|CH)[0-9]+(?:\.[a-z]+|[a-z])?(?:-F[0-9]+)?\b|\bT4[a-z](?:\.[0-9a-z-]+)?\b|\b(?:N3|Q3|D1|PK1)\b/g;
 
 // Exempt files: the append-only log where the tag is the record, and this
 // gate itself — it names the families it forbids.
@@ -44,7 +47,9 @@ const EXEMPT = new Set(["docs/results.tsv", "tests/tags.test.mjs"]);
 
 // keep-list: file -> regex of the tags allowed THERE, and nothing else.
 const KEEP = [
-  ["skills/delegate-loop/SKILL.md", /\bR[123](?:-F[123])?\b|\bR10\b/],
+  // Anchored: the scan tests the whole captured token, so an unanchored
+  // pattern would match the R1 prefix of R1-F4 and exempt it.
+  ["skills/delegate-loop/SKILL.md", /^(?:R[123](?:-F[123])?|R10)$/],
   ["tests/conductor-legs--chain.test.mjs", /\bR[12]\b/],
   ["tests/session-tools.test.mjs", /\bR[12]\b/],
   ["tests/census.test.mjs", /\bSU6a\b/],
@@ -83,4 +88,17 @@ test("no dead-row tags ride the tree — the keep-list is the whole exception", 
       + "owns (docs/glossary.md), or a keep-list entry when the tag is data:\n"
       + violations.join("\n"),
   );
+});
+
+test("the delegate-loop keep-list admits only R1/R2/R3, R1-F1..F3, and R10", () => {
+  const [, keep] = KEEP.find(([f]) => f === "skills/delegate-loop/SKILL.md");
+  // TAG captures a finding id whole; the keep-list then judges the
+  // whole token. Planting R1-F4 must not ride on R1's exemption.
+  assert.deepEqual([..."R1-F4".matchAll(TAG)].map((m) => m[0]), ["R1-F4"]);
+  for (const ok of ["R1", "R2", "R3", "R1-F1", "R1-F2", "R1-F3", "R2-F1", "R10"]) {
+    assert.ok(keep.test(ok), `the keep-list rejects a used form: ${ok}`);
+  }
+  for (const bad of ["R1-F4", "R1-F10", "R4", "R11"]) {
+    assert.ok(!keep.test(bad), `the keep-list admits an unused form: ${bad}`);
+  }
 });
