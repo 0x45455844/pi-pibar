@@ -53,9 +53,10 @@ function tokenize(text) {
   const tokens = [];
   const n = text.length;
   let i = 0;
+  let nlBefore = false;
   while (i < n) {
     const ch = text[i];
-    if (/\s/.test(ch)) { i++; continue; }
+    if (/\s/.test(ch)) { if (ch === "\n" || ch === "\r") nlBefore = true; i++; continue; }
     if (text.startsWith("//", i)) { const end = text.indexOf("\n", i); i = end === -1 ? n : end + 1; continue; }
     if (text.startsWith("/*", i)) { const end = text.indexOf("*/", i + 2); i = end === -1 ? n : end + 2; continue; }
     if (ch === '"' || ch === "'" || ch === "`") {
@@ -67,16 +68,19 @@ function tokenize(text) {
         else { value += text[i]; i++; }
       }
       i++; // closing quote
-      tokens.push({ type: "string", value });
+      tokens.push({ type: "string", value, nlBefore });
+      nlBefore = false;
       continue;
     }
     if (/[A-Za-z_$]/.test(ch)) {
       const start = i;
       while (i < n && /[A-Za-z0-9_$]/.test(text[i])) i++;
-      tokens.push({ type: "ident", value: text.slice(start, i) });
+      tokens.push({ type: "ident", value: text.slice(start, i), nlBefore });
+      nlBefore = false;
       continue;
     }
-    tokens.push({ type: "punct", value: ch });
+    tokens.push({ type: "punct", value: ch, nlBefore });
+    nlBefore = false;
     i++;
   }
   return tokens;
@@ -105,10 +109,22 @@ function importedSpecifiers(text) {
     if (isString(j + 1)) return [at(j + 1).value, j + 2];
     return [undefined, j + 1];
   };
+  // Statement position: start of file, after `;`/`}`, or after a line
+  // terminator that ends the previous statement (ASI) — but not when the
+  // previous token continues it (an operator, a `.`/`(`/`[`, or a
+  // keyword that takes an expression next).
+  const CONTINUES = new Set([
+    ".", ",", "(", "[", "+", "-", "*", "/", "%", "=", "<", ">", "!", "&", "|", "?", ":",
+    "return", "typeof", "instanceof", "in", "of", "new", "delete", "void",
+    "yield", "await", "case", "do", "else", "extends", "catch", "finally", "throw",
+  ]);
   for (let k = 0; k < tokens.length; k++) {
     if (!isIdent(k, "import") && !isIdent(k, "export")) continue;
     const prev = tokens[k - 1];
-    if (prev && !(prev.type === "punct" && (prev.value === ";" || prev.value === "}"))) continue; // not statement position
+    const atStatement = !prev
+      || (prev.type === "punct" && (prev.value === ";" || prev.value === "}"))
+      || (tokens[k].nlBefore && !CONTINUES.has(prev.value));
+    if (!atStatement) continue; // not statement position
     if (isIdent(k, "import")) {
       const j = k + 1;
       if (isString(j)) { specs.push(at(j).value); continue; } // bare import
@@ -137,9 +153,9 @@ function importedSpecifiers(text) {
       }
     } else { // export
       const j = k + 1;
-      if (isPunct(j, "*")) { // * [as name] from "..."
+      if (isPunct(j, "*")) { // * [as name | as "name"] from "..."
         if (isIdent(j + 1, "from")) { const [spec] = fromSpecifier(j + 1); if (spec !== undefined) specs.push(spec); }
-        else if (isIdent(j + 1, "as") && isIdent(j + 2) && isIdent(j + 3, "from")) {
+        else if (isIdent(j + 1, "as") && (isIdent(j + 2) || isString(j + 2)) && isIdent(j + 3, "from")) {
           const [spec] = fromSpecifier(j + 3); if (spec !== undefined) specs.push(spec);
         }
         continue;
@@ -189,4 +205,8 @@ test("the import scan reads declarations, not mentions", () => {
   assert.deepEqual(importedSpecifiers('const x = { import: "./conductor-harness.mjs" };'), []);
   assert.deepEqual(importedSpecifiers('const r = import.meta.resolve("./conductor-harness.mjs");'), []);
   assert.deepEqual(importedSpecifiers('const x = { import: 1 }; import { y } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('const x = 1\nimport { y } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('const x = 1\nimport def, { a } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('const x = {\n  import: "./conductor-harness.mjs"\n};'), []);
+  assert.deepEqual(importedSpecifiers('export * as "harness" from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
 });
