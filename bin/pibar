@@ -1952,7 +1952,7 @@ sm_reopen() { # reopen SM after EM is restored
 #
 # The launch line is built here, by no launcher: provider and model come from
 # the RECORD and the port, and the rest of the surface comes from the role's own
-# profile JSON (docs/trial-machinery.md). What the profile is NOT read for is its
+# profile JSON (lib/profile.py). What the profile is NOT read for is its
 # `model`: a profile naming the remote box would put the leg there silently, and a leg
 # that ran on the remote box measures nothing. The resolved triple is printed instead.
 
@@ -2042,7 +2042,7 @@ sd_launch() { # the resolved ED id -> SD_LINE, the command line the pane runs
   # --no-extensions / --no-skills / --no-mcp are the conductor's, not the profile's:
   # without them SD inherits whatever this box's settings discover, and a reviewer
   # holding a browser tool or an MCP server is a reviewer with a wider surface than the
-  # role was given (docs/trial-machinery.md). Sessions stay SAVED: SD's session file is
+  # role was given (profiles/sd.json). Sessions stay SAVED: SD's session file is
   # the artifact a later session does archaeology on.
   #
   # The invocation's number rides the line when THIS call declared one (--temp): the

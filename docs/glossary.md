@@ -149,7 +149,7 @@ record, never the box (ruling 16, `transition.md`).
 - **lease** — run's renewal token (`state.py`); no lease ⇒ terminal: the exit rule commits its
   phase before releasing. **one-shot** — launchd's run-once registration; never a child of pi
   (ruling 6), never keep-alive — `launchctl submit` resurrects an exit-0 job
-  (`reuse-launchers.md`).
+  (`tests/conductor-prune--label-keeps.test.mjs`).
 - **record** — the request's state file under `$PIBAR_HOME/state/`: what the machine knows,
   written by named writers only. **base record** — written once by `ask`, never passes
   `check_write`. **WRITERS / one writer per byte** — `state.py`'s table of who writes

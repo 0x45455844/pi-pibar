@@ -1,5 +1,7 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 81 / 4.8 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     Kept: the one-window layout, finish→settle→depart and the typing rule live
+     nowhere else — `bin/pibar` and the tests cite this doc.
+     At 83 / 5.0 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # SD is watched, not headless
 

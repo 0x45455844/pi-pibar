@@ -100,7 +100,7 @@ test("the leg's argv is the profile's surface on the leg's model — never the p
   expectArgv(argv, ["--provider", "Splash", "--model", ED]);
   assert.ok(!argv.includes("Splash2"), `the profile's model reached the leg: ${argv.join(" ")}`);
 
-  // notes/trial-machinery.md's surface: nothing discovered from the box, the role's
+  // the leg's surface: nothing discovered from the box, the role's
   // tools and extensions, and `finish` added because --tools is an allowlist.
   for (const flag of ["--no-extensions", "--no-skills", "--no-mcp", "--thinking", "medium"]) {
     assert.ok(argv.includes(flag), `${flag} missing from the leg argv`);

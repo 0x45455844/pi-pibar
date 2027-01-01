@@ -72,7 +72,7 @@ Then:
   on its own socket — and the control is the conductor logging the resolved
   `provider / id / port` on every round.
 - `samplingParams` stay hand-authored per session — `splash-up` stopped writing
-  them; the conductor keeps that property (scrub list: `trial-machinery.md`).
+  them; the conductor keeps that property (scrub list: `bin/pibar` `SCRUB`).
 - **Swaps happen between sessions only.** The scout registers live at
   `session_start`; nothing swaps mid-session, so no
   registration goes stale.
