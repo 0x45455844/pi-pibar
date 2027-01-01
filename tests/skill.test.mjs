@@ -432,6 +432,31 @@ test("the contract carries the fitness step for gate artifacts", () => {
 	}
 });
 
+test("semantic pins are fences, and fix-by-expansion stops for an owner ruling", () => {
+	// The 18-round skill-into-pibar loop: a regex/heuristic pin judging prose
+	// was treated as a semantic proof, so every new phrasing was a major and
+	// every fix widened the parser. The rule is now a gate, not advice: the
+	// pin fences named residue classes, a hypothetical variant is not a
+	// defect, and two expansion rounds stop the loop for the owner.
+	const PINNED = [
+		/semantic pin is a fence, not a proof/i,
+		/hypothetical variant is not a defect/i,
+		/escalate the spec to the owner before round 1/i,
+		/Do not launch a third delta round/i,
+		/owner's ruling, quoted in §6/,
+	];
+	for (const skill of loadSkills()) {
+		const flat = readFileSync(skill.file, "utf8").replace(/\s+/g, " ");
+		for (const pin of PINNED) {
+			assert.match(
+				flat,
+				pin,
+				`${relative(ROOT, skill.file)}: the fence-only / hard-stop rule no longer carries ${pin.source} — restore it or re-rule it`,
+			);
+		}
+	}
+});
+
 test("no ignore file sits inside a declared skills entry", () => {
 	// pi's walker runs every entry through the `ignore` package, seeded from
 	// `.gitignore` / `.ignore` / `.fdignore` in each directory it walks (from the

@@ -8,6 +8,11 @@
  * Fails when any SKILL.md names them. Prose elsewhere (README) is held to the
  * same rule by review, not by this grep.
  *
+ * This pin is a named-residue fence, not a semantic proof: it fences the
+ * divorce residue classes below. A new phrasing that passes is review's
+ * job only if it appears in a SKILL.md — hypothetical variants are not
+ * defects, and widening this parser to chase them is fix-by-expansion.
+ *
  * Run:  npm test
  */
 import assert from "node:assert/strict";

@@ -4,9 +4,10 @@ description: Multi-round reviews on a branch — commit, review the commit, comm
 ---
 
 <!-- budget: ≤ 400 lines / 32 KB — a skill: loaded whole into any session that reviews.
-     At 348 / 20.7 KB → ok (last in: the pibar consolidation — one route
-     only, chain-id decoupled from any install path, skill moved into
-     pibar. Before that: the ceiling brief item, the over-broad
+     At 357 / 21.3 KB → ok (last in: semantic pins are fences, not proofs;
+     two fix-by-expansion rounds stop for an owner ruling. Before that:
+     the pibar consolidation — one route only, chain-id decoupled from
+     any install path, skill moved into pibar. Before that: the ceiling brief item, the over-broad
      contract, and the fix-by-expansion trip-wire — A3 R1–R10, ten rounds on
      one parser widening per fix. Before that: the chain step in the Same-box launch
      procedure and its `Do not` entry — the n>1 `--sd-session` flag was intro-only
@@ -222,6 +223,14 @@ owner>` / `follow-up → PARKED.md`.
    "validate the actual X") — that is where rounds multiply. A non-goal is
    not a wish: it must name the risk accepted, or it is not a ceiling.
 
+**A semantic pin is a fence, not a proof.** A gate artifact that judges
+natural-language prose (route policy, count caps, tone) with regex or a
+heuristic fences the residue classes named in §6 — it does not decide
+meaning. The brief must name those classes and accept the risk that a
+new phrasing passes; a hypothetical variant is not a defect. If
+completeness is wanted, escalate the spec to the owner before round 1 —
+never discover it in round 2.
+
 A verbatim quote goes **inside a fenced block**. The handoff linter skips fence interiors
 (verbatim output is not the writer's prose) and refuses a number with no command beside it,
 so an unfenced quote of a round that measured anything cannot compose: the compose is
@@ -288,9 +297,10 @@ This skill drives review routes only.
 * **two consecutive delta rounds whose majors are all regressions of the
   previous fix** ("resolved but broke X" / delta-introduced, no net-new
   category) → fix-by-expansion is suspected, not convergence: each fix widened
-  the surface and the next round found the new edge. Stop, narrow the fix to
-  the finding or restate the spec with a ceiling (§ The brief); a third round
-  re-derives the same edge one layer deeper.
+  the surface and the next round found the new edge. Stop. Do not launch a
+  third delta round and do not self-ratify a new ceiling in the brief:
+  record the stop in the ledger and resume only on the owner's ruling,
+  quoted in §6. A third round re-derives the same edge one layer deeper.
 * **the ledger has no `R1-F*` lines** → the ledger was skipped. Under the
   id-every-item convention a clean round writes `[noted …]` lines instead, so this
   really does mean "nothing was written" — provided no round is owed: a landed
