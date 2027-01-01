@@ -445,7 +445,11 @@ test("semantic pins are fences, and fix-by-expansion stops for an owner ruling",
 		/Do not launch a third delta round/i,
 		/owner's ruling, quoted in §6/,
 	];
-	for (const skill of loadSkills()) {
+	// This policy belongs to delegate-loop alone; other skills must not
+	// inherit its wording just by being on disk.
+	const skills = loadSkills().filter((skill) => skill.file.endsWith(join("skills", "delegate-loop", "SKILL.md")));
+	assert.equal(skills.length, 1, "expected exactly one delegate-loop SKILL.md");
+	for (const skill of skills) {
 		const flat = readFileSync(skill.file, "utf8").replace(/\s+/g, " ");
 		for (const pin of PINNED) {
 			assert.match(

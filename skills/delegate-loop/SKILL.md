@@ -4,7 +4,7 @@ description: Multi-round reviews on a branch — commit, review the commit, comm
 ---
 
 <!-- budget: ≤ 400 lines / 32 KB — a skill: loaded whole into any session that reviews.
-     At 357 / 21.3 KB → ok (last in: semantic pins are fences, not proofs;
+     At 361 / 21.6 KB → ok (last in: semantic pins are fences, not proofs;
      two fix-by-expansion rounds stop for an owner ruling. Before that:
      the pibar consolidation — one route only, chain-id decoupled from
      any install path, skill moved into pibar. Before that: the ceiling brief item, the over-broad
@@ -87,7 +87,8 @@ than with the branch — see § The ledger for the trigger.
 
 Approval gates the **reintegration**, never the temp-branch commit — and never a round:
 steps 1–8 are the launching session's own work, run autonomously until a round returns no
-findings (§ The brief, and the route to launch it). Reintegrate with
+findings (§ The brief, and the route to launch it) — except the fix-by-expansion stop
+in § Trip-wires, which ends autonomy until the owner rules. Reintegrate with
 `git rebase` then `git merge --ff-only`: no squash, so what lands is the work the round
 read. Say the guarantee precisely, though — a rebase rewrites **both** the shas and the
 trees, because the landed tree carries main's new content and not only yours.
@@ -248,7 +249,8 @@ in scope.
 
 **The launching session starts the loop; it does not wait to be started.** Starting a
 round, committing the fix, and launching the delta re-review are the session's own
-actions until a round returns no findings — not the owner's keystroke, and not handed to
+actions until a round returns no findings — except the fix-by-expansion stop in
+§ Trip-wires: no further review ask until the owner rules. Not the owner's keystroke, and not handed to
 him when the resident engine serves the launching session either: the restart path
 exists for exactly that case. SM closes before the leg, the leg runs in SM's window,
 the exit rule restores EM on every exit path, and the return reopens the session on its
@@ -297,7 +299,8 @@ This skill drives review routes only.
 * **two consecutive delta rounds whose majors are all regressions of the
   previous fix** ("resolved but broke X" / delta-introduced, no net-new
   category) → fix-by-expansion is suspected, not convergence: each fix widened
-  the surface and the next round found the new edge. Stop. Do not launch a
+  the surface and the next round found the new edge. This stop overrides the
+  autonomy clauses above. Stop. Do not launch a
   third delta round and do not self-ratify a new ceiling in the brief:
   record the stop in the ledger and resume only on the owner's ruling,
   quoted in §6. A third round re-derives the same edge one layer deeper.
