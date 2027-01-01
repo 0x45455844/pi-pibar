@@ -47,32 +47,21 @@ const BOX_TOKENS = [
 	{ re: /\binventory\b[^.\n]{0,50}\broute\b/i, what: "inventory route policy" },
 ];
 
-const OPERATIONAL_VERBS = new Set([
-	"dispatches", "routes", "runs", "starts", "stops", "serves", "boots",
-	"loads", "restores", "completes", "drives", "checks", "reads", "writes",
-	"prints", "reports", "answers",
-]);
-const ROUTE_OBJECTS = /\b(?:reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b/i;
 /**
- * A sentence deciding the route: a standalone box, a route object in
- * object position (before any preposition — "for the route" is a
- * purpose, not an object), and no operational verb.
+ * A sentence deciding the route: a standalone box plus a decision
+ * verb (chooses/picks/selects/assigns/allocates/decides/determines/
+ * appoints/nominates/designates/routes) within twelve characters of
+ * a route object (reviewer/ED/model/leg pair, route, ED, engine,
+ * reviewer, model, leg) — in either word order, in any clause. An
+ * operational verb governing an engine/port object (dispatches the
+ * engine) suppresses the decision; operational verbs governing
+ * anything else do not. "The box stops when the route completes"
+ * carries no decision verb and passes.
  */
 function isRouteDecision(sentence) {
 	if (!/(?:^|\s)box\b/i.test(sentence)) return false;
-	const words = sentence.toLowerCase().split(/\s+/);
-	// The route object must sit in the first clause: a preposition or
-	// a subordinating conjunction puts it in a purpose clause or a
-	// second clause ("when the route completes"), not object position.
-	const cut = words.findIndex((w) => ["for", "in", "on", "at", "to", "with", "by", "from", "of", "about", "when", "if", "while", "after", "before", "then", "as"].includes(w.replace(/[^a-z]/g, "")));
-	const head = cut === -1 ? sentence : sentence.slice(0, sentence.toLowerCase().indexOf(words[cut]));
-	const obj = ROUTE_OBJECTS.exec(head);
-	if (!obj) return false;
-	// An operational verb only suppresses the decision when it governs
-	// the route object — before it. A later clause ("and starts the
-	// leg") does not undo a decision already made.
-	const before = head.slice(0, obj.index).toLowerCase().split(/\s+/);
-	return !before.some((w) => OPERATIONAL_VERBS.has(w.replace(/[^a-z]/g, "")));
+	if (/\b(dispatches|routes|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b[^.\n]{0,12}\b(engine|port)\b/i.test(sentence)) return false;
+	return /\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b[^.\n]{0,12}\b(reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b|\b(reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b[^.\n]{0,12}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b/i.test(sentence);
 }
 
 function* skillFiles(dir) {
@@ -134,6 +123,8 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box nominates the reviewer pair",
 		"The box assigns the model for the leg",
 		"The box chooses the reviewer pair and starts the leg",
+		"The box routes the reviewer pair",
+		"The box chooses when the leg selects the reviewer pair",
 	]) {
 		assert.ok(isRouteDecision(decision), `the sentence rule misses the decision: ${decision}`);
 	}
