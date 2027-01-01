@@ -55,11 +55,12 @@ const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
  * Count-cap contract (semantic, not a phrase list): a cap is a bound
  * word (at most, no more than, up to, maximum, max, limit, top, only,
  * ≤, <) together with a number (digit run or spelled one..twenty) and
- * a findings/defects noun, all within four words. A bare number beside
- * the noun is not a cap — "Round 1 findings" is a reference, and the
- * cost table's file/line counts sit beside other words. Every cap
- * phrasing puts the bound word, the number, and the noun in one
- * window; the no-cap demand puts no number there at all.
+ * a findings/defects noun, all within four words of the noun — in
+ * either order. A number that names a round (preceded by "round") is
+ * a reference, not a count, and a bare number beside the noun without
+ * a bound word is not a cap either. Every cap phrasing puts bound
+ * word, number, and noun in one window; the no-cap demand puts no
+ * number there at all.
  */
 const NUMBER_WORDS = new Set([
 	"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -76,10 +77,12 @@ function hasBoundWord(toks, lo, hi) {
 }
 function hasCountCap(text) {
 	const toks = text.replace(/[^\w\s-]/g, " ").split(/\s+/).filter(Boolean);
-	for (let i = 0; i < toks.length; i++) {
-		if (!/^\d+$/.test(toks[i]) && !NUMBER_WORDS.has(toks[i].toLowerCase())) continue;
-		for (let j = i + 1; j <= Math.min(toks.length - 1, i + 4); j++) {
-			if (/^(findings?|defects?)$/i.test(toks[j]) && hasBoundWord(toks, i - 3, j + 2)) return true;
+	for (let j = 0; j < toks.length; j++) {
+		if (!/^(findings?|defects?)$/i.test(toks[j])) continue;
+		for (let i = Math.max(0, j - 4); i <= Math.min(toks.length - 1, j + 4); i++) {
+			if (i === j || !/^\d+$/.test(toks[i]) && !NUMBER_WORDS.has(toks[i].toLowerCase())) continue;
+			if ((toks[i - 1] ?? "").toLowerCase() === "round") continue; // round reference, not a count
+			if (hasBoundWord(toks, j - 5, j + 4)) return true; // -5: a bound pair (at most) starts one token before the number
 		}
 	}
 	return false;
@@ -367,6 +370,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"maximum ten findings",
 		"limit 10 findings",
 		"Return at most 10 new reviewer findings",
+		"Return findings at most 10",
 	]) {
 		assert.ok(hasCountCap(capped), `the detector misses "${capped}"`);
 	}
@@ -375,6 +379,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"Report every finding you can support, at every tier",
 		"a delta, 35 changed lines",
 		"Round 1 findings are quoted verbatim",
+		"Only round 1 findings are quoted verbatim",
 		"wider than the findings it answers (> 8 files / 200 lines",
 	]) {
 		assert.equal(hasCountCap(clean), false, `the detector bites legitimate text "${clean}"`);
