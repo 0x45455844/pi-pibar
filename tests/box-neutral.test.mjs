@@ -31,14 +31,16 @@ const BOX_TOKENS = [
 	{ re: /splash/i, what: "designated engine" },
 	{ re: /~\/\.pi-pkgs|\/Users\//, what: "install-path hardcode" },
 	{ re: /`delegate` tool|remote delegate/i, what: "retired remote route" },
-	// Route-policy contract (bounded, not a phrase list): a box that
-	// DECIDES (chooses/picks/selects/decides/determines) anything, a box
-	// that owns an inventory or a declaration, or any designation — the
-	// skill states mechanisms and pibar resolves the rest. Benign box
-	// prose ("the box stops", "same-box swap") carries no decision verb
-	// and no inventory/declaration, so it passes.
-	{ re: /\b(?:box|inventory|declaration)\b[^.\n]{0,60}\b(chooses|picks|selects|decides|determines)\b|\b(chooses|picks|selects|decides|determines)\b[^.\n]{0,60}\b(?:box|inventory|declaration)\b/i, what: "box route-policy decision" },
+	// Route-policy contract (bounded, not a phrase list): a route
+	// decision is a decision verb (chooses/picks/selects/assigns/
+	// decides/determines) binding a box to a route object (route, pair,
+	// ED, engine, reviewer) — in either word order — plus a box-owned
+	// inventory/declaration and any designation. Mechanism prose
+	// ("the box stops", "selects a port", "same-box swap") binds no
+	// route object and passes.
+	{ re: /\bbox\b[^.\n]{0,60}\b(chooses|picks|selects|assigns|decides|determines)\b[^.\n]{0,12}\b(route|reviewer pair|pair|ED|engine|reviewer)\b|\b(route|reviewer pair|pair|ED|engine|reviewer)\b[^.\n]{0,60}\b(chooses|picks|selects|assigns|decides|determines)\b[^.\n]{0,40}\bbox\b|\b(route|reviewer pair|pair|ED|engine|reviewer)\b[^.\n]{0,30}\bbox\b[^.\n]{0,12}\b(chooses|picks|selects|assigns|decides|determines)\b/i, what: "box route-policy decision" },
 	{ re: /\bbox'?s? (?:agent )?(?:inventory|declaration)\b/i, what: "box-owned inventory/declaration" },
+	{ re: /\binventory\b[^.\n]{0,50}\broute\b/i, what: "inventory route policy" },
 	{ re: /\bdesignated\b/i, what: "designated-pair route policy" },
 ];
 
@@ -65,6 +67,8 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box chooses which route runs by default",
 		"The box picks the reviewer pair",
 		"the box determines which ED runs",
+		"The box assigns the reviewer pair",
+		"which route the box chooses",
 	]) {
 		assert.ok(
 			BOX_TOKENS.some(({ re }) => re.test(residue)),
@@ -80,6 +84,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"the same-box swap is the only route this skill drives",
 		"the box stops serving the moment the run starts",
 		"The box stops when the route completes",
+		"The box selects a port when the route completes",
 	]) {
 		assert.ok(
 			!BOX_TOKENS.some(({ re }) => re.test(benign)),

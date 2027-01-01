@@ -52,25 +52,34 @@ const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 /** Count caps the no-count-cap gate refuses: numeric, spelled, and phrased forms. */
 /**
- * Count-cap contract (semantic, not a phrase list): the skill states the
- * no-cap demand in words and never counts findings. A cap is therefore
- * any standalone number — a digit run or a spelled number one..twenty —
- * within two words of `findings`/`defects` (singular or plural). Round
- * ids (R1-F1), file/line counts, and the cost table carry numbers near
- * other words and pass; every cap phrasing (at most, up to, maximum,
- * limit, top, only, …) puts a number beside the noun and fails.
+ * Count-cap contract (semantic, not a phrase list): a cap is a bound
+ * word (at most, no more than, up to, maximum, max, limit, top, only,
+ * ≤, <) together with a number (digit run or spelled one..twenty) and
+ * a findings/defects noun, all within four words. A bare number beside
+ * the noun is not a cap — "Round 1 findings" is a reference, and the
+ * cost table's file/line counts sit beside other words. Every cap
+ * phrasing puts the bound word, the number, and the noun in one
+ * window; the no-cap demand puts no number there at all.
  */
 const NUMBER_WORDS = new Set([
 	"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
 	"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
 	"seventeen", "eighteen", "nineteen", "twenty",
 ]);
+function hasBoundWord(toks, lo, hi) {
+	const w = (i) => (toks[i] ?? "").toLowerCase();
+	for (let i = Math.max(0, lo); i <= Math.min(toks.length - 1, hi); i++) {
+		if (["up", "only", "maximum", "max", "limit", "top", "≤", "<"].includes(w(i))) return true;
+		if ((w(i) === "at" && w(i + 1) === "most") || (w(i) === "no" && w(i + 1) === "more")) return true;
+	}
+	return false;
+}
 function hasCountCap(text) {
 	const toks = text.replace(/[^\w\s-]/g, " ").split(/\s+/).filter(Boolean);
 	for (let i = 0; i < toks.length; i++) {
 		if (!/^\d+$/.test(toks[i]) && !NUMBER_WORDS.has(toks[i].toLowerCase())) continue;
-		for (const j of [i - 2, i - 1, i + 1, i + 2]) {
-			if (toks[j] && /^(findings?|defects?)$/i.test(toks[j])) return true;
+		for (let j = i + 1; j <= Math.min(toks.length - 1, i + 4); j++) {
+			if (/^(findings?|defects?)$/i.test(toks[j]) && hasBoundWord(toks, i - 3, j + 2)) return true;
 		}
 	}
 	return false;
@@ -357,6 +366,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"maximum: 4 findings",
 		"maximum ten findings",
 		"limit 10 findings",
+		"Return at most 10 new reviewer findings",
 	]) {
 		assert.ok(hasCountCap(capped), `the detector misses "${capped}"`);
 	}
@@ -364,7 +374,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"no count caps a round",
 		"Report every finding you can support, at every tier",
 		"a delta, 35 changed lines",
-		"- R1-F1 [blocker] application/jobs.py:120",
+		"Round 1 findings are quoted verbatim",
 		"wider than the findings it answers (> 8 files / 200 lines",
 	]) {
 		assert.equal(hasCountCap(clean), false, `the detector bites legitimate text "${clean}"`);
