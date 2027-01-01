@@ -69,31 +69,52 @@ const CONTENT_NOUNS = new Set([
 	"record",
 ]);
 function clauseIsDecision(clause) {
-	if (/\b(dispatches|routes|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b[^.\n]{0,12}\b(engine|port)\b/i.test(clause)) return false;
-	for (const m of clause.matchAll(/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b/gi)) {
+	// Suppression: an operational verb governing an engine/port object,
+	// with no content noun between — the clause moves hardware and
+	// decides nothing.
+	for (const m of clause.matchAll(/\b(dispatches|routes|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/gi)) {
 		const rest = clause.slice(m.index + m[0].length);
-		const obj = /(?:reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b/i.exec(rest.slice(0, 40));
+		const obj = /\b(engine|port)\b/i.exec(rest.slice(0, 40));
 		if (!obj) continue;
-		if (m[1].toLowerCase() === "routes" && obj[0].toLowerCase() === "route") continue;
 		const between = rest.slice(0, obj.index).toLowerCase().split(/\s+/).filter(Boolean);
-		if (between.some((w) => CONTENT_NOUNS.has(w.replace(/[^a-z]/g, "")))) continue;
-		return true;
+		if (!between.some((w) => CONTENT_NOUNS.has(w.replace(/[^a-z]/g, "")))) return false;
+	}
+	// Decision: a decision verb whose object span reaches a route
+	// object. The span walks tokens, skipping function words and
+	// adjectives; a content noun ends the span unless it is a
+	// coordinated object ("chooses a port and ED"). "Routes" + a
+	// bare "route" is routing traffic, not a decision.
+	for (const m of clause.matchAll(/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b/gi)) {
+		const toks = clause.slice(m.index + m[0].length).split(/\s+/).filter(Boolean);
+		for (let i = 0; i < toks.length && i < 8; i++) {
+			const w = toks[i].toLowerCase().replace(/[^a-z]/g, "");
+			if (/^(reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)$/i.test(toks[i])) {
+				if (!(m[1].toLowerCase() === "routes" && toks[i].toLowerCase() === "route")) return true;
+				break;
+			}
+			if (CONTENT_NOUNS.has(w)) {
+				if (toks[i + 1]?.toLowerCase() === "and") { i++; continue; }
+				break;
+			}
+		}
 	}
 	// Object before verb: "which route the box chooses".
 	for (const m of clause.matchAll(/\b(?:reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b/gi)) {
-		const rest = clause.slice(m.index + m[0].length);
-		const v = /\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b/i.exec(rest.slice(0, 40));
-		if (!v) continue;
-		if (v[1].toLowerCase() === "routes" && m[0].toLowerCase() === "route") continue;
-		const between = rest.slice(0, v.index).toLowerCase().split(/\s+/).filter(Boolean);
-		if (between.some((w) => CONTENT_NOUNS.has(w.replace(/[^a-z]/g, "")))) continue;
-		return true;
+		const toks = clause.slice(m.index + m[0].length).split(/\s+/).filter(Boolean);
+		for (let i = 0; i < toks.length && i < 8; i++) {
+			const w = toks[i].toLowerCase().replace(/[^a-z]/g, "");
+			if (/^(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)$/i.test(toks[i])) {
+				if (!(toks[i].toLowerCase() === "routes" && m[0].toLowerCase() === "route")) return true;
+				break;
+			}
+			if (CONTENT_NOUNS.has(w)) break;
+		}
 	}
 	return false;
 }
 function isRouteDecision(sentence) {
 	if (!/(?:^|\s)box\b/i.test(sentence)) return false;
-	return sentence.split(/\b(?:and|but|then)\b/i).some(clauseIsDecision);
+	return clauseIsDecision(sentence);
 }
 
 function* skillFiles(dir) {
@@ -144,6 +165,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box dispatches the engine for the port",
 		"The box selected a port",
 		"The box routes the engine for the port",
+		"The box routes the primary engine for the port",
 	]) {
 		assert.ok(
 			!BOX_TOKENS.some(({ re }) => re.test(benign)) && !isRouteDecision(benign),
@@ -157,6 +179,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box chooses the reviewer pair and starts the leg",
 		"The box routes the reviewer pair",
 		"The box chooses when the leg selects the reviewer pair",
+		"The box chooses a port and ED",
 	]) {
 		assert.ok(isRouteDecision(decision), `the sentence rule misses the decision: ${decision}`);
 	}
