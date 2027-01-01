@@ -86,7 +86,7 @@ function clauseIsDecision(clause) {
 	// bare "route" is routing traffic, not a decision.
 	for (const m of clause.matchAll(/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)\b/gi)) {
 		const toks = clause.slice(m.index + m[0].length).split(/\s+/).filter(Boolean);
-		for (let i = 0; i < toks.length && i < 8; i++) {
+		for (let i = 0; i < toks.length; i++) {
 			const w = toks[i].toLowerCase().replace(/[^a-z]/g, "");
 			if (/^(reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)$/i.test(toks[i])) {
 				if (!(m[1].toLowerCase() === "routes" && toks[i].toLowerCase() === "route")) return true;
@@ -101,7 +101,7 @@ function clauseIsDecision(clause) {
 	// Object before verb: "which route the box chooses".
 	for (const m of clause.matchAll(/\b(?:reviewer pair|ED pair|model pair|leg pair|route|ED|engine|reviewer|model|leg)\b/gi)) {
 		const toks = clause.slice(m.index + m[0].length).split(/\s+/).filter(Boolean);
-		for (let i = 0; i < toks.length && i < 8; i++) {
+		for (let i = 0; i < toks.length; i++) {
 			const w = toks[i].toLowerCase().replace(/[^a-z]/g, "");
 			if (/^(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes)$/i.test(toks[i])) {
 				if (!(toks[i].toLowerCase() === "routes" && m[0].toLowerCase() === "route")) return true;
@@ -114,7 +114,21 @@ function clauseIsDecision(clause) {
 }
 function isRouteDecision(sentence) {
 	if (!/(?:^|\s)box\b/i.test(sentence)) return false;
-	return clauseIsDecision(sentence);
+	// Split on coordination, but a verb-less noun-phrase clause
+	// ("and ED") is a coordinated object of the previous clause,
+	// not a new clause: merge it back. A clause with its own verb
+	// ("and the leg starts", "and dispatches the engine") stands
+	// alone, so suppression stays clause-local.
+	const parts = sentence.split(/\b(?:and|but|then)\b/i);
+	const clauses = [];
+	for (const part of parts) {
+		if (clauses.length && !/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/i.test(part)) {
+			clauses[clauses.length - 1] += " and " + part;
+		} else {
+			clauses.push(part);
+		}
+	}
+	return clauses.some(clauseIsDecision);
 }
 
 function* skillFiles(dir) {
@@ -166,6 +180,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box selected a port",
 		"The box routes the engine for the port",
 		"The box routes the primary engine for the port",
+		"The box chooses a port and the leg starts",
 	]) {
 		assert.ok(
 			!BOX_TOKENS.some(({ re }) => re.test(benign)) && !isRouteDecision(benign),
@@ -180,6 +195,8 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box routes the reviewer pair",
 		"The box chooses when the leg selects the reviewer pair",
 		"The box chooses a port and ED",
+		"The box chooses the reviewer pair and dispatches the engine",
+		"The box chooses a b c d e f g h reviewer pair",
 	]) {
 		assert.ok(isRouteDecision(decision), `the sentence rule misses the decision: ${decision}`);
 	}
