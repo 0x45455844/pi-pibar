@@ -32,8 +32,18 @@ loading="$STATE_DIR/loading-$port"
 
 served() { [ -s "$state" ] && cat "$state" || true; }
 
+# A state file that EXISTS but cannot be read is an error, not "down": `served`
+# would otherwise turn the read failure into an empty id and `status` would
+# claim "not running" about an engine whose state nobody could see.
+check_state_readable() {
+  if [ -f "$state" ] && [ ! -r "$state" ]; then
+    echo "ref-ctl: state file unreadable: $state" >&2; exit 1
+  fi
+}
+
 case "$cmd" in
   status)
+    check_state_readable
     id=$(served)
     if [ -f "$loading" ] && [ -z "$id" ]; then
       echo "port   :$port  loading / not ready yet"
@@ -52,20 +62,22 @@ case "$cmd" in
     [ "${2:-}" = "--show" ] || { echo "ref-ctl: key takes --show PORT" >&2; exit 2; }
     key_port="${3:-$port}"
     [ -f "$KEYS_DIR/$key_port" ] || exit 1
-    cat "$KEYS_DIR/$key_port"
+    cat "$KEYS_DIR/$key_port" || exit 1
     exit 0 ;;
   up|restart)
-    mkdir -p "$STATE_DIR"
+    check_state_readable
+    mkdir -p "$STATE_DIR" || { echo "ref-ctl: cannot create state dir" >&2; exit 1; }
     if [ -n "$(served)" ] && [ "$cmd" = up ]; then
       echo "server already ready on :$port (up is a no-op)"; exit 0
     fi
     [ -n "${MODEL:-}" ] || { echo "ref-ctl: MODEL is not set" >&2; exit 1; }
-    printf '%s' "$MODEL" > "$state"
+    printf '%s' "$MODEL" > "$state" || { echo "ref-ctl: cannot write state" >&2; exit 1; }
     echo "started :$port serving $MODEL"; exit 0 ;;
   stop)
-    rm -f "$loading" "$state"
+    rm -f "$loading" "$state" || { echo "ref-ctl: cannot clear state" >&2; exit 1; }
     echo "stopped; port :$port is free"; exit 0 ;;
   model)
+    check_state_readable
     echo "model  $(served)"; exit 0 ;;
   *)
     echo "ref-ctl: $cmd not implemented" >&2; exit 2 ;;

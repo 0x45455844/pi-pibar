@@ -147,6 +147,33 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.2
 done
 
+# The reference tel's contract, driven directly: down -> up -> READY -> stop ->
+# down, with the vocabulary asserted (not just a `port :` line), then the
+# failure paths a state-file tel must not mask: an unreadable state file is an
+# error, a failed write is not "started", an unreadable key is not a key.
+REF_STATE="$D/ref-state" REF_KEYS_DIR="$D/ref-keys"
+mkdir -p "$REF_STATE" "$REF_KEYS_DIR"
+printf 'fakekey\n' > "$REF_KEYS_DIR/$PORT"
+OUT=$(REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" status "$PORT" 2>&1) || fail "ref-ctl status (down) exited non-zero"
+printf '%s' "$OUT" | grep -q "not running" || fail "ref-ctl status (down) did not say not running: $OUT"
+OUT=$(REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" up "$PORT" 2>&1) || fail "ref-ctl up exited non-zero"
+printf '%s' "$OUT" | grep -q "started :$PORT serving $EM_ID" || fail "ref-ctl up did not report the served id: $OUT"
+OUT=$(REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" status "$PORT" 2>&1) || fail "ref-ctl status (ready) exited non-zero"
+printf '%s' "$OUT" | grep -q "READY" || fail "ref-ctl status (ready) did not say READY: $OUT"
+printf '%s' "$OUT" | grep -q "model  $EM_ID" || fail "ref-ctl status (ready) did not name the model: $OUT"
+OUT=$(REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" stop "$PORT" 2>&1) || fail "ref-ctl stop exited non-zero"
+printf '%s' "$OUT" | grep -q "stopped; port :$PORT is free" || fail "ref-ctl stop did not report free: $OUT"
+printf 'secret\n' > "$REF_STATE/$PORT"; chmod 000 "$REF_STATE/$PORT"
+REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" status "$PORT" >/dev/null 2>&1 && fail "ref-ctl status on an unreadable state file exited 0"
+chmod 644 "$REF_STATE/$PORT"; rm -f "$REF_STATE/$PORT"
+chmod 500 "$REF_STATE"
+REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" up "$PORT" >/dev/null 2>&1 && fail "ref-ctl up on a read-only state dir exited 0"
+chmod 755 "$REF_STATE"
+chmod 000 "$REF_KEYS_DIR/$PORT"
+REF_KEYS_DIR="$REF_KEYS_DIR" "$D/ctl/ref-ctl" key --show "$PORT" >/dev/null 2>&1 && fail "ref-ctl key --show on an unreadable key file exited 0"
+chmod 644 "$REF_KEYS_DIR/$PORT"
+echo "fresh-box: ref-ctl contract ok"
+
 pibar() {
   env -i HOME="$D/home" PATH="$PATH" PI_CODING_AGENT_DIR="$D/agent" \
     PIBAR_HOME="$D/state" PIBAR_CTL="$D/ctl" PIBAR_SUBMIT=none \
@@ -166,6 +193,7 @@ printf '%s' "$OUT" | grep -q 'command not found' && fail "status printed a shell
 # two checks above (no request, no shell error) while status reported
 # no-provider — so the reference tel's answer is what this case pins.
 printf '%s' "$OUT" | grep -qE "port +:$PORT" || fail "status did not get an answer from ref-ctl"
+printf '%s' "$OUT" | grep -q "not running" || fail "status did not report the reference tel's not-running state"
 printf '%s' "$OUT" | grep -q 'no-provider' && fail "status reported an undeclared provider"
 printf '%s' "$OUT" | grep -q 'no EM family' && fail "status could not resolve the EM family"
 echo "fresh-box: status ok"
