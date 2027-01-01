@@ -112,6 +112,23 @@ function clauseIsDecision(clause) {
 	}
 	return false;
 }
+const NOUN_WORDS = new Set([
+	"route", "routes", "pair", "ed", "engine", "engines", "reviewer", "reviewers",
+	"model", "models", "leg", "legs", "port", "ports", "file", "files", "line",
+	"lines", "turn", "turns", "second", "seconds", "round", "rounds", "session",
+	"sessions", "window", "pane", "state", "log", "job", "jobs", "id", "ids",
+	"socket", "host", "path", "key", "config", "profile", "prompt", "brief",
+	"result", "record", "january", "february", "march", "april", "may", "june",
+	"july", "august", "september", "october", "november", "december",
+]);
+/** Finite verb in a clause: a main verb, or an auxiliary before a non-noun (a verb form). */
+function hasFiniteVerb(clause) {
+	if (/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/i.test(clause)) return true;
+	for (const m of clause.matchAll(/\b(is|are|was|were|be|been|being|has|have|had|does|do|did|will|would|can|could|shall|should|may|might|must)\s+(\w+)/gi)) {
+		if (!NOUN_WORDS.has(m[2].toLowerCase().replace(/[^a-z]/g, ""))) return true;
+	}
+	return false;
+}
 function isRouteDecision(sentence) {
 	if (!/(?:^|\s)box\b/i.test(sentence)) return false;
 	// Split on coordination, but a verb-less noun-phrase clause
@@ -123,9 +140,11 @@ function isRouteDecision(sentence) {
 	const clauses = [];
 	for (const part of parts) {
 		// Finite-verb boundary: a main verb, or an auxiliary governing
-		// a participle/verb ("is started", "will choose") — an
-		// auxiliary before a noun ("the May route") is not a verb.
-		if (clauses.length && !/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/i.test(part) && !/\b(is|are|was|were|be|been|being|has|have|had|does|do|did|will|would|can|could|shall|should|may|might|must)\s+\w*(?:ed|ing)\b/i.test(part) && !/\b(is|are|was|were|be|been|being|has|have|had|does|do|did|will|would|can|could|shall|should|may|might|must)\s+(?:chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/i.test(part)) {
+		// a verb form ("is started", "will open") — an auxiliary
+		// before a noun ("the May route") is not a verb. A following
+		// token counts as a verb unless it is a known noun (route
+		// object, content noun, or month name).
+		if (clauses.length && !/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/i.test(part) && !hasFiniteVerb(part)) {
 			clauses[clauses.length - 1] += " and " + part;
 		} else {
 			clauses.push(part);
@@ -185,6 +204,8 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box routes the primary engine for the port",
 		"The box chooses a port and the leg starts",
 		"The box chooses a port and the very old and experienced engine is started",
+		"The box chooses a port and the May route will open",
+		"The box chooses a port and the May route can open",
 	]) {
 		assert.ok(
 			!BOX_TOKENS.some(({ re }) => re.test(benign)) && !isRouteDecision(benign),
