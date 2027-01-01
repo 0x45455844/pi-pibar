@@ -72,28 +72,26 @@ const OTHER_UNITS = new Set([
 	"round", "rounds", "file", "files", "line", "lines", "turn", "turns",
 	"second", "seconds", "minute", "minutes", "hour", "hours", "port", "ports",
 ]);
-const BETWEEN_WORDS = new Set([
-	"new", "reviewer", "every", "each", "all", "total", "at", "most", "no", "more",
-	"than", "up", "to", "only", "maximum", "max", "limit", "top", "the", "a", "an",
-	"for", "this", "that", "branch", "in", "on", "per", "≤", "<",
-]);
 function sentenceHasCountCap(sentence) {
 	const toks = sentence.replace(/[^\w\s-]/g, " ").split(/\s+/).filter(Boolean);
 	const w = (i) => (toks[i] ?? "").toLowerCase();
-	const hasBound = toks.some((t, i) =>
-		["up", "only", "maximum", "max", "limit", "top", "≤", "<"].includes(t.toLowerCase()) ||
-		(w(i) === "at" && w(i + 1) === "most") || (w(i) === "no" && w(i + 1) === "more"));
-	if (!hasBound) return false;
-	return toks.some((t, j) => {
-		if (!/^(findings?|defects?)$/i.test(t)) return false;
-		for (let i = Math.max(0, j - 6); i <= Math.min(toks.length - 1, j + 6); i++) {
-			if (i === j || !/^\d+$/.test(toks[i]) && !NUMBER_WORDS.has(toks[i].toLowerCase())) continue;
-			if (w(i - 1) === "round" || OTHER_UNITS.has(w(i + 1))) continue; // round reference or a different unit
-			const between = toks.slice(Math.min(i, j) + 1, Math.max(i, j));
-			if (between.every((x) => BETWEEN_WORDS.has(x.toLowerCase()))) return true;
+	// A bound phrase adjacent to the number (within two tokens): the
+	// bound word governs the count, so "one spot-check" and "Only
+	// round 1 findings" — bound word far from the number — are not
+	// caps, and adjectives between number and noun ("10 critical
+	// findings") do not matter.
+	const boundNear = (i) => {
+		for (let k = Math.max(0, i - 3); k <= Math.min(toks.length - 1, i + 2); k++) { // -3: a bound pair (no more than) starts two tokens before the number
+			if (["up", "only", "maximum", "max", "limit", "top", "≤", "<"].includes(w(k))) return true;
+			if ((w(k) === "at" && w(k + 1) === "most") || (w(k) === "no" && w(k + 1) === "more")) return true;
 		}
 		return false;
-	});
+	};
+	return toks.some((t, i) =>
+		(/^\d+$/.test(t) || NUMBER_WORDS.has(t.toLowerCase())) &&
+		w(i - 1) !== "round" && !OTHER_UNITS.has(w(i + 1)) &&
+		boundNear(i) &&
+		toks.some((x, j) => j !== i && Math.abs(j - i) <= 6 && /^(findings?|defects?)$/i.test(x)));
 }
 function hasCountCap(text) {
 	return text.split(/[.!?;\n]/).some(sentenceHasCountCap);
@@ -383,6 +381,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"Return at most 10 new reviewer findings",
 		"Return findings at most 10",
 		"Return findings for this branch at most 10",
+		"Return at most 10 critical findings",
 	]) {
 		assert.ok(hasCountCap(capped), `the detector misses "${capped}"`);
 	}

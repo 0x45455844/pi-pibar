@@ -31,17 +31,17 @@ const BOX_TOKENS = [
 	{ re: /splash/i, what: "designated engine" },
 	{ re: /~\/\.pi-pkgs|\/Users\//, what: "install-path hardcode" },
 	{ re: /`delegate` tool|remote delegate/i, what: "retired remote route" },
-	// Route-policy contract: a route decision is a SELECTION verb
-	// (chooses/picks/selects/assigns/allocates/decides/determines/
-	// appoints) binding a box to a route object — route, ED, engine,
-	// reviewer, model, leg, or a qualified pair (reviewer/ED/model/leg
-	// pair; a bare "pair" is not a route object) — in either word
-	// order, plus a box-owned inventory/declaration and any
-	// designation. Operational verbs (dispatches, routes, runs,
-	// starts, stops) decide nothing and pass. This fences the residue
-	// classes the divorce removed; new shapes are review's job, not
-	// this pin's.
-	{ re: /\bbox\b[^.\n]{0,60}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints)\b[^.\n]{0,12}\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b|\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b[^.\n]{0,60}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints)\b[^.\n]{0,40}\bbox\b|\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b[^.\n]{0,30}\bbox\b[^.\n]{0,12}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints)\b/i, what: "box route-policy decision" },
+	// Route-policy contract: a closed fence for the residue
+	// classes the divorce removed — a decision verb from the
+	// closed list (chooses/picks/selects/assigns/allocates/
+	// decides/determines/appoints/nominates) binding a box to a
+	// route object (route, ED, engine, reviewer, model, leg, or a
+	// qualified pair; a bare "pair" is not a route object), in
+	// either word order, plus a box-owned inventory/declaration
+	// and any designation. This is a regression fence, not a
+	// semantic proof: route policy is a meaning, not a shape, and
+	// new phrasings are review's job, not this pin's.
+	{ re: /(?:^|\s)box\b[^.\n]{0,40}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates)\b[^.\n]{0,12}\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b|\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b[^.\n]{0,60}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates)\b[^.\n]{0,40}(?:^|\s)box\b|\b(route|reviewer pair|ED pair|model pair|leg pair|ED|engine|reviewer|model|leg)\b[^.\n]{0,30}(?:^|\s)box\b[^.\n]{0,12}\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates)\b/i, what: "box route-policy decision" },
 	{ re: /\bbox'?s? (?:agent )?(?:inventory|declaration)\b/i, what: "box-owned inventory/declaration" },
 	{ re: /\binventory\b[^.\n]{0,50}\broute\b/i, what: "inventory route policy" },
 	{ re: /\bdesignated\b/i, what: "designated-pair route policy" },
@@ -73,6 +73,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box assigns the reviewer pair",
 		"The box allocates the reviewer pair",
 		"The box assigns the model for the leg",
+		"The box nominates the reviewer pair",
 		"which route the box chooses",
 	]) {
 		assert.ok(
