@@ -1,4 +1,4 @@
 {
-  "_readme": "Schema example — copy to pibar's config home ($PIBAR_HOME/config, else ~/Library/Application Support/pibar/config) as delegate-temperature.json and edit. Flat {\"<role>\": <number>}: one OPTIONAL per-role line, the temperature that role is served at on every model it talks to; a role with no line keeps its model's card number, silently. Keys starting with _ are never role names. Mechanism and the why: ~/.pi-pkgs/pibar/docs/role-temperature.md; the guard beside this file: role-temperature.ts.",
+  "_readme": "Schema example — copy to pibar's config home ($PIBAR_HOME/config, else ~/Library/Application Support/pibar/config) as delegate-temperature.json and edit. Flat {\"<role>\": <number>}: one OPTIONAL per-role line, the temperature that role is served at on every model it talks to; a role with no line keeps its model's card number, silently. Keys starting with _ are never role names. Mechanism and the why: docs/role-temperature.md; the guard beside this file: role-temperature.ts.",
   "_example": "shape: {\"<role>\": <number>} — e.g. {\"reviewer\": 0.3}; a number in [0, 2]. The line is an illustration of the shape, not a recommendation."
 }

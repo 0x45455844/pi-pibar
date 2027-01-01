@@ -12,7 +12,7 @@
  * repetition itself.
  *
  * WHY CONSECUTIVE, NOT COUNTED-OVER-THE-RUN: measured over the 239 recorded
- * sessions on this box that made tool calls (~24k calls, longest 523 calls),
+ * recorded sessions that made tool calls (~24k calls, longest 523 calls),
  * 234 never repeated a call back-to-back, 4 reached 2, and exactly 1 reached 3 —
  * and that one was `delegate(action:"wait", runId:…)` polling, which a child
  * cannot do (no profile lists the `delegate` tool). The same call reappearing
@@ -51,8 +51,8 @@
  *
  * FAILS OPEN AND SAYS SO: no file, unparsable JSON, a role the map does not name,
  * a value that is not a usable pair of integers → no guard, and ONE line to
- * stderr, never a throw. That is the status quo, which is what this box ran with
- * until now; a broken config must not kill a run that was going to answer. The
+ * stderr, never a throw. That is the status quo without a config;
+ * a broken config must not kill a run that was going to answer. The
  * door is `tests/sd-profile-parity.test.mjs` in this repo, which refuses a
  * live profile with no usable entry and no shim, so the gap is caught at the gate
  * rather than at the next loop that runs to its deadline.
@@ -180,7 +180,7 @@ export function blockReason(
 }
 
 export type RepeatGuardOptions = {
-	/** Overridable so a suite drives a fixture map instead of this box's. */
+	/** Overridable so a suite drives a fixture map instead of the live one. */
 	mapPath?: () => string;
 	/** Overridable for the same reason; defaults to stderr. */
 	warn?: (message: string) => void;

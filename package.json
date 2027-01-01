@@ -1,8 +1,13 @@
 {
   "name": "pi-pibar",
   "version": "0.1.0",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "author": "dykzei",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0x45455844/pi-pibar.git"
+  },
+  "homepage": "https://github.com/0x45455844/pi-pibar#readme",
   "os": ["darwin"],
   "engines": {
     "node": ">=22.6"

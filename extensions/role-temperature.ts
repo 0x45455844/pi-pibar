@@ -3,7 +3,7 @@
  *
  * THE CARD OWNS THE DEFAULT. `models.json` declares `samplingParams` per MODEL —
  * the number the model's own card says — and a model is a provider fact shared by
- * everyone who points at it: this box's own human sessions, every delegate
+ * everyone who points at it: human sessions, every delegate
  * profile, and whatever the box that serves the engine decides to load next. So
  * the card's number is the authoritative default for every run, delegate
  * included. `delegate-temperature.json` holds only DELTAS: a number for a role
@@ -37,8 +37,8 @@
  *
  * WHY A REQUEST REWRITE AND NOT A CONFIG EDIT: a guard that rewrote
  * `models.json` before each launch and restored it after was measured and
- * rejected — the file is tracked so every launch dirties the tree, the lane is shared with this box's
- * own sessions, two background `start` runs race on one field with nothing to
+ * rejected — the file is tracked so every launch dirties the tree, the lane is shared with
+ * human sessions, two background `start` runs race on one field with nothing to
  * lock them, and the restore is exactly the step a killed run never executes.
  * `before_provider_request` fires after the provider built the payload and
  * replaces it when a handler returns one (`runner.js:1074-1101`), so this
@@ -47,14 +47,14 @@
  *
  * EVERY DELEGATE SHAPE, NOT ONE PROFILE. Each role gets a three-line shim
  * (`role-temperature-<role>.ts`) that binds its name to this factory, and each
- * profile's `extensions` names its own shim — on this box, pibar's
+ * profile's `extensions` names its own shim — pibar's
  * `profiles/sd.json` names the reviewer's. That is what
  * makes the map addressable from inside a child: the conductor launches the leg
  * with `--no-extensions --extension <path>` and passes NO role name in the
  * environment, so the file the profile loads is the only thing that says which
  * role this is. The
- * consequence worth knowing: the number applies to a leg on this box's own
- * engine — the role wins over the engine, which is the whole point.
+ * consequence worth knowing: the number applies to a leg on the
+ * engine it runs on — the role wins over the engine, which is the whole point.
  *
  * NOT DECLARED IN `package.json` `pi.extensions`, and that is load-bearing: pibar
  * is declared in the box's `settings.json`, so the manifest is what would put a
@@ -109,7 +109,7 @@ export function temperatureFor(map: unknown, role: string): number | undefined {
 }
 
 export type RoleTemperatureOptions = {
-	/** Overridable so a suite drives a fixture map instead of this box's. */
+	/** Overridable so a suite drives a fixture map instead of the live one. */
 	mapPath?: () => string;
 	/** Overridable for the same reason; defaults to stderr. */
 	warn?: (message: string) => void;

@@ -1,16 +1,16 @@
 <!-- budget: ≤ 120 lines / 8 KB — read whole by anyone working on the conductor.
-     At 119 / 7.3 KB → ok, one line under the cap: a new fact here is an eviction,
+     At 120 / 7.6 KB → ok, at the cap: a new fact here is an eviction,
      not a wrap, and the verb-doc ruling came in as a clause in § Commands, so a new verb
      costs a `bin/pibar` header line and no line here. Check: ~/.pi/scripts/doc-budget -->
 
 # pibar — the same-box conductor
 
 One box, one resident engine, ping-pong (schema B). The main session (SM) runs on
-**EM**, the main leg; a review needs the 27B, so pibar closes SM, stops EM, starts the
-same server on the delegate weights (**ED**), runs the leg (**SD**) in SM's window,
-brings EM back, and reopens SM in it — the parent resumed, the opening message typed
-and Entered. Two engines do not fit on 128 GB: no warm path, no overlap. Rulings and
-measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
+**EM**, the main leg; a review needs a different model, so pibar closes SM, stops EM,
+starts the same server on the delegate weights (**ED**), runs the leg (**SD**) in SM's
+window, brings EM back, and reopens SM in it — the parent resumed, the opening message
+typed and Entered. Two engines do not fit on one box: no warm path, no overlap.
+Rulings and measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
 
 **A leg is a provider/port pair, not the word `Splash`** (ruling 16; the family comes from `engines.json`). A model id cannot say which box served a round, so every round logs `provider / model id / port / pid`, and the profile's `model` field is read for NOTHING. **Boundary: scout discovers, pibar drives,
 `models.json` is policy** — ext-scout probes and registers, pibar alone issues engine verbs;
@@ -18,26 +18,27 @@ measured costs: `docs/decisions.md`; every number's command: `docs/results.tsv`.
 
 ## Install
 
-No `setup.sh` — three steps. **Requirements (macOS-only):** node ≥22.6 (`--experimental-strip-types`), python3 ≥3.11 (stdlib only), pi ≥1.0.0 (floor unprobed below the 1.12.0 this box runs), tmux, git.
+No `setup.sh` — three steps. **Requirements (macOS-only):** node ≥22.6 (`--experimental-strip-types`), python3 ≥3.11 (stdlib only), pi ≥1.0.0 (floor unprobed below 1.12.0), tmux, git.
 
-1. Clone `git@github.com:0x45455844/pi-pibar.git` to `~/.pi-pkgs/pibar`, `pi
-   install` it, or add it as a `settings.json` package entry.
+1. `pi install git:github.com/0x45455844/pi-pibar` — pi clones it under
+   `~/.pi/agent/git/` (`pi update --extensions` reconciles it); fallback: clone the https URL to `~/.pi-pkgs/pibar` + a `settings.json` entry.
    `pi.extensions` loads only `pibar-stop`/`pibar-return` globally; the SD
    leg loads everything by explicit path, never `settings.json`:
    `--no-extensions`, `profiles/sd.json`'s `extensions[]` via `--extension`
-   (`lib/profile.py`), `pibar-finish` via `--extra-extension` (emitted as
-   `--extension`), stop via `-e`, return via `-e` on chained resumes.
-2. Symlink `bin/pibar` → `~/.local/bin/pibar` (the one PATH step).
-3. Clone one `*-tel` — e.g. `git@github.com:0x45455844/splash-tel.git`, SSH
-   access to the repo — and run its `setup.sh`: it symlinks its `*-ctl` into
-   `$PIBAR_CTL` (default `~/.local/bin`) and installs the engine. Seed pibar's
-   config home (`$PIBAR_HOME/config/`, else `~/Library/Application Support/pibar/config/`)
-   from `lib/engines.json.example` and `lib/ed-menu.json.example`, and the agent
-   dir (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) from `lib/models.json.example`
-   — retargeting provider, family, ED default, `baseUrl`, model id and `apiKey`
-   (its ctl and port) at the tel you cloned.
+   (`lib/profile.py`), `pibar-finish` via `--extra-extension`, stop/return via `-e`.
+2. Symlink the install's `bin/pibar` → `~/.local/bin/pibar` (the one PATH
+   step; from `~/.pi/agent/git/.../pi-pibar/` or `~/.pi-pkgs/pibar/`).
+3. Bring a `*-ctl` implementing the `docs/engines.md` contract — a tel
+   symlinks its `*-ctl` into `$PIBAR_CTL` (default `~/.local/bin`); a
+   state-file reference tel lives at `tests/live/ref-tel/ref-ctl`. Seed
+   pibar's config home (`$PIBAR_HOME/config/`, else
+   `~/Library/Application Support/pibar/config/`) from
+   `lib/engines.json.example` + `lib/ed-menu.json.example`, and the agent dir
+   (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) from `lib/models.json.example`
+   — retargeting provider, family, ED default, `baseUrl`, model id and
+   `apiKey` (its ctl and port) at your tel.
 
-Keep `private`/`UNLICENSED`/`0.1.0` (private home packages, not published); “shippable” means `tests/live/fresh-box.sh` passes from these steps alone.
+“Shippable” means `tests/live/fresh-box.sh` passes from these steps alone.
 
 ## The exit rule is the product
 
@@ -114,7 +115,6 @@ record that the box is standing with no engine — beside `$PIBAR_HOME/tune.loca
 `npm test` — fake engines only; **the case names are the list** of what it pins. Three carry a ruling: the
 happy path walks every phase with both acceptance lines; **`kill -9` mid-swap** ends with EM on the
 main leg and SM reopened; and the comeback is pinned from both sides — a finished SD and a killed
-one both landing the parent. The live gate stops the engine a session is sitting on, so **dykzei
-runs it between SM runs** (log path in the commit message, `--help` for flags): `tests/live/census.sh
---go`, the switch census — refuses while any engine port answers, prints the measured `docs/engines.md`
-lines.
+one both landing the parent. The live gate stops the engine a session is sitting on, so run it
+between SM runs (log path in the commit message, `--help` for flags): `tests/live/census.sh --go`,
+the switch census — refuses while any engine port answers, prints the measured `docs/engines.md` lines.

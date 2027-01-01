@@ -732,7 +732,7 @@ id: r-2026-11-27-101112
 role: reviewer
 engine: ED/Splash:8100
 parent_session: 4f0a1e6c-2f0e-4a53-9b3a-7c0d3e9a1b24
-cwd: ~/.pi-pkgs/pibar
+cwd: /repo
 scope: [524320f, c2272ca]
 gate: "npm test -> 83 pass, 0 fail"
 sent_at_fill: 0.488
@@ -775,7 +775,7 @@ commits named in the front matter, and the gate ran before the send.
 ## 6. NEXT
 
 1. Fix every finding, commit the addressing, re-run the gate named in §3.
-2. Reserved to dykzei: reintegrating into main, and any cap raise.
+2. Reserved to the human: reintegrating into main, and any cap raise.
 3. Read §7 when it lands — the conductor appends the RESULT there, verbatim.
 """
 

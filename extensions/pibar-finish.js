@@ -24,7 +24,8 @@
  * column is not a control.
  *
  * Loaded by the conductor's launch line (`--extension <this file>`), never declared in
- * settings.json — the M2 box never clones pibar, and absence beats a declaration.
+ * settings.json — a box that never clones pibar still has no declaration, and
+ * absence beats a declaration.
  *
  * Env the conductor sets on the SD's command line:
  *   PIBAR_RESULT        the file to write (the request's RESULT path)

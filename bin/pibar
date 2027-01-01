@@ -5497,7 +5497,7 @@ chain_guard() { # the declared --sd-session value
   if ! rid=$("$PY" "$LIB/state.py" find-session-record "$STATE_DIR" --session "$sid"); then
     echo "pibar ask: --sd-session $sid names no session any leg stamped — the chain id" >&2
     echo "  comes from a prior record's sd.session_id via" >&2
-    echo "  python3 ~/.pi-pkgs/pibar/lib/state.py get <record> sd.session_id" >&2
+    echo "  python3 $LIB/state.py get <record> sd.session_id" >&2
     echo "  ($STATE_DIR/<request-id>.json reads the .facts view); pibar status names the" >&2
     echo "  request id, not the chain id. No state file or handoff was written." >&2
     return 1
