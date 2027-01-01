@@ -54,11 +54,24 @@ function tokenize(text) {
   const n = text.length;
   let i = 0;
   let nlBefore = false;
+  const isLineTerminator = (c) => c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
   while (i < n) {
     const ch = text[i];
-    if (/\s/.test(ch)) { if (ch === "\n" || ch === "\r") nlBefore = true; i++; continue; }
-    if (text.startsWith("//", i)) { const end = text.indexOf("\n", i); i = end === -1 ? n : end + 1; continue; }
-    if (text.startsWith("/*", i)) { const end = text.indexOf("*/", i + 2); i = end === -1 ? n : end + 2; continue; }
+    if (/\s/.test(ch)) { if (isLineTerminator(ch)) nlBefore = true; i++; continue; }
+    if (text.startsWith("//", i)) {
+      let end = i;
+      while (end < n && !isLineTerminator(text[end])) end++;
+      if (end < n) nlBefore = true; // the terminator that ends the comment
+      i = end;
+      continue;
+    }
+    if (text.startsWith("/*", i)) {
+      const end = text.indexOf("*/", i + 2);
+      const bodyEnd = end === -1 ? n : end;
+      for (let j = i + 2; j < bodyEnd; j++) if (isLineTerminator(text[j])) { nlBefore = true; break; }
+      i = end === -1 ? n : end + 2;
+      continue;
+    }
     if (ch === '"' || ch === "'" || ch === "`") {
       const quote = ch;
       i++;
@@ -79,9 +92,15 @@ function tokenize(text) {
       nlBefore = false;
       continue;
     }
-    tokens.push({ type: "punct", value: ch, nlBefore });
+    // Multi-character operators are one token: `++`/`--` must not read
+    // as two continuing `+`/`-` operators (postfix vs prefix matters).
+    const OPS = [">>>=", "...", "**=", "<<=", ">>=", "&&=", "||=", "??=",
+      "===", "!==", "++", "--", "**", "<<", ">>", ">>>", "&&", "||", "??", "?.", "=>",
+      "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="];
+    const op = OPS.find((o) => text.startsWith(o, i)); // longest first
+    if (op) { tokens.push({ type: "punct", value: op, nlBefore }); i += op.length; }
+    else { tokens.push({ type: "punct", value: ch, nlBefore }); i++; }
     nlBefore = false;
-    i++;
   }
   return tokens;
 }
@@ -118,12 +137,19 @@ function importedSpecifiers(text) {
     "return", "typeof", "instanceof", "in", "of", "new", "delete", "void",
     "yield", "await", "case", "do", "else", "extends", "catch", "finally", "throw",
   ]);
+  const valueEnding = (t) => t && (t.type === "ident" || t.type === "string"
+    || (t.type === "punct" && (t.value === "]" || t.value === ")" || t.value === "++" || t.value === "--")));
   for (let k = 0; k < tokens.length; k++) {
     if (!isIdent(k, "import") && !isIdent(k, "export")) continue;
     const prev = tokens[k - 1];
+    // A `++`/`--` is a continuation only as a prefix operator; after a
+    // value-ending token it is postfix and the statement may end.
+    const prevContinues = prev && (prev.value === "++" || prev.value === "--")
+      ? !valueEnding(tokens[k - 2])
+      : prev && CONTINUES.has(prev.value);
     const atStatement = !prev
       || (prev.type === "punct" && (prev.value === ";" || prev.value === "}"))
-      || (tokens[k].nlBefore && !CONTINUES.has(prev.value));
+      || (tokens[k].nlBefore && !prevContinues);
     if (!atStatement) continue; // not statement position
     if (isIdent(k, "import")) {
       const j = k + 1;
@@ -209,4 +235,10 @@ test("the import scan reads declarations, not mentions", () => {
   assert.deepEqual(importedSpecifiers('const x = 1\nimport def, { a } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
   assert.deepEqual(importedSpecifiers('const x = {\n  import: "./conductor-harness.mjs"\n};'), []);
   assert.deepEqual(importedSpecifiers('export * as "harness" from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('// note\nimport { y } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('/* multi\nline */ import { y } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('const x = 1 /* multi\nline */ import { y } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('value++\nimport { y } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('++value\nimport { y } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
+  assert.deepEqual(importedSpecifiers('const x = value++\nimport { y } from "./conductor-harness.mjs";'), ["./conductor-harness.mjs"]);
 });
