@@ -36,7 +36,12 @@
  * buy: a longer poll. Raising the suite's PIBAR_POLL_S to spend fewer spawn-cycles
  * made the wall LONGER (the polls are waits, not burns), and the floor under every
  * `run` case is the ~150 processes it spawns, most of them `state.py` reads — that is
- * batched-state work, not layout work. This doctrine is
+ * batched-state work, not layout work. Two tripwires keep it honest:
+ * `scripts/test.mjs` caps file parallelism at cores − 1 (a fixed 12
+ * was measured slower than uncapped, 128 s vs 105 s) —
+ * and `tests/shard-ratchet.test.mjs` caps every test file at 900 lines
+ * (current maximum 848) and pins the harness-prefix split, so a file
+ * cannot quietly regrow into the next 388 s monolith. This doctrine is
  * pibar's: another repo adopts it when its own suite feels the pain, never
  * before — pibar is the citadel, not the missionary.
  */
