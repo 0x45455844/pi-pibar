@@ -18,8 +18,9 @@
  * self-defined shorthand, never a pointer into a dead row:
  *   - the chain tests' R1/R2 — self-defined round shorthand (R2 resumes R1's
  *     session), never a row cite;
- *   - the delegate-loop skill's R1/R2/R3 (and R1-F1 finding ids) — the loop's
- *     own round shorthand, self-defined in the skill, never a row cite;
+ *   - the delegate-loop skill's R1/R2/R3 (and R1-F1..F3 finding ids, plus
+ *     R10 as the R1–R10 range end) — the loop's own round shorthand,
+ *     self-defined in the skill, never a row cite;
  *   - the census harness's SU6a — the run's own id, a results.tsv data value;
  *   - census.test's SU6a assertions — results.tsv data values, not pointers;
  *   - engines.md's pointer into results.tsv's phases — the log's index, and
@@ -43,7 +44,7 @@ const EXEMPT = new Set(["docs/results.tsv", "tests/tags.test.mjs"]);
 
 // keep-list: file -> regex of the tags allowed THERE, and nothing else.
 const KEEP = [
-  ["skills/delegate-loop/SKILL.md", /\bR[0-9]+\b/],
+  ["skills/delegate-loop/SKILL.md", /\bR[123](?:-F[123])?\b|\bR10\b/],
   ["tests/conductor-legs--chain.test.mjs", /\bR[12]\b/],
   ["tests/session-tools.test.mjs", /\bR[12]\b/],
   ["tests/census.test.mjs", /\bSU6a\b/],

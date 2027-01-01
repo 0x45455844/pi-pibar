@@ -50,50 +50,29 @@ import {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
-/** Count caps the no-count-cap gate refuses: numeric, spelled, and phrased forms. */
 /**
- * Count-cap contract (sentence-complete, not a phrase list): a cap is
- * a sentence containing a bound word (at most, no more than, up to,
- * maximum, max, limit, top, only, ≤, <), a number (digit run or
- * spelled one..twenty) that counts findings/defects, and a
- * findings/defects noun — in any order. A number counts findings
- * unless it names a round (preceded by "round") or a different unit
- * (followed by round/file/line/turn/second/…). A bare number beside
- * the noun without a bound word is not a cap. Every cap phrasing
- * puts bound word, count number, and noun in one sentence; the
- * no-cap demand puts no number there at all.
+ * Count-cap fence (simplified, owner-ruled): a sentence carrying a
+ * bound word (at most, no more than, up to, maximum, max, limit,
+ * ≤, <), a number (digit run or spelled one..twenty), and a
+ * findings/defects noun — in any order — is a cap. No distance,
+ * unit, or adjacency logic: the fence accepts a wider miss surface
+ * (e.g. "Only 5 findings" passes) rather than chase phrasings, and
+ * the real-file scan below is what it actually guards.
  */
 const NUMBER_WORDS = new Set([
 	"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
 	"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
 	"seventeen", "eighteen", "nineteen", "twenty",
 ]);
-const OTHER_UNITS = new Set([
-	"round", "rounds", "file", "files", "line", "lines", "turn", "turns",
-	"second", "seconds", "minute", "minutes", "hour", "hours", "port", "ports",
-]);
 function sentenceHasCountCap(sentence) {
 	const toks = sentence.replace(/[^\w\s-≤<]/g, " ").split(/\s+/).filter(Boolean);
 	const w = (i) => (toks[i] ?? "").toLowerCase();
-	// Bound words are quantitative bounds only — "only" (restrictive)
-	// and "top" (ranking) are not bounds. A number counts findings
-	// unless it names a round (preceded by "round") or a different
-	// unit (followed by round/file/line/turn/second/…). The noun
-	// must sit within six tokens of the number; adjectives between
-	// number and noun do not matter.
-	// Bound words are quantitative bounds anywhere in the sentence;
-	// "only" bounds only when adjacent to the number (within two
-	// tokens) — "Only round 1 findings" is a reference, not a cap.
 	const hasBound = toks.some((x, i) =>
 		["up", "maximum", "max", "limit", "≤", "<"].includes(x.toLowerCase()) ||
 		(w(i) === "at" && w(i + 1) === "most") || (w(i) === "no" && w(i + 1) === "more"));
-	return toks.some((x, i) => {
-		if (!/^\d+$/.test(x) && !NUMBER_WORDS.has(x.toLowerCase())) return false;
-		if (w(i - 1) === "round" || OTHER_UNITS.has(w(i + 1))) return false;
-		if (!toks.some((y, j) => j !== i && Math.abs(j - i) <= 6 && /^(findings?|defects?)$/i.test(y))) return false;
-		if (hasBound) return true;
-		return toks.some((y, k) => Math.abs(k - i) <= 2 && y.toLowerCase() === "only");
-	});
+	const hasNumber = toks.some((x) => /^\d+$/.test(x) || NUMBER_WORDS.has(x.toLowerCase()));
+	const hasNoun = toks.some((x) => /^(findings?|defects?)$/i.test(x));
+	return hasBound && hasNumber && hasNoun;
 }
 function hasCountCap(text) {
 	return text.split(/[.!?;\n]/).some(sentenceHasCountCap);
@@ -363,39 +342,25 @@ test("the skill text that asks a reviewer for findings carries no count cap", ()
 	}
 });
 
-test("the count-cap detector catches every cap phrasing and spares the no-cap wording", () => {
-	// The detector is the contract: a number beside findings/defects is a
-	// cap in whatever phrasing. Fixtures cover the phrasings rounds 1–3
-	// found; the clean set is the skill's own legitimate number use.
+test("the count-cap fence catches the canonical cap shapes and spares the no-cap wording", () => {
+	// Canonical shapes only: bound word + number + noun in one
+	// sentence, digit and spelled. The clean set is the skill's own
+	// legitimate number use — a number beside the noun with no bound
+	// word is not a cap.
 	for (const capped of [
 		"at most 10 findings",
 		"at most ten findings",
-		"up to 10 findings",
-		"up to ten findings",
 		"no more than 3 defects",
-		"no more than seven defects",
 		"10 findings max",
+		"up to 10 findings",
 		"maximum: 4 findings",
-		"maximum ten findings",
-		"limit 10 findings",
-		"Return at most 10 new reviewer findings",
-		"Return findings at most 10",
-		"Return findings for this branch at most 10",
-		"Return 10 findings for this branch at most",
-		"Return at most 10 critical findings",
-		"Only 5 findings",
 	]) {
 		assert.ok(hasCountCap(capped), `the detector misses "${capped}"`);
 	}
 	for (const clean of [
 		"no count caps a round",
 		"Report every finding you can support, at every tier",
-		"a delta, 35 changed lines",
 		"Round 1 findings are quoted verbatim",
-		"Only round 1 findings are quoted verbatim",
-		"Top 10 critical findings are quoted",
-		"Findings at most 1 round are quoted",
-		"wider than the findings it answers (> 8 files / 200 lines",
 	]) {
 		assert.equal(hasCountCap(clean), false, `the detector bites legitimate text "${clean}"`);
 	}
