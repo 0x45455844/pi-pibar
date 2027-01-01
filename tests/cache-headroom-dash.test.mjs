@@ -16,7 +16,7 @@ import dash, { parseHygiene, statusLine, isWarn, resolveEngine, enginesPath }
   from "../extensions/cache-headroom.ts";
 
 // A hygiene report verbatim in shape, with the headroom line's numbers as the variable.
-const report = (usedG, quotaG) => `HELD       f55b0a26e1d86e16ad37418694d11a64  ${usedG}G unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL     KV pages of 800 KiB and states of 33 MiB   /Logs/splash/serve-8100.log:119357  pid 97714 (splash)
+const report = (usedG, quotaG) => `HELD       f55b0a26e1d86e16ad37418694d11a64  ${usedG}G some/model   KV pages of 800 KiB and states of 33 MiB   /x/serve-8100.log:1  pid 1 (splash)
 headroom  quota ${quotaG}G  used ${usedG}G  free ${(quotaG - usedG).toFixed(1)}G  volume 522G free
 context   19 generations named in the serve logs; 18 no longer on disk
 attribution: serve-log only — engine version and KV format per run are not logged; the fingerprint is inferred, the directory hash is closed
@@ -56,33 +56,33 @@ test("the session guard: the session's own engine resolves to family splash, and
   try {
     writeFileSync(join(dir, "engines.json"), JSON.stringify({
       engines: {
-        Splash: { family: "splash", tier: 3 },
-        Kapitsa: { family: "kapi", tier: 1, model_tiers: { "qwen3.8-27b-ud-q6": 3 } },
+        Alpha: { family: "splash", tier: 3 },
+        Beta: { family: "other", tier: 1, model_tiers: { "beta-model-2": 3 } },
       },
     }));
-    // A Splash session's engine IS the splash engine: the dash speaks for it.
+    // An Alpha session's engine IS the splash-family engine: the dash speaks for it.
     assert.deepEqual(
-      resolveEngine(join(dir, "engines.json"), "Splash", "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL"),
+      resolveEngine(join(dir, "engines.json"), "Alpha", "alpha-model"),
       { family: "splash", tier: 3 });
 
-    // A Kapitsa session resolves to kapitsa's engine — provider-level family, and the
+    // A Beta session resolves to Beta's engine — provider-level family, and the
     // pair's tier answers through model_tiers when the model is declared there.
-    assert.deepEqual(resolveEngine(join(dir, "engines.json"), "Kapitsa", "nemotron-3.5-super-vl"), { family: "kapi", tier: 1 });
-    assert.equal(resolveEngine(join(dir, "engines.json"), "Kapitsa", "qwen3.8-27b-ud-q6").tier, 3);
+    assert.deepEqual(resolveEngine(join(dir, "engines.json"), "Beta", "beta-model"), { family: "other", tier: 1 });
+    assert.equal(resolveEngine(join(dir, "engines.json"), "Beta", "beta-model-2").tier, 3);
 
     // A provider the declarations do not name, or no provider at all: silence, never
     // a guess.
-    assert.equal(resolveEngine(join(dir, "engines.json"), "MTPLX", "single-model"), null);
+    assert.equal(resolveEngine(join(dir, "engines.json"), "Gamma", "single-model"), null);
     assert.equal(resolveEngine(join(dir, "engines.json"), undefined), null);
 
     // A row without a numeric tier is a row the box's own resolver refuses.
-    writeFileSync(join(dir, "engines.json"), JSON.stringify({ engines: { Splash: { family: "splash" } } }));
-    assert.equal(resolveEngine(join(dir, "engines.json"), "Splash"), null);
+    writeFileSync(join(dir, "engines.json"), JSON.stringify({ engines: { Alpha: { family: "splash" } } }));
+    assert.equal(resolveEngine(join(dir, "engines.json"), "Alpha"), null);
 
     // Missing or broken declarations answer null, never throw.
     rmSync(join(dir, "engines.json"));
-    assert.equal(resolveEngine(join(dir, "engines.json"), "Splash"), null);
-    assert.equal(resolveEngine(join(dir, "nowhere.json"), "Splash"), null);
+    assert.equal(resolveEngine(join(dir, "engines.json"), "Alpha"), null);
+    assert.equal(resolveEngine(join(dir, "nowhere.json"), "Alpha"), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -111,10 +111,10 @@ test("enginesPath follows the pibar declaration home, never the agent dir", () =
     const dir = mkdtempSync(join(tmpdir(), "cache-dash-custom-"));
     try {
       writeFileSync(join(dir, "custom-capabilities.json"), JSON.stringify({
-        engines: { Splash: { family: "splash", tier: 3 } },
+        engines: { Alpha: { family: "splash", tier: 3 } },
       }));
       process.env.PIBAR_ENGINES_JSON = join(dir, "custom-capabilities.json");
-      assert.deepEqual(resolveEngine(enginesPath(), "Splash"), { family: "splash", tier: 3 });
+      assert.deepEqual(resolveEngine(enginesPath(), "Alpha"), { family: "splash", tier: 3 });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -143,8 +143,8 @@ test("the extension wires session_start and model_select to the footer, and shut
   try {
     writeFileSync(join(dir, "engines.json"), JSON.stringify({
       engines: {
-        Splash: { family: "splash", tier: 3 },
-        Kapitsa: { family: "kapi", tier: 1 },
+        Alpha: { family: "splash", tier: 3 },
+        Beta: { family: "other", tier: 1 },
       },
     }));
     const ctxFor = (provider, id) => ({
@@ -159,20 +159,20 @@ test("the extension wires session_start and model_select to the footer, and shut
     process.env.PIBAR_ENGINES_JSON = join(dir, "engines.json");
     process.env.PATH = `${bin}:${process.env.PATH}`;
     try {
-      // A Kapitsa session: no setStatus call at all, and no interval to leak — the
+      // A Beta session: no setStatus call at all, and no interval to leak — the
       // dash has nothing to say about another engine's cache.
-      await handlers.session_start({}, ctxFor("Kapitsa", "nemotron-3.5-super-vl"));
-      assert.deepEqual(statuses, [], "a Kapitsa session gets no footer line");
+      await handlers.session_start({}, ctxFor("Beta", "beta-model"));
+      assert.deepEqual(statuses, [], "a Beta session gets no footer line");
 
-      // The session switches to the splash engine: the footer appears, from the
-      // fixture's numbers.
-      const splash = { provider: "Splash", id: "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL" };
-      await handlers.model_select({ model: splash }, ctxFor(splash.provider, splash.id));
+      // The session switches to the splash-family engine: the footer appears, from
+      // the fixture's numbers.
+      const alpha = { provider: "Alpha", id: "alpha-model" };
+      await handlers.model_select({ model: alpha }, ctxFor(alpha.provider, alpha.id));
       assert.deepEqual(statuses, [["cache-headroom", "cache 49/192G ok"]]);
 
       // And back: the stale number is cleared, not kept.
-      await handlers.model_select({ model: { provider: "Kapitsa", id: "nemotron-3.5-super-vl" } },
-        ctxFor("Kapitsa", "nemotron-3.5-super-vl"));
+      await handlers.model_select({ model: { provider: "Beta", id: "beta-model" } },
+        ctxFor("Beta", "beta-model"));
       assert.deepEqual(statuses.at(-1), ["cache-headroom", undefined]);
 
       await handlers.session_shutdown({});
