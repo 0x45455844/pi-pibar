@@ -42,7 +42,8 @@ served() {
   if [ -f "$state" ] && [ ! -r "$state" ]; then
     echo "ref-ctl: state file unreadable: $state" >&2; return 1
   fi
-  [ -s "$state" ] && cat "$state" || true
+  if [ -s "$state" ]; then cat "$state" || return 1; fi
+  return 0
 }
 
 case "$cmd" in

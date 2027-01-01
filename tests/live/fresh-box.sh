@@ -169,9 +169,24 @@ printf '%s' "$OUT" | grep -q "not running" || fail "ref-ctl status (post-stop) d
 mkdir "$REF_STATE/$PORT"
 REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" stop "$PORT" >/dev/null 2>&1 && fail "ref-ctl stop with a directory state path exited 0"
 rmdir "$REF_STATE/$PORT"
-printf 'secret\n' > "$REF_STATE/$PORT"; chmod 000 "$REF_STATE/$PORT"
+mkdir "$REF_STATE/$PORT"
+REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" status "$PORT" >/dev/null 2>&1 && fail "ref-ctl status on a directory state path exited 0"
+REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" model "$PORT" >/dev/null 2>&1 && fail "ref-ctl model on a directory state path exited 0"
+rmdir "$REF_STATE/$PORT"
+# A `cat` that always fails, shadowing the real one: the readability guards
+# pass (the file is readable), so only propagating cat's status can fail these.
+mkdir -p "$D/fake-bin"
+printf '#!/bin/sh\nexit 1\n' > "$D/fake-bin/cat"; chmod +x "$D/fake-bin/cat"
+printf 'secret\n' > "$REF_STATE/$PORT"; chmod 644 "$REF_STATE/$PORT"
+PATH="$D/fake-bin:$PATH" REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" status "$PORT" >/dev/null 2>&1 && fail "ref-ctl status with a failing cat exited 0"
+PATH="$D/fake-bin:$PATH" REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" model "$PORT" >/dev/null 2>&1 && fail "ref-ctl model with a failing cat exited 0"
+PATH="$D/fake-bin:$PATH" REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" up "$PORT" >/dev/null 2>&1 && fail "ref-ctl up with a failing cat exited 0"
+chmod 000 "$REF_STATE/$PORT"
 REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" status "$PORT" >/dev/null 2>&1 && fail "ref-ctl status on an unreadable state file exited 0"
 REF_STATE="$REF_STATE" "$D/ctl/ref-ctl" model "$PORT" >/dev/null 2>&1 && fail "ref-ctl model on an unreadable state file exited 0"
+# Write-only (mode 222): the read fails but the write would succeed, so only
+# the read guard — not a failed write — can make up/restart exit nonzero.
+chmod 222 "$REF_STATE/$PORT"
 REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" up "$PORT" >/dev/null 2>&1 && fail "ref-ctl up on an unreadable state file exited 0"
 REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" restart "$PORT" >/dev/null 2>&1 && fail "ref-ctl restart on an unreadable state file exited 0"
 chmod 644 "$REF_STATE/$PORT"; rm -f "$REF_STATE/$PORT"
