@@ -1,0 +1,72 @@
+#!/bin/sh
+# ref-ctl — the reference tel: a minimal `<family>-ctl` implementing the public
+# ctl contract pibar reads, with no engine behind it. It exists so a fresh box
+# can be drilled end to end (tests/live/fresh-box.sh) with no private *-tel
+# repo and no box state: the state file IS the engine.
+#
+# The contract (docs/engines.md, bin/pibar's engine_state):
+#   status [PORT]     `port   :PORT  READY` (plus `model`/`pid`/`since` lines),
+#                     `port   :PORT  loading / not ready yet`, or
+#                     `port :PORT  not running (no listener, no live pid file)`
+#                     — the three-word vocabulary every family's ctl prints.
+#   key --show PORT   print the port's key; exit 1 (print nothing) when there is
+#                     no key file — never generate one here.
+#   up [PORT]         serve $MODEL (exit 1 if unset and nothing is served);
+#                     a no-op when already serving.
+#   stop [PORT]       clear the served state: `stopped; port :PORT is free`.
+#   restart [PORT]    start again.
+#   model [PORT]      `model  <id>` for the served id (empty when down).
+# Unknown verbs exit 2. A real tel replaces the state file with a server; the
+# verbs, words and exit codes are the contract it must keep.
+#
+# Layout: served state at $REF_STATE/<port> (default ~/.local/state/ref);
+# keys at $REF_KEYS_DIR/<port> (default
+# ~/Library/Application Support/Ref/api-keys) — the per-family api-keys layout
+# every tel on this box uses, with the family name substituted.
+set -u
+cmd="${1:-status}"; port="${2:-8100}"
+STATE_DIR="${REF_STATE:-$HOME/.local/state/ref}"
+KEYS_DIR="${REF_KEYS_DIR:-$HOME/Library/Application Support/Ref/api-keys}"
+state="$STATE_DIR/$port"
+loading="$STATE_DIR/loading-$port"
+
+served() { [ -s "$state" ] && cat "$state" || true; }
+
+case "$cmd" in
+  status)
+    id=$(served)
+    if [ -f "$loading" ] && [ -z "$id" ]; then
+      echo "port   :$port  loading / not ready yet"
+      exit 0
+    fi
+    if [ -n "$id" ]; then
+      echo "port   :$port  READY"
+      echo "model  $id"
+      echo "pid    ${REF_SERVE_PID:-777}"
+      echo "since  whenever"
+    else
+      echo "port :$port  not running (no listener, no live pid file)"
+    fi
+    exit 0 ;;
+  key)
+    [ "${2:-}" = "--show" ] || { echo "ref-ctl: key takes --show PORT" >&2; exit 2; }
+    key_port="${3:-$port}"
+    [ -f "$KEYS_DIR/$key_port" ] || exit 1
+    cat "$KEYS_DIR/$key_port"
+    exit 0 ;;
+  up|restart)
+    mkdir -p "$STATE_DIR"
+    if [ -n "$(served)" ] && [ "$cmd" = up ]; then
+      echo "server already ready on :$port (up is a no-op)"; exit 0
+    fi
+    [ -n "${MODEL:-}" ] || { echo "ref-ctl: MODEL is not set" >&2; exit 1; }
+    printf '%s' "$MODEL" > "$state"
+    echo "started :$port serving $MODEL"; exit 0 ;;
+  stop)
+    rm -f "$loading" "$state"
+    echo "stopped; port :$port is free"; exit 0 ;;
+  model)
+    echo "model  $(served)"; exit 0 ;;
+  *)
+    echo "ref-ctl: $cmd not implemented" >&2; exit 2 ;;
+esac
