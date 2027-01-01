@@ -122,7 +122,10 @@ function isRouteDecision(sentence) {
 	const parts = sentence.split(/\b(?:and|but|then)\b/i);
 	const clauses = [];
 	for (const part of parts) {
-		if (clauses.length && !/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers|is|are|was|were|be|been|being|has|have|had|does|do|did|will|would|can|could|shall|should|may|might|must)\b/i.test(part)) {
+		// Finite-verb boundary: a main verb, or an auxiliary governing
+		// a participle/verb ("is started", "will choose") — an
+		// auxiliary before a noun ("the May route") is not a verb.
+		if (clauses.length && !/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/i.test(part) && !/\b(is|are|was|were|be|been|being|has|have|had|does|do|did|will|would|can|could|shall|should|may|might|must)\s+\w*(?:ed|ing)\b/i.test(part) && !/\b(is|are|was|were|be|been|being|has|have|had|does|do|did|will|would|can|could|shall|should|may|might|must)\s+(?:chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/i.test(part)) {
 			clauses[clauses.length - 1] += " and " + part;
 		} else {
 			clauses.push(part);
@@ -198,6 +201,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box chooses a port and ED",
 		"The box chooses the reviewer pair and dispatches the engine",
 		"The box chooses a b c d e f g h reviewer pair",
+		"The box chooses a port and the May route",
 	]) {
 		assert.ok(isRouteDecision(decision), `the sentence rule misses the decision: ${decision}`);
 	}
