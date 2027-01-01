@@ -190,6 +190,12 @@ chmod 222 "$REF_STATE/$PORT"
 REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" up "$PORT" >/dev/null 2>&1 && fail "ref-ctl up on an unreadable state file exited 0"
 REF_STATE="$REF_STATE" MODEL="$EM_ID" "$D/ctl/ref-ctl" restart "$PORT" >/dev/null 2>&1 && fail "ref-ctl restart on an unreadable state file exited 0"
 chmod 644 "$REF_STATE/$PORT"; rm -f "$REF_STATE/$PORT"
+# A missing parent is genuinely down: the parent guards must reject an
+# existing, unsearchable dir without turning an absent one into an error.
+OUT=$(REF_STATE="$D/ref-state-absent" "$D/ctl/ref-ctl" status "$PORT" 2>&1) || fail "ref-ctl status with a missing state dir exited non-zero"
+printf '%s' "$OUT" | grep -q "not running" || fail "ref-ctl status with a missing state dir did not say not running: $OUT"
+OUT=$(REF_STATE="$D/ref-state-absent" "$D/ctl/ref-ctl" model "$PORT" 2>&1) || fail "ref-ctl model with a missing state dir exited non-zero"
+printf '%s' "$OUT" | grep -qx "model  " || fail "ref-ctl model with a missing state dir did not print an empty model: $OUT"
 # An inaccessible parent hides a served state file just as surely as an
 # unreadable file: `[ -e ]` fails, so without a parent check status would
 # claim "not running" and model an empty id about a live engine.
