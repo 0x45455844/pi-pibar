@@ -81,14 +81,19 @@ function sentenceHasCountCap(sentence) {
 	// unit (followed by round/file/line/turn/second/…). The noun
 	// must sit within six tokens of the number; adjectives between
 	// number and noun do not matter.
+	// Bound words are quantitative bounds anywhere in the sentence;
+	// "only" bounds only when adjacent to the number (within two
+	// tokens) — "Only round 1 findings" is a reference, not a cap.
 	const hasBound = toks.some((x, i) =>
 		["up", "maximum", "max", "limit", "≤", "<"].includes(x.toLowerCase()) ||
 		(w(i) === "at" && w(i + 1) === "most") || (w(i) === "no" && w(i + 1) === "more"));
-	if (!hasBound) return false;
-	return toks.some((x, i) =>
-		(/^\d+$/.test(x) || NUMBER_WORDS.has(x.toLowerCase())) &&
-		w(i - 1) !== "round" && !OTHER_UNITS.has(w(i + 1)) &&
-		toks.some((y, j) => j !== i && Math.abs(j - i) <= 6 && /^(findings?|defects?)$/i.test(y)));
+	return toks.some((x, i) => {
+		if (!/^\d+$/.test(x) && !NUMBER_WORDS.has(x.toLowerCase())) return false;
+		if (w(i - 1) === "round" || OTHER_UNITS.has(w(i + 1))) return false;
+		if (!toks.some((y, j) => j !== i && Math.abs(j - i) <= 6 && /^(findings?|defects?)$/i.test(y))) return false;
+		if (hasBound) return true;
+		return toks.some((y, k) => Math.abs(k - i) <= 2 && y.toLowerCase() === "only");
+	});
 }
 function hasCountCap(text) {
 	return text.split(/[.!?;\n]/).some(sentenceHasCountCap);
@@ -378,6 +383,7 @@ test("the count-cap detector catches every cap phrasing and spares the no-cap wo
 		"Return findings for this branch at most 10",
 		"Return 10 findings for this branch at most",
 		"Return at most 10 critical findings",
+		"Only 5 findings",
 	]) {
 		assert.ok(hasCountCap(capped), `the detector misses "${capped}"`);
 	}
