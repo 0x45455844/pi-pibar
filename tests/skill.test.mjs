@@ -55,6 +55,8 @@ const NUMBER_WORD = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|
 const COUNT_CAPS = [
 	new RegExp(`at most ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
 	new RegExp(`no more than ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
+	new RegExp(`up to ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
+	new RegExp(`only ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
 	/top \d+ findings/i,
 	/[≤<]=? ?\d+ findings/i,
 	/stop when \w+ ?findings are supported/i,
@@ -335,6 +337,9 @@ test("the count-cap patterns catch numeric caps and spare the no-cap wording", (
 	for (const capped of [
 		"at most 10 findings",
 		"at most ten findings",
+		"up to 10 findings",
+		"up to ten findings",
+		"only 5 findings",
 		"no more than 3 defects",
 		"no more than seven defects",
 		"top 5 findings",

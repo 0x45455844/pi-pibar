@@ -31,9 +31,10 @@ const BOX_TOKENS = [
 	{ re: /splash/i, what: "designated engine" },
 	{ re: /~\/\.pi-pkgs|\/Users\//, what: "install-path hardcode" },
 	{ re: /`delegate` tool|remote delegate/i, what: "retired remote route" },
-	{ re: /\binventory\b/i, what: "box-inventory route policy" },
+	{ re: /\binventory\b[^.\n]{0,40}\broute\b|\broute\b[^.\n]{0,40}\binventory\b/i, what: "box-inventory route policy" },
 	{ re: /\bbox'?s? declaration\b/i, what: "box-declaration route policy" },
 	{ re: /\bdesignated\b/i, what: "designated-pair route policy" },
+	{ re: /(?:^|\s)box\b[^.\n]{0,80}\broute\b/i, what: "route-policy decision" },
 ];
 
 function* skillFiles(dir) {
@@ -56,6 +57,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"the box's agent inventory states which route runs by default",
 		"pibar resolves the ED from the box's declaration",
 		"where the box's designated reviewer pair sits below it",
+		"The box chooses which route runs by default",
 	]) {
 		assert.ok(
 			BOX_TOKENS.some(({ re }) => re.test(residue)),
@@ -66,6 +68,16 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		!BOX_TOKENS.some(({ re }) => re.test("python3 <pibar-install>/lib/state.py get <record> sd.session_id")),
 		"a token bites the decoupled <pibar-install> form",
 	);
+	for (const benign of [
+		"The skill keeps an inventory of review rounds",
+		"the same-box swap is the only route this skill drives",
+		"the box stops serving the moment the run starts",
+	]) {
+		assert.ok(
+			!BOX_TOKENS.some(({ re }) => re.test(benign)),
+			`a token bites benign text: ${benign}`,
+		);
+	}
 });
 
 test("no published SKILL.md names a box, an owner, or a designated engine", () => {
