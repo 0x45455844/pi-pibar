@@ -31,6 +31,9 @@ const BOX_TOKENS = [
 	{ re: /splash/i, what: "designated engine" },
 	{ re: /~\/\.pi-pkgs|\/Users\//, what: "install-path hardcode" },
 	{ re: /`delegate` tool|remote delegate/i, what: "retired remote route" },
+	{ re: /\binventory\b/i, what: "box-inventory route policy" },
+	{ re: /\bbox'?s? declaration\b/i, what: "box-declaration route policy" },
+	{ re: /\bdesignated\b/i, what: "designated-pair route policy" },
 ];
 
 function* skillFiles(dir) {
@@ -50,6 +53,9 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"python3 ~/.pi-pkgs/pibar/lib/state.py get <record> sd.session_id",
 		"Remote — the `delegate` tool (different box)",
 		"/Users/dykzei/.pi-pkgs/pibar/lib/state.py",
+		"the box's agent inventory states which route runs by default",
+		"pibar resolves the ED from the box's declaration",
+		"where the box's designated reviewer pair sits below it",
 	]) {
 		assert.ok(
 			BOX_TOKENS.some(({ re }) => re.test(residue)),

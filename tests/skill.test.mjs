@@ -51,9 +51,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 /** Count caps the no-count-cap gate refuses: numeric, spelled, and phrased forms. */
+const NUMBER_WORD = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|\\d+)";
 const COUNT_CAPS = [
-	/at most (?:three|two|four|five|\d+) (?:new )?(?:findings|defects)/i,
-	/no more than \d+ (?:new )?(?:findings|defects)/i,
+	new RegExp(`at most ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
+	new RegExp(`no more than ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
 	/top \d+ findings/i,
 	/[≤<]=? ?\d+ findings/i,
 	/stop when \w+ ?findings are supported/i,
@@ -333,7 +334,9 @@ test("the count-cap patterns catch numeric caps and spare the no-cap wording", (
 	// bite on the skill's own no-cap demand.
 	for (const capped of [
 		"at most 10 findings",
+		"at most ten findings",
 		"no more than 3 defects",
+		"no more than seven defects",
 		"top 5 findings",
 		"10 findings max",
 		"maximum: 4 findings",

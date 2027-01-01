@@ -4,8 +4,8 @@ description: Multi-round reviews on a branch — commit, review the commit, comm
 ---
 
 <!-- budget: ≤ 400 lines / 32 KB — a skill: loaded whole into any session that reviews.
-     At 348 / 20.7 KB → ok (last in: the pibar consolidation — remote route
-     divorced, chain-id decoupled from any install path, skill moved into
+     At 348 / 20.7 KB → ok (last in: the pibar consolidation — one route
+     only, chain-id decoupled from any install path, skill moved into
      pibar. Before that: the ceiling brief item, the over-broad
      contract, and the fix-by-expansion trip-wire — A3 R1–R10, ten rounds on
      one parser widening per fix. Before that: the chain step in the Same-box launch
@@ -86,7 +86,7 @@ than with the branch — see § The ledger for the trigger.
 
 Approval gates the **reintegration**, never the temp-branch commit — and never a round:
 steps 1–8 are the launching session's own work, run autonomously until a round returns no
-findings (§ The route). Reintegrate with
+findings (§ The brief, and the route to launch it). Reintegrate with
 `git rebase` then `git merge --ff-only`: no squash, so what lands is the work the round
 read. Say the guarantee precisely, though — a rebase rewrites **both** the shas and the
 trees, because the landed tree carries main's new content and not only yours.
@@ -260,8 +260,8 @@ the reintegration, step 9.
   exit path. **The one comeback is the parent**: every leg ends with the session that
   wrote the task resumed on its cache — pibar types the bare resume line and injects
   the RESULT message about three seconds in; the fresh-session arm that once opened a
-  second reading of the RESULT is retired. pibar resolves the ED from the box's
-  declaration, so a review call needs no provider/model flags — `--ed-provider` /
+  second reading of the RESULT is retired. pibar resolves the ED from the
+  declarations, so a review call needs no provider/model flags — `--ed-provider` /
   `--ed-model` override per call; any tier whose family ships a ctl is a valid ED.
   The cache NAMES the return, it does not gate: an EM at tier 3 is named warm, a
   lower tier named cold — the ask proceeds either way, and the warm-return gate
