@@ -30,21 +30,24 @@ KEYS_DIR="${REF_KEYS_DIR:-$HOME/Library/Application Support/Ref/api-keys}"
 state="$STATE_DIR/$port"
 loading="$STATE_DIR/loading-$port"
 
-served() { [ -s "$state" ] && cat "$state" || true; }
-
-# A state file that EXISTS but cannot be read is an error, not "down": `served`
-# would otherwise turn the read failure into an empty id and `status` would
-# claim "not running" about an engine whose state nobody could see.
-check_state_readable() {
-  if [ -f "$state" ] && [ ! -r "$state" ]; then
-    echo "ref-ctl: state file unreadable: $state" >&2; exit 1
+# The ONE read of the state file, and its errors are not "down": a state path
+# that is not a regular file, or a file nobody can read, is an error — `status`
+# must not claim "not running" about an engine whose state nobody could see.
+# Callers check the substitution's exit status (`|| exit 1`): in a $() the
+# failure kills only the subshell, so an unchecked call reads as an empty id.
+served() {
+  if [ -e "$state" ] && [ ! -f "$state" ]; then
+    echo "ref-ctl: state path is not a file: $state" >&2; return 1
   fi
+  if [ -f "$state" ] && [ ! -r "$state" ]; then
+    echo "ref-ctl: state file unreadable: $state" >&2; return 1
+  fi
+  [ -s "$state" ] && cat "$state" || true
 }
 
 case "$cmd" in
   status)
-    check_state_readable
-    id=$(served)
+    id=$(served) || exit 1
     if [ -f "$loading" ] && [ -z "$id" ]; then
       echo "port   :$port  loading / not ready yet"
       exit 0
@@ -65,9 +68,9 @@ case "$cmd" in
     cat "$KEYS_DIR/$key_port" || exit 1
     exit 0 ;;
   up|restart)
-    check_state_readable
+    cur=$(served) || exit 1
     mkdir -p "$STATE_DIR" || { echo "ref-ctl: cannot create state dir" >&2; exit 1; }
-    if [ -n "$(served)" ] && [ "$cmd" = up ]; then
+    if [ -n "$cur" ] && [ "$cmd" = up ]; then
       echo "server already ready on :$port (up is a no-op)"; exit 0
     fi
     [ -n "${MODEL:-}" ] || { echo "ref-ctl: MODEL is not set" >&2; exit 1; }
@@ -77,8 +80,8 @@ case "$cmd" in
     rm -f "$loading" "$state" || { echo "ref-ctl: cannot clear state" >&2; exit 1; }
     echo "stopped; port :$port is free"; exit 0 ;;
   model)
-    check_state_readable
-    echo "model  $(served)"; exit 0 ;;
+    id=$(served) || exit 1
+    echo "model  $id"; exit 0 ;;
   *)
     echo "ref-ctl: $cmd not implemented" >&2; exit 2 ;;
 esac
