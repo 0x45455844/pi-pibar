@@ -122,7 +122,7 @@ function isRouteDecision(sentence) {
 	const parts = sentence.split(/\b(?:and|but|then)\b/i);
 	const clauses = [];
 	for (const part of parts) {
-		if (clauses.length && !/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers)\b/i.test(part)) {
+		if (clauses.length && !/\b(chooses|picks|selects|assigns|allocates|decides|determines|appoints|nominates|designates|routes|dispatches|runs|starts|stops|serves|boots|loads|restores|completes|drives|checks|reads|writes|prints|reports|answers|is|are|was|were|be|been|being|has|have|had|does|do|did|will|would|can|could|shall|should|may|might|must)\b/i.test(part)) {
 			clauses[clauses.length - 1] += " and " + part;
 		} else {
 			clauses.push(part);
@@ -181,6 +181,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The box routes the engine for the port",
 		"The box routes the primary engine for the port",
 		"The box chooses a port and the leg starts",
+		"The box chooses a port and the very old and experienced engine is started",
 	]) {
 		assert.ok(
 			!BOX_TOKENS.some(({ re }) => re.test(benign)) && !isRouteDecision(benign),
