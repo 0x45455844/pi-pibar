@@ -31,10 +31,15 @@ const BOX_TOKENS = [
 	{ re: /splash/i, what: "designated engine" },
 	{ re: /~\/\.pi-pkgs|\/Users\//, what: "install-path hardcode" },
 	{ re: /`delegate` tool|remote delegate/i, what: "retired remote route" },
-	{ re: /\binventory\b[^.\n]{0,40}\broute\b|\broute\b[^.\n]{0,40}\binventory\b/i, what: "box-inventory route policy" },
-	{ re: /\bbox'?s? declaration\b/i, what: "box-declaration route policy" },
+	// Route-policy contract (bounded, not a phrase list): a box that
+	// DECIDES (chooses/picks/selects/decides/determines) anything, a box
+	// that owns an inventory or a declaration, or any designation — the
+	// skill states mechanisms and pibar resolves the rest. Benign box
+	// prose ("the box stops", "same-box swap") carries no decision verb
+	// and no inventory/declaration, so it passes.
+	{ re: /\b(?:box|inventory|declaration)\b[^.\n]{0,60}\b(chooses|picks|selects|decides|determines)\b|\b(chooses|picks|selects|decides|determines)\b[^.\n]{0,60}\b(?:box|inventory|declaration)\b/i, what: "box route-policy decision" },
+	{ re: /\bbox'?s? (?:agent )?(?:inventory|declaration)\b/i, what: "box-owned inventory/declaration" },
 	{ re: /\bdesignated\b/i, what: "designated-pair route policy" },
-	{ re: /(?:^|\s)box\b[^.\n]{0,80}\broute\b/i, what: "route-policy decision" },
 ];
 
 function* skillFiles(dir) {
@@ -58,6 +63,8 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"pibar resolves the ED from the box's declaration",
 		"where the box's designated reviewer pair sits below it",
 		"The box chooses which route runs by default",
+		"The box picks the reviewer pair",
+		"the box determines which ED runs",
 	]) {
 		assert.ok(
 			BOX_TOKENS.some(({ re }) => re.test(residue)),
@@ -72,6 +79,7 @@ test("the pin catches retired-route and install-path residue in fixture text", (
 		"The skill keeps an inventory of review rounds",
 		"the same-box swap is the only route this skill drives",
 		"the box stops serving the moment the run starts",
+		"The box stops when the route completes",
 	]) {
 		assert.ok(
 			!BOX_TOKENS.some(({ re }) => re.test(benign)),

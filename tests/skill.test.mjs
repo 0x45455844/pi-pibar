@@ -51,18 +51,30 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 /** Count caps the no-count-cap gate refuses: numeric, spelled, and phrased forms. */
-const NUMBER_WORD = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|\\d+)";
-const COUNT_CAPS = [
-	new RegExp(`at most ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
-	new RegExp(`no more than ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
-	new RegExp(`up to ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
-	new RegExp(`only ${NUMBER_WORD} (?:new )?(?:findings|defects)`, "i"),
-	/top \d+ findings/i,
-	/[≤<]=? ?\d+ findings/i,
-	/stop when \w+ ?findings are supported/i,
-	/\b\d+ (?:findings|defects) (?:max|maximum|cap|limit)\b/i,
-	/\bmax(?:imum)?\s*[:=]?\s*\d+ (?:findings|defects)\b/i,
-];
+/**
+ * Count-cap contract (semantic, not a phrase list): the skill states the
+ * no-cap demand in words and never counts findings. A cap is therefore
+ * any standalone number — a digit run or a spelled number one..twenty —
+ * within two words of `findings`/`defects` (singular or plural). Round
+ * ids (R1-F1), file/line counts, and the cost table carry numbers near
+ * other words and pass; every cap phrasing (at most, up to, maximum,
+ * limit, top, only, …) puts a number beside the noun and fails.
+ */
+const NUMBER_WORDS = new Set([
+	"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+	"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+	"seventeen", "eighteen", "nineteen", "twenty",
+]);
+function hasCountCap(text) {
+	const toks = text.replace(/[^\w\s-]/g, " ").split(/\s+/).filter(Boolean);
+	for (let i = 0; i < toks.length; i++) {
+		if (!/^\d+$/.test(toks[i]) && !NUMBER_WORDS.has(toks[i].toLowerCase())) continue;
+		for (const j of [i - 2, i - 1, i + 1, i + 2]) {
+			if (toks[j] && /^(findings?|defects?)$/i.test(toks[j])) return true;
+		}
+	}
+	return false;
+}
 
 /** pi's walker filters entries an ignore file matches; this reader does not, so it says so. */
 const IGNORE_FILES = [".gitignore", ".ignore", ".fdignore"];
@@ -320,20 +332,18 @@ test("the skill text that asks a reviewer for findings carries no count cap", ()
 	// its own texts.
 	for (const skill of loadSkills()) {
 		const raw = readFileSync(skill.file, "utf8");
-		for (const cap of COUNT_CAPS) {
-			assert.doesNotMatch(
-				raw,
-				cap,
-				`${relative(ROOT, skill.file)} carries a count cap (${cap.source}) — the finding a cap drops is the one the next round pays to rediscover`,
-			);
-		}
+		assert.equal(
+			hasCountCap(raw),
+			false,
+			`${relative(ROOT, skill.file)} counts findings — the finding a cap drops is the one the next round pays to rediscover`,
+		);
 	}
 });
 
-test("the count-cap patterns catch numeric caps and spare the no-cap wording", () => {
-	// Regression: "at most 10 findings" passed the old four phrasings. The
-	// patterns must bite on numeric caps in every phrasing, and must not
-	// bite on the skill's own no-cap demand.
+test("the count-cap detector catches every cap phrasing and spares the no-cap wording", () => {
+	// The detector is the contract: a number beside findings/defects is a
+	// cap in whatever phrasing. Fixtures cover the phrasings rounds 1–3
+	// found; the clean set is the skill's own legitimate number use.
 	for (const capped of [
 		"at most 10 findings",
 		"at most ten findings",
@@ -345,15 +355,19 @@ test("the count-cap patterns catch numeric caps and spare the no-cap wording", (
 		"top 5 findings",
 		"10 findings max",
 		"maximum: 4 findings",
+		"maximum ten findings",
+		"limit 10 findings",
 	]) {
-		assert.ok(COUNT_CAPS.some((re) => re.test(capped)), `no pattern catches "${capped}"`);
+		assert.ok(hasCountCap(capped), `the detector misses "${capped}"`);
 	}
 	for (const clean of [
 		"no count caps a round",
 		"Report every finding you can support, at every tier",
 		"a delta, 35 changed lines",
+		"- R1-F1 [blocker] application/jobs.py:120",
+		"wider than the findings it answers (> 8 files / 200 lines",
 	]) {
-		assert.ok(!COUNT_CAPS.some((re) => re.test(clean)), `a pattern bites legitimate text "${clean}"`);
+		assert.equal(hasCountCap(clean), false, `the detector bites legitimate text "${clean}"`);
 	}
 });
 
