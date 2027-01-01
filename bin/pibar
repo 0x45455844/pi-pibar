@@ -104,7 +104,10 @@
 #   site states which verb it resolves and what to do with the answer, never what an empty
 #   string means. `docs/engines.md` tier 0 states the contract once.
 #   There is ONE resume after the leg: the parent, BARE (`pi --session <id>`), the message
-#   riding state/return/msg.<sid> for pibar-return.js. The forward arm (a fresh session
+#   riding state/return/msg.<sid> for pibar-return.js, and the SM's thinking level at ask
+#   time (`$PI_REASONING_LEVEL`, recorded as `parent.thinking`) re-applied as `--thinking`
+#   when one was recorded — a bare resume left to the default drifts the request identity
+#   and cold-prefills the return. The forward arm (a fresh session
 #   from the handoff) and the --mode dial are RETIRED — tier 3's persistent cache holds
 #   the return warm on this box. The cache NAMES, it does not gate: an EM that declares no
 #   cache that survives the swap (not tier 3, engines.json) gets its COLD return named at
@@ -1797,21 +1800,43 @@ return_msg() {
   fi
 }
 
+# pi's thinking levels (docs/cli.md `--thinking`). Anything else is not a level
+# pi accepts, and pibar never invents one: an unset or foreign $PI_REASONING_LEVEL
+# (outside pi, or exposeSessionEnvironment off) records nothing, and the reopen
+# stays bare, leaving the level to pi's own restore.
+is_thinking_level() { case "$1" in off | minimal | low | medium | high | xhigh | max) return 0 ;; *) return 1 ;; esac; }
+# -> the SM's thinking level at ask time, or empty. pi resolves $PI_REASONING_LEVEL
+# when the command starts, so a `/thinking` switch before the ask is already in it;
+# each ask re-records it, so a level changed between rounds returns as changed.
+sm_thinking() { is_thinking_level "${PI_REASONING_LEVEL:-}" && printf '%s' "$PI_REASONING_LEVEL"; }
+
 reopen_cmd() {
-  local sid
-  # The parent's session id is the one question: which line to hand back.
-  st_multi parent.session_id || return 1
-  sid="${ST_V[0]}"
-  # The session form is BARE. A message riding the resume line (`pi --session <id>
-  # 'msg'`) renders its history unlike the birth process's live streaming, and the cold
-  # class was exactly that — the bare resume is warm. The message rides in
-  # state/return/msg.<sid> for pibar-return.js to inject ~3 s after the resumed session
-  # starts (write_return_msg below). `--continue` has no session id to key the file on,
-  # so it keeps the message form.
-  # The message is asked only when the line will CARRY it: the bare resume keys the
-  # message on the sid and needs nothing here.
-  if [ -n "$sid" ]; then printf 'pi --session %s' "$sid"
-  else printf 'pi --continue %s' "$(q "$(return_msg)")"; fi
+  local sid thinking
+  # The parent's session id is the one question: which line to hand back. The
+  # recorded thinking level rides with it: a resume left to the default lands on
+  # a different request identity than the session's own turns, and the SSD
+  # cache chunk drifts — the return cold-prefills. `--thinking` re-applies the
+  # level the SM was asked from, whatever the default says; pi clamps it to the
+  # model's capabilities, as it does for any launch flag.
+  st_multi parent.session_id parent.thinking || return 1
+  sid="${ST_V[0]}"; thinking="${ST_V[1]}"
+  is_thinking_level "$thinking" || thinking=""
+  # The session form is BARE of a message. A message riding the resume line
+  # (`pi --session <id> 'msg'`) renders its history unlike the birth process's
+  # live streaming, and the cold class was exactly that — the bare resume is
+  # warm. The message rides in state/return/msg.<sid> for pibar-return.js to
+  # inject ~3 s after the resumed session starts (write_return_msg below).
+  # `--continue` has no session id to key the file on, so it keeps the message
+  # form. The message is asked only when the line will CARRY it: the bare
+  # resume keys the message on the sid and needs nothing here.
+  if [ -n "$sid" ]; then
+    printf 'pi --session %s' "$sid"
+    [ -n "$thinking" ] && printf ' --thinking %s' "$thinking"
+  else
+    printf 'pi --continue'
+    [ -n "$thinking" ] && printf ' --thinking %s' "$thinking"
+    printf ' %s' "$(q "$(return_msg)")"
+  fi
 }
 
 # The return message, on disk, keyed by the parent's session id. The bare resume
@@ -5138,13 +5163,18 @@ cmd_ask() {
     # and naming it here is where the log says so before the run exists.
     log "ANSWER  $result_file   # the caller reads the RESULT; no SM to resume, no line to type"
   else
-    local resume_preview
+    local resume_preview thinking_suffix=""
+    # The preview is the reopen line the record will carry: the SM's thinking
+    # level at this ask, re-applied on the return (reopen_cmd reads it back
+    # off parent.thinking, written below).
+    if [ -n "$(sm_thinking)" ]; then thinking_suffix=" --thinking $(sm_thinking)"; fi
     if [ -n "$session" ]; then
-      # The resume line is bare — the message rides state/return/msg.<sid> for
-      # pibar-return.js, injected ~3s after the resumed session starts.
-      resume_preview="pi --session $session   # the parent resumed on the main leg — the message rides state/return/msg.$session"
+      # The resume line is bare of a message — the message rides
+      # state/return/msg.<sid> for pibar-return.js, injected ~3s after the
+      # resumed session starts.
+      resume_preview="pi --session $session$thinking_suffix   # the parent resumed on the main leg — the message rides state/return/msg.$session"
     else
-      resume_preview="pi --continue"
+      resume_preview="pi --continue$thinking_suffix"
     fi
     # cwd=$PWD, not cwd=$repo: `pi --continue` opens the most recent session FOR THE
     # CURRENT DIRECTORY, and the session that dies is the one running this ask, not one
@@ -5313,6 +5343,7 @@ cmd_ask() {
     ${no_measure:+request.no_measure=1} \
     ${mrecord[@]+"${mrecord[@]}"} \
     "parent.session_id=$session" "parent.session_file=${PI_SESSION_FILE:-}" \
+    "parent.thinking=$(sm_thinking)" \
     "parent.cwd=$PWD" "parent.tmux=$(tmux_target)" "parent.tmux_id=$(tmux_target_id)" \
     "parent.tmux_boot=$(tmux_boot)" \
     "engine.em.provider=$EM_PROVIDER" "engine.em.host=$em_host" "engine.em.port=$em_port" \

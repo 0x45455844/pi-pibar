@@ -1,5 +1,5 @@
 <!-- budget: ≤ 120 lines / 6 KB — read on demand by the session whose task names it, never by every session
-     At 55 / 3.9 KB → ok. Check: ~/.pi/scripts/doc-budget -->
+     At 65 / 4.5 KB → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # The return — the one comeback, and what keeps it warm
 
@@ -17,6 +17,16 @@ sid-keyed like the stop agent) injects it ~3 s after the resumed session starts;
 the sid-less `--continue` form, which has no session id to key on, keeps the
 message form. The gate reads the injected message as the return line: the first
 request after it is the one `warm-return` answers for.
+
+**The return also re-applies the SM's thinking level.** `ask` records the level
+pi reports for the command (`$PI_REASONING_LEVEL`, re-recorded every round) as
+`parent.thinking`, and the reopen types it back as `--thinking <level>`
+(`pi --session <id> --thinking low`). A resume left to the default lands on a
+different request identity than the session's own turns — the SSD cache chunk
+drifts and the return cold-prefills — so the level the SM was asked from is
+the level it comes back at, whatever `defaultThinkingLevel` says. An ask that
+reports no (or an invalid) level records nothing and the return stays bare,
+leaving the level to pi's own restore.
 
 | | value | command |
 |---|---|---|
