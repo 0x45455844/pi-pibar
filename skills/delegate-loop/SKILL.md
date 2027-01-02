@@ -1,10 +1,10 @@
 ---
 name: delegate-loop
-description: Multi-round reviews on a branch — commit, review the commit, commit the fixes, then re-review the delta between two pinned shas. A findings ledger holds round 1's actual words, so a fresh-context reviewer judges the fix, not the parent's paraphrase. Use when a review round is due, or at close — the launching session starts the loop itself and runs it autonomously, driving pibar's same-box swap.
+description: Multi-round reviews on a branch — commit, review the commit, commit the fixes, then re-review the delta between two pinned shas. A findings ledger holds round 1's actual words, so a fresh-context reviewer judges the fix, not the parent's paraphrase. Use when a review round is due — the launching session starts the loop itself and runs it autonomously, driving pibar's same-box swap — and when deciding whether a change needs review, who reviews it, or whether reintegration is approved.
 ---
 
 <!-- budget: ≤ 400 lines / 32 KB — a skill: loaded whole into any session that reviews.
-     At 361 / 21.6 KB → ok (last in: semantic pins are fences, not proofs;
+     At 399 / 23.9 KB → ok (last in: review/delegation policy moved in from AGENTS.md; before that: semantic pins are fences, not proofs;
      two fix-by-expansion rounds stop for an owner ruling. Before that:
      the pibar consolidation — one route only, chain-id decoupled from
      any install path, skill moved into pibar. Before that: the ceiling brief item, the over-broad
@@ -57,6 +57,37 @@ was hired to escape.
 The answer is a **committed scope** and a **written ledger**. Nothing else in
 this skill is machinery.
 
+## When a review is owed
+
+**Always get changes reviewed.** Reintegration into `main` only on explicit approval
+(§ The branch is the review unit). Skip the reviewer when the change cannot be wrong
+in a way the author's own check would miss — any one clause:
+
+- **prose only** — docs, comments, log rows, prompt text: no behaviour, no code path;
+- **one file, no logic** — a rename, a pointer or path fix, formatting, a typo;
+- **the proof already ran** — a named command says it (tests, build, `pi list`),
+  or the change falsifies its own load-bearing claim (a spec whose first phase probes it).
+
+Name the clause in one line when committing — secret, permission, deletion:
+always reviewed at any size. Verify the gate before the first commit.
+
+## Who reviews
+
+**Nothing ranks the roles — they do not compete.** Each role's purpose sits in
+its own `profiles/sd.json` description.
+
+**Who authors decides who reviews.** Independence requires a fresh model, via
+the **pibar restart path** (same-box `pibar ask` — a fresh SD session, not a
+child of this session). Authored by the launching session → that route;
+authored by a delegate or received from outside → inline review, no delegate
+review. Each change follows its author, not the round.
+
+Never delegate onto the engine serving this session — a background run queues
+the session's own turns. Dedicated engine down/unauthenticated → foreground or
+hand the owner the command; never name your own model to dodge a refused
+selector. One review per change, not per fix; a fix round gets a *delta*
+review (§ The delta is two shas).
+
 ## The branch is the review unit
 
 A review needs its change committed: a review of the working tree and a review
@@ -86,12 +117,16 @@ landed tree a round of its own, and there the ledger dies with THAT round rather
 than with the branch — see § The ledger for the trigger.
 
 Approval gates the **reintegration**, never the temp-branch commit — and never a round:
-steps 1–8 are the launching session's own work, run autonomously until a round returns no
-findings (§ The brief, and the route to launch it) — except the fix-by-expansion stop
-in § Trip-wires, which ends autonomy until the owner rules. Reintegrate with
-`git rebase` then `git merge --ff-only`: no squash, so what lands is the work the round
-read. Say the guarantee precisely, though — a rebase rewrites **both** the shas and the
-trees, because the landed tree carries main's new content and not only yours.
+steps 1–8 are the launching session's own work, run autonomously until a round returns no findings
+(§ The brief, and the route to launch it) — except the fix-by-expansion stop in § Trip-wires,
+which ends autonomy until the owner rules.
+
+Explicit reintegration triggers: "commit", "commit it", "push", "save this", "make a commit".
+Implementing a task ("add tests", "implement X") is not approval to reintegrate.
+
+Reintegrate with `git rebase` then `git merge --ff-only`: no squash, so what lands is
+the work the round read. Say the guarantee precisely, though — a rebase rewrites **both**
+the shas and the trees, because the landed tree carries main's new content and not only yours.
 
 **What a clean rebase preserves is the branch's own diff.** Check that, after the rebase
 and before the push:
@@ -202,11 +237,14 @@ owner>` / `follow-up → PARKED.md`.
    diff, never bare shas in the prose;
 2. the gate that already ran, command **and** result — otherwise the reviewer
    re-runs everything;
-3. the fictions already documented, so it reports what you chose rather than what
-   you forgot;
+3. the fictions already documented, and the intended behaviour change, so it
+   reports what you chose rather than what you forgot;
 4. the previous round's findings, quoted **verbatim** from the ledger;
 5. the contract: answer per id, and **every** defect the delta introduced, at every
-   tier — and where the delta changes a gate artifact (a script or probe whose job is
+   tier. **Discriminate shape, not only claims:** half the pass checks statements
+   against their source; the other asks why each piece sits where it sits — a section
+   grown past its name, content edited inside a wrong home instead of re-homed.
+   Inherited structure is damage until examined; redrawing boundaries is part of the review, not a separate task. — and where the delta changes a gate artifact (a script or probe whose job is
    to judge state, not to ship a feature), prove its case still bites: invert the
    change in the review tree, run the guarding case, demand red, and restore. A case
    that survives the inversion is a mute gate; the mute gate is a finding. The

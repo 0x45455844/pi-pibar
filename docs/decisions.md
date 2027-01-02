@@ -52,7 +52,7 @@ resident, so there is no warm path and no overlap (ruling 18).
     ruling 18.
 15. **Don't stop the box for a diff you can read in the dark.** A leg costs the swap plus the
     box dark for the whole leg, so a diff you can hold on one screen: read it and stay up. It
-    prices a SWAP, never a review: `AGENTS.md`'s threshold still decides whether a round
+    prices a SWAP, never a review: the `delegate-loop` skill's threshold still decides whether a round
     happens, so a small diff that moves a secret is reviewed inline.
 
 16. **A leg is a provider/port pair, not the word `Splash`.** EM and ED are each resolved from

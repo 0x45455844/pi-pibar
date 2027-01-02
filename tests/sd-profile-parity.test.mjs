@@ -125,6 +125,7 @@ test("the prompt file exists and carries the contract", () => {
     // The death signature: a completion that is all reasoning, so the run ends with exit 0
     // and no answer.
     ["thinking-only is a failure", /internal thinking/, "the missing_terminal_answer signature"],
+    ["shape, not only claims", /discriminate shape, not only claims/i, "the reviewer discriminates shape, not only claims"],
   ];
   for (const [label, re, why] of REQUIRED) {
     assert.ok(re.test(text), `the prompt lacks its ${label} — ${why} (${file})`);

@@ -426,6 +426,38 @@ test("semantic pins are fences, and fix-by-expansion stops for an owner ruling",
 	}
 });
 
+test("the review policy lives in the skill: threshold, who reviews, triggers, shape", () => {
+	// The policy that used to sit in the home repo's global instructions now
+	// ships with the package, so a stranger installing pibar gets the ruling
+	// with the loop. Each pin is one clause of that policy; a reword past the
+	// pin is a re-ruling, not an edit.
+	const PINNED = [
+		[/When a review is owed/, "the threshold section"],
+		[/prose only/, "the prose-only skip clause"],
+		[/one file, no logic/, "the one-file skip clause"],
+		[/the proof already ran/, "the proof-already-ran skip clause"],
+		[/secret, permission, deletion:\s*always reviewed at any size/i, "the always-reviewed exception"],
+		[/Verify the gate before the first commit/, "verify the gate first"],
+		[/Who authors decides who reviews/, "author decides reviewer"],
+		[/authored by a delegate or received from outside/, "outside-authored work reviews inline"],
+		[/Never delegate onto the engine serving this session/, "never delegate onto the serving engine"],
+		[/never name your own model/, "never name your own model to dodge a refused selector"],
+		[/One review per change, not per fix/, "one review per change"],
+		[/Explicit reintegration triggers: "commit", "commit it", "push", "save this", "make a commit"/, "the reintegration trigger phrases"],
+		[/is not approval to reintegrate/, "implementing a task is not reintegration approval"],
+		[/Discriminate shape, not only claims/, "the shape pass"],
+		[/intended behaviour change/, "the brief carries the intended behaviour change"],
+	];
+	const skills = loadSkills().filter((skill) => skill.file.endsWith(join("skills", "delegate-loop", "SKILL.md")));
+	assert.equal(skills.length, 1, "expected exactly one delegate-loop SKILL.md");
+	for (const skill of skills) {
+		const flat = readFileSync(skill.file, "utf8").replace(/\s+/g, " ");
+		for (const [pin, why] of PINNED) {
+			assert.match(flat, pin, `${relative(ROOT, skill.file)}: the review policy no longer carries ${why} (${pin.source}) — restore it or re-rule it`);
+		}
+	}
+});
+
 test("no ignore file sits inside a declared skills entry", () => {
 	// pi's walker runs every entry through the `ignore` package, seeded from
 	// `.gitignore` / `.ignore` / `.fdignore` in each directory it walks (from the
