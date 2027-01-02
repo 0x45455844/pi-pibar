@@ -1,5 +1,5 @@
 <!-- budget: ≤ 225 lines / 17 KB — the vocabulary home: read whole by anyone naming, renaming,
-     or defining a pibar term. Cap = content + ~12%. At 222 / 16.9 KB
+     or defining a pibar term. Cap = content + ~12%. At 221 / 16.9 KB
      → ok. Check: ~/.pi/scripts/doc-budget -->
 
 # Glossary — pibar's words, named once
@@ -26,8 +26,7 @@ wins and the doc is stale — fix the doc, do not fork the word.
   model"). No standalone two-letter model term exists — the old `MD` is retired: it collided
   with the role terms (SM/SD/EM/ED).
 - **role** — the SD's policy (tools, prompt, thinking, extensions, deadlineMs), read from
-  this repo's `profiles/sd.json` — the conductor's own policy, never the box's config. The
-  one role shipped is `reviewer`.
+  this repo's `profiles/sd.json` — the conductor's own policy, never the box's config.
 - **main leg** — what EM serves: the box's port answering the session's own provider.
   **delegate leg** — what ED serves. `port.py --for main-leg` asks the first question with no
   verb behind it.
