@@ -241,16 +241,16 @@ owner>` / `follow-up → PARKED.md`.
    reports what you chose rather than what you forgot;
 4. the previous round's findings, quoted **verbatim** from the ledger;
 5. the contract: answer per id, and **every** defect the delta introduced, at every
-   tier. **Discriminate shape, not only claims:** half the pass checks statements
-   against their source; the other asks why each piece sits where it sits — a section
-   grown past its name, content edited inside a wrong home instead of re-homed.
-   Inherited structure is damage until examined; redrawing boundaries is part of the review, not a separate task. — and where the delta changes a gate artifact (a script or probe whose job is
+   tier — and where the delta changes a gate artifact (a script or probe whose job is
    to judge state, not to ship a feature), prove its case still bites: invert the
    change in the review tree, run the guarding case, demand red, and restore. A case
    that survives the inversion is a mute gate; the mute gate is a finding. The
    reviewer runs this, never the author's receipt — a self-reported fitness is the
-   story the fresh context was hired not to trust. A fix that answers a finding
-   by widening the surface it judges — a new parser, a broader grammar, more
+   story the fresh context was hired not to trust. **Discriminate shape, not only
+   claims:** half the pass checks statements against their source; the other asks
+   why each piece sits where it sits — a section grown past its name, content edited inside
+   a wrong home instead of re-homed. Inherited structure is damage until examined; redrawing boundaries is part of the review, not a separate task.
+   A fix that answers a finding by widening the surface it judges — a new parser, a broader grammar, more
    cases than the finding named — is itself a finding: **over-broad**. The
    reviewer flags it; the author narrows the fix or escalates the spec to the
    owner, never expands silently and calls it a fix.
