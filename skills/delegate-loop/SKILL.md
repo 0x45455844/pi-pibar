@@ -77,10 +77,9 @@ always reviewed at any size. Verify the gate before the first commit.
 its own `profiles/sd.json` description.
 
 **Who authors decides who reviews.** Independence requires a fresh model, via
-the **pibar restart path** (same-box `pibar ask` — a fresh SD session, not a
-child of this session). Authored by the launching session → that route;
-authored by a delegate or received from outside → inline review, no delegate
-review. Each change follows its author, not the round.
+the **same-box swap**. Authored by the launching session → that route; authored
+by a delegate or received from outside → inline review, no delegate review.
+Each change follows its author, not the round.
 
 Never delegate onto the engine serving this session — a background run queues
 the session's own turns. Dedicated engine down/unauthenticated → foreground or
@@ -289,8 +288,8 @@ in scope.
 round, committing the fix, and launching the delta re-review are the session's own
 actions until a round returns no findings — except the fix-by-expansion stop in
 § Trip-wires: no further review ask until the owner rules. Not the owner's keystroke, and not handed to
-him when the resident engine serves the launching session either: the restart path
-exists for exactly that case. SM closes before the leg, the leg runs in SM's window,
+him when the resident engine serves the launching session either: the same-box
+swap exists for exactly that case. SM closes before the leg, the leg runs in SM's window,
 the exit rule restores EM on every exit path, and the return reopens the session on its
 cache. What the session does NOT own is the landing — the owner's approval still gates
 the reintegration, step 9.
@@ -324,7 +323,8 @@ The same brief is read by a reviewer who shares no memory with this
 session, and the RESULT is read by this session — the RESULT is the boundary, never
 a pane's stdout.
 
-This skill drives review routes only.
+The same-box swap is the route for every delegate role pibar declares; this
+skill drives it as `reviewer`.
 
 ## Trip-wires
 
