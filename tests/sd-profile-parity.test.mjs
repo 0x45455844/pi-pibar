@@ -56,19 +56,21 @@ import { test } from "node:test";
 const REPO = resolve(import.meta.dirname, "..");
 const SD = join(REPO, "profiles", "sd.json");
 // The guard maps are pibar's declarations, not pi's: resolve them the way
-// `bin/pibar` injects them into a leg — the file seam verbatim when set, else
+// `bin/pibar` injects them into a leg — the file seam verbatim when non-empty
+// (`${DELEGATE_*_CONFIG:-…}`: an empty seam falls back, it is not used), else
 // `$PIBAR_HOME/config`, else `~/Library/Application Support/pibar/config`.
-// No agent-dir fallback: the declarations moved to the config home, and a pin
-// reading the retired home fails on a healthy box and passes on a broken one.
-const pibarConfigDir = () => {
-  const home = process.env.PIBAR_HOME?.trim();
-  return home ? join(home, "config")
-    : join(homedir(), "Library", "Application Support", "pibar", "config");
-};
-const repeatPath = () =>
-  process.env.DELEGATE_REPEAT_CONFIG || join(pibarConfigDir(), "delegate-repeat.json");
-const temperaturePath = () =>
-  process.env.DELEGATE_ROLE_TEMPERATURE_CONFIG || join(pibarConfigDir(), "delegate-temperature.json");
+// `PIBAR_HOME` is verbatim too (`${PIBAR_HOME:-…}`): no trim — a surrounding
+// space is part of the name `bin/pibar` injects, and trimming here would read
+// a different map from the one a leg gets. No agent-dir fallback: the
+// declarations moved to the config home, and a pin reading the retired home
+// fails on a healthy box and passes on a broken one.
+const pibarHome = (env = process.env) =>
+  env.PIBAR_HOME || join(homedir(), "Library", "Application Support", "pibar");
+const pibarConfigDir = (env = process.env) => join(pibarHome(env), "config");
+const repeatPath = (env = process.env) =>
+  env.DELEGATE_REPEAT_CONFIG || join(pibarConfigDir(env), "delegate-repeat.json");
+const temperaturePath = (env = process.env) =>
+  env.DELEGATE_ROLE_TEMPERATURE_CONFIG || join(pibarConfigDir(env), "delegate-temperature.json");
 const SD_DIR = join(REPO, "profiles");
 // Relative profile paths resolve against the profile file's directory — the rule
 // `profile.py` resolves them by at launch.
@@ -83,6 +85,18 @@ const roles = Object.keys(sd?.profiles ?? {}).filter((n) => sd.profiles[n]);
 // do not, unless a run beats one.
 const CLEAN_MAX_MIN = { reviewer: 74 };
 const CAP_CEILING = 3;
+
+test("the config-home resolution is bin/pibar's, verbatim: no trim, empty falls back", () => {
+  // A trimmed PIBAR_HOME reads a map the injected leg never sees; an empty
+  // seam is `:-` fallback, not a verbatim (empty) path.
+  const fallback = join(homedir(), "Library", "Application Support", "pibar", "config");
+  assert.equal(pibarHome({ PIBAR_HOME: " /spaced " }), " /spaced ");
+  assert.equal(pibarHome({ PIBAR_HOME: "" }), join(homedir(), "Library", "Application Support", "pibar"));
+  assert.equal(pibarHome({}), join(homedir(), "Library", "Application Support", "pibar"));
+  assert.equal(pibarConfigDir({ PIBAR_HOME: " /spaced " }), join(" /spaced ", "config"));
+  assert.equal(repeatPath({ DELEGATE_REPEAT_CONFIG: "", PIBAR_HOME: "" }), join(fallback, "delegate-repeat.json"));
+  assert.equal(repeatPath({ DELEGATE_REPEAT_CONFIG: "/seam/repeat.json" }), "/seam/repeat.json");
+});
 
 test("sd.json declares a reviewer — `ask` defaults to that role", () => {
   assert.ok(reviewer, `${SD} declares no reviewer profile`);
