@@ -5,8 +5,10 @@
  * used to pin a duplication between this file and a second per-box profile surface,
  * and the duplication is retired — the second surface is gone. What stays load-bearing
  * is pinned here, against this repo's file and the
- * box's guard maps (PI_CODING_AGENT_DIR when set, else ~/.pi/agent — the box's own
- * rule for where its config lives).
+ * box's guard maps (pibar's config home — $PIBAR_HOME/config, else
+ * ~/Library/Application Support/pibar/config, a DELEGATE_*_CONFIG seam winning
+ * over both — the resolution `bin/pibar` injects into every leg; pi's agent
+ * dir is the retired home, not a fallback).
  *
  * What is pinned, and why each piece is load-bearing:
  *
@@ -53,7 +55,20 @@ import { test } from "node:test";
 
 const REPO = resolve(import.meta.dirname, "..");
 const SD = join(REPO, "profiles", "sd.json");
-const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+// The guard maps are pibar's declarations, not pi's: resolve them the way
+// `bin/pibar` injects them into a leg — the file seam verbatim when set, else
+// `$PIBAR_HOME/config`, else `~/Library/Application Support/pibar/config`.
+// No agent-dir fallback: the declarations moved to the config home, and a pin
+// reading the retired home fails on a healthy box and passes on a broken one.
+const pibarConfigDir = () => {
+  const home = process.env.PIBAR_HOME?.trim();
+  return home ? join(home, "config")
+    : join(homedir(), "Library", "Application Support", "pibar", "config");
+};
+const repeatPath = () =>
+  process.env.DELEGATE_REPEAT_CONFIG || join(pibarConfigDir(), "delegate-repeat.json");
+const temperaturePath = () =>
+  process.env.DELEGATE_ROLE_TEMPERATURE_CONFIG || join(pibarConfigDir(), "delegate-temperature.json");
 const SD_DIR = join(REPO, "profiles");
 // Relative profile paths resolve against the profile file's directory — the rule
 // `profile.py` resolves them by at launch.
@@ -145,8 +160,8 @@ test("the prompt file exists and carries the contract", () => {
 
 test("the reviewer's guard shims exist and bind it", () => {
   const exts = reviewer?.extensions ?? [];
-  const repeatMap = existsSync(join(AGENT_DIR, "delegate-repeat.json"))
-    ? JSON.parse(readFileSync(join(AGENT_DIR, "delegate-repeat.json"), "utf8")) : null;
+  const repeatMap = existsSync(repeatPath())
+    ? JSON.parse(readFileSync(repeatPath(), "utf8")) : null;
   for (const family of ["role-temperature", "delegate-repeat-guard"]) {
     const named = exts.find((p) => p.endsWith(`/${family}-reviewer.ts`));
     if (family === "delegate-repeat-guard" && repeatMap?.reviewer) {
@@ -167,7 +182,7 @@ test("the reviewer's guard shims exist and bind it", () => {
 });
 
 test("the box's repeat guard has a reviewer row, in bounds", () => {
-  const path = join(AGENT_DIR, "delegate-repeat.json");
+  const path = repeatPath();
   assert.ok(existsSync(path),
     `no repeat map at ${path} — a role with no line loops to its deadline unguarded, ` +
     "which is what this file exists to catch");
@@ -193,7 +208,7 @@ test("the box's repeat guard has a reviewer row, in bounds", () => {
 });
 
 test("the temperature map is provider-first: absent or valid deltas, keys naming roles", () => {
-  const path = join(AGENT_DIR, "delegate-temperature.json");
+  const path = temperaturePath();
   if (!existsSync(path)) return; // provider-first is the default, not a gap
   const map = JSON.parse(readFileSync(path, "utf8"));
   assert.ok(map && typeof map === "object" && !Array.isArray(map), "the map is not a flat object");
