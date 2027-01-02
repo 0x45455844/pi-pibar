@@ -2,7 +2,10 @@
   "profiles": {
     "reviewer": {
       "description": "Fresh-context correctness and maintainability review",
-      "thinking": "low",
+      "thinking": "medium",
+      "thinkingByModel": {
+        "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q8_K_XL": "low"
+      },
       "deadlineMs": 9000000,
       "shape": "../lib/result.py",
       "tools": ["read", "grep", "find", "ls", "bash"],

@@ -28,8 +28,18 @@ come from the record and from `/v1/models` after the engine is ready, and the
 conductor prints the resolved triple. A profile that starts naming a model into this
 argv is the bug, not the feature.
 
+The one model-shaped thing a profile MAY carry is `thinkingByModel`: a lookup from a
+RESOLVED served id (the `--model` value the caller already picked off the port) to a
+thinking level for this role. It never selects a model — an id that misses the map
+falls through to the role's `thinking`, and a call with no `--model` (a precheck, a
+chained resume whose birth model pi restores itself) never consults it. Precedence:
+`--thinking` on the call, then the map entry for `--model`, then the role's
+`thinking`. A level outside pi's set is refused (exit 2), never handed to pi to
+clamp upward silently. This is the delegate's own per-model table; pi's
+`settings.json` `modelThinkingLevels` stays the human session's.
+
 Usage:
-  profile.py argv     --role R [--file P] [--extra-tool T] [--extra-extension P]  pi args, shell-quoted
+  profile.py argv     --role R [--file P] [--extra-tool T] [--extra-extension P] [--model M] [--thinking L]  pi args, shell-quoted
   profile.py deadline --role R [--file P]                                        seconds, or empty
   profile.py shape    --role R [--file P]                                        the role's shape program, resolved; empty when undeclared
   profile.py roles    [--file P]                                                 one per line
@@ -92,6 +102,18 @@ def profile(doc, role):
         die(f"role {role!r} has no profile yet ({doc[role]!r}) — it is a declared role, "
             "not a runnable one")
     return prof
+
+
+# pi's thinking levels (docs/cli.md `--thinking`): the same set `bin/pibar`'s
+# `is_thinking_level` guards. One set, two readers — a level in neither is a typo,
+# and a level in only one is a launch pi clamps and nobody chose.
+LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def check_level(value, where):
+    if value not in LEVELS:
+        die(f"{where} names thinking level {value!r} — pi's set is: {', '.join(LEVELS)}")
+    return value
 
 
 def flag(name):
@@ -194,11 +216,33 @@ def main(argv):
             break
         if extra_ext not in extensions:
             extensions.append(extra_ext)
+    model = take(rest, "--model")
+    invoked = take(rest, "--thinking")
     if rest:
         die(f"unknown argument {rest[0]!r}")
 
+    # The thinking level, resolved once here: the call's `--thinking`, then the
+    # role's `thinkingByModel` entry for the resolved `--model` id, then the role's
+    # `thinking`. Every level the role declares is checked, map entries included,
+    # so a bad entry fails the PRECHECK too — not only the launch that hits it.
+    # A map entry that misses (or no `--model` at all) is a fall-through, not an
+    # error: most models have no entry, and that is the normal case.
+    by_model = prof.get("thinkingByModel")
+    if by_model is not None and not isinstance(by_model, dict):
+        die(f"role {role!r} declares thinkingByModel as {by_model!r} — "
+            "a map from served id to thinking level")
+    for key, level in (by_model or {}).items():
+        check_level(level, f"role {role!r} thinkingByModel[{key!r}]")
+    if invoked is not None:
+        thinking = check_level(invoked, "--thinking")
+    elif model is not None and by_model and model in by_model:
+        thinking = by_model[model]
+    elif prof.get("thinking"):
+        thinking = check_level(prof["thinking"], f"role {role!r} thinking")
+    else:
+        thinking = None
+
     out = []
-    thinking = prof.get("thinking")
     if thinking:
         out += ["--thinking", str(thinking)]
     if tools:

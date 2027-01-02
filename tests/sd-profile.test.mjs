@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -117,6 +117,103 @@ test("profile.py tools answers the allowlist the chain guard compares — extras
     "--extra-tool", "bash", "--extra-tool", "finish"], { encoding: "utf8", env: noSeam });
   assert.equal(dup.status, 0, dup.stderr);
   assert.equal(dup.stdout.trim(), "read,grep,find,ls,bash,finish", "an extra already on the list is not added twice");
+});
+
+// --- thinking, per model ---------------------------------------------------
+// The role's `thinking` is the default; `thinkingByModel` looks a RESOLVED
+// served id up to a level for that role; `--thinking` on the call beats both.
+// The map never selects a model: a miss, or no `--model` at all (precheck,
+// chained resume), falls through to the role default. Levels outside pi's
+// set are refused, not clamped — the clamp is what silently turned a hidden
+// `medium` into `high` on NemoChonk.
+const LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const NEMOCHONK = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q8_K_XL";
+
+const fixtureArgv = (prof, args = []) => {
+  const dir = mkdtempSync(join(tmpdir(), "pibar-thinking-"));
+  try {
+    const file = join(dir, "profiles.json");
+    writeFileSync(file, JSON.stringify({ profiles: { reviewer: prof } }));
+    return spawnSync(PY, [PROFILE_PY, "argv", "--file", file, "--role", "reviewer", ...args],
+      { encoding: "utf8", env: noSeam });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+const withMap = { thinking: "medium", thinkingByModel: { "model-a": "low", "model-b": "xhigh" }, tools: ["read"] };
+const thinkingOf = (r) => r.stdout.trim().match(/^--thinking (\S+)/)?.[1];
+
+test("thinkingByModel hit beats the role default", () => {
+  const r = fixtureArgv(withMap, ["--model", "model-a"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(thinkingOf(r), "low");
+});
+
+test("invocation --thinking beats the map", () => {
+  const r = fixtureArgv(withMap, ["--model", "model-a", "--thinking", "high"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(thinkingOf(r), "high");
+});
+
+test("no --model falls through to the role default — precheck and chained resume", () => {
+  const r = fixtureArgv(withMap);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(thinkingOf(r), "medium");
+});
+
+test("a model that misses the map falls through silently", () => {
+  const r = fixtureArgv(withMap, ["--model", "someone-elses-model"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(thinkingOf(r), "medium");
+});
+
+test("an unknown level is refused, not clamped", () => {
+  for (const args of [["--thinking", "bogus"], ["--model", "model-a", "--thinking", ""]]) {
+    const r = fixtureArgv(withMap, args);
+    assert.equal(r.status, 2, `argv ${args.join(" ")}: exit ${r.status} ${r.stdout}`);
+    assert.match(r.stderr, /thinking level/);
+  }
+  const badRole = fixtureArgv({ thinking: "ludicrous", tools: ["read"] });
+  assert.equal(badRole.status, 2, badRole.stderr);
+});
+
+test("a bad map entry fails even without --model — the precheck sees it", () => {
+  const r = fixtureArgv({ thinking: "medium", thinkingByModel: { "model-a": "loud" }, tools: ["read"] });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /thinkingByModel/);
+});
+
+test("the shipped reviewer carries the map, not a box-wide low", () => {
+  // The interim trial set reviewer low box-wide; with the map, the role goes
+  // back to medium and NemoChonk alone keeps low — its `medium` is hidden in
+  // models.json's thinkingLevelMap, so medium there would clamp to high.
+  assert.equal(profiles.reviewer?.thinking, "medium",
+    "reviewer.thinking is not the role default the map exceptions hang off");
+  assert.equal(profiles.reviewer?.thinkingByModel?.[NEMOCHONK], "low",
+    `reviewer.thinkingByModel has no ${NEMOCHONK} entry`);
+  for (const [role, prof] of Object.entries(profiles)) {
+    if (prof?.thinking !== undefined) assert.ok(LEVELS.has(prof.thinking),
+      `${role}.thinking ${prof.thinking} is not a pi level`);
+    for (const [id, level] of Object.entries(prof?.thinkingByModel ?? {})) {
+      assert.ok(LEVELS.has(level), `${role}.thinkingByModel[${id}] = ${level} is not a pi level`);
+    }
+  }
+});
+
+test("the launch sites pass the resolved id, the prechecks do not", () => {
+  // The map is consulted only where a resolved id exists: `sd_launch` passes
+  // --model only on the fresh rung (a chained resume restores its birth model
+  // off the session, so the record's id would consult the map against a model
+  // the line does not launch) and `sa_open` always; `dry_guards` and
+  // `leg_preflight` validate the role default and the invocation instead.
+  const src = readFileSync(join(REPO, "bin", "pibar"), "utf8");
+  assert.match(src, /\[ -z "\$l_chain" \] && pargs\+=\(--model "\$id"\)/,
+    "sd_launch does not pass --model only on the fresh rung");
+  assert.match(src, /pargs\+=\(--model "\$id"\)\n  prof=\$\(\"\$PY\" \"\$LIB\/profile\.py\" argv/, 
+    "sa_open does not pass --model");
+  assert.match(src, /"request\.thinking=\$thinking"/, "ask does not record request.thinking");
+  const prechecks = src.match(/dry_guards\(\)[\s\S]*?^}/m)?.[0] ?? "";
+  assert.ok(!prechecks.includes("pargs+=(--model"), "dry_guards consults the map without a resolved id");
 });
 
 test("profile.py run through a symlink still finds the shipped profile", () => {
